@@ -8,6 +8,7 @@
 // operator for error propagation, which `question_mark` would keep asking for.
 #![allow(clippy::needless_return, clippy::question_mark)]
 
+mod assets;
 mod config;
 mod hyprland;
 mod jellyfin;
@@ -224,26 +225,28 @@ impl Render for RootView {
 }
 
 fn main() {
-    application().run(|cx: &mut App| {
-        cx.set_global(Theme::dark());
+    application()
+        .with_assets(assets::Assets)
+        .run(|cx: &mut App| {
+            cx.set_global(Theme::dark());
 
-        let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
-        let opacity = hyprland::compensated_app_alpha(TARGET_OPACITY);
+            let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
+            let opacity = hyprland::compensated_app_alpha(TARGET_OPACITY);
 
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_background: WindowBackgroundAppearance::Opaque,
-                ..Default::default()
-            },
-            move |_window, cx| {
-                return cx.new(move |cx| {
-                    return RootView::new(opacity, cx);
-                });
-            },
-        )
-        .detach_and_log_err(cx);
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_background: WindowBackgroundAppearance::Opaque,
+                    ..Default::default()
+                },
+                move |_window, cx| {
+                    return cx.new(move |cx| {
+                        return RootView::new(opacity, cx);
+                    });
+                },
+            )
+            .detach_and_log_err(cx);
 
-        cx.activate(true);
-    });
+            cx.activate(true);
+        });
 }
