@@ -3,8 +3,9 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
-use gpui::{Context, EventEmitter, IntoElement, Render, Window, div, prelude::*, px, svg};
+use gpui::{Context, EventEmitter, IntoElement, Render, Window, div, img, prelude::*, px};
 
+use crate::branding;
 use crate::jellyfin::Session;
 use crate::theme::ActiveTheme as _;
 
@@ -55,12 +56,9 @@ impl Render for HomeView {
                     .border_1()
                     .border_color(theme.surface_border)
                     .shadow_lg()
-                    .child(
-                        svg()
-                            .path("branding/logo.svg")
-                            .size(px(36.0))
-                            .text_color(theme.primary),
-                    )
+                    .when_some(branding::mark(cx), |this, mark| {
+                        return this.child(img(mark).size(px(36.0)));
+                    })
                     .child(
                         div()
                             .text_2xl()

@@ -4,10 +4,11 @@
  */
 
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, KeyDownEvent, Render, Task, Window, div,
-    prelude::*, px, svg,
+    Context, Div, Entity, EventEmitter, FontWeight, KeyDownEvent, Render, Task, Window, div, img,
+    prelude::*, px,
 };
 
+use crate::branding;
 use crate::jellyfin::{self, Session};
 use crate::theme::{ActiveTheme as _, Theme, with_opacity};
 use crate::ui::text_field::{TextField, TextFieldElement, text_field};
@@ -33,7 +34,6 @@ pub struct LoginView {
     password: Entity<TextField>,
     /// The sign-in on its way to the server, whose presence also keeps the button idle.
     task: Option<Task<()>>,
-    error: Option<String>,
     /// Whether the first field still has to take the keyboard. The page may be built long
     /// before it is drawn, so the keyboard moves once the first frame is done.
     focus_pending: bool,
@@ -51,7 +51,6 @@ impl LoginView {
             username,
             password,
             task: None,
-            error: None,
             focus_pending: true,
         };
     }
@@ -110,11 +109,9 @@ impl LoginView {
         let username = self.username.read(cx).value().trim().to_owned();
         let password = self.password.read(cx).value().to_owned();
         if username.is_empty() {
-            self.error = Some("enter a username".to_owned());
-            cx.notify();
+            Toasts::show(Kind::Warning, "Enter a username", cx);
             return;
         }
-        self.error = None;
         cx.notify();
         let task = cx.spawn(async move |this, cx| {
             let result = cx
@@ -193,13 +190,9 @@ impl Render for LoginView {
                             .flex()
                             .items_start()
                             .gap_3()
-                            .child(
-                                svg()
-                                    .path("branding/logo.svg")
-                                    .size(px(36.0))
-                                    .flex_none()
-                                    .text_color(theme.primary),
-                            )
+                            .when_some(branding::mark(cx), |this, mark| {
+                                return this.child(img(mark).size(px(36.0)).flex_none());
+                            })
                             .child(
                                 div()
                                     .flex()
@@ -234,19 +227,6 @@ impl Render for LoginView {
                         text_field("password-field", &self.password),
                         theme,
                     ))
-                    .when_some(self.error.clone(), |this, error| {
-                        return this.child(
-                            div()
-                                .px(px(10.0))
-                                .py(px(8.0))
-                                .rounded(px(8.0))
-                                .squircle()
-                                .bg(theme.danger_surface)
-                                .text_sm()
-                                .text_color(theme.danger)
-                                .child(error),
-                        );
-                    })
                     .child(
                         div()
                             .id("sign-in-button")

@@ -9,6 +9,7 @@
 #![allow(clippy::needless_return, clippy::question_mark)]
 
 mod assets;
+mod branding;
 mod config;
 mod hyprland;
 mod jellyfin;
@@ -232,6 +233,7 @@ fn main() {
         .run(|cx: &mut App| {
             cx.set_global(Theme::dark());
             toast::Toasts::install(cx);
+            branding::install(cx);
 
             let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
             let opacity = hyprland::compensated_app_alpha(TARGET_OPACITY);

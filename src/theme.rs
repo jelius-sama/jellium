@@ -47,7 +47,9 @@ pub struct Theme {
     pub primary_hover: Rgba,
     /// The color that reports something went wrong.
     pub danger: Rgba,
-    /// The fill behind an error banner on a surface.
+    /// The fill behind an error banner on a surface. The sign-in form now reports its
+    /// problems in toasts, so the fill waits for the next surface that needs it.
+    #[allow(dead_code)]
     pub danger_surface: Rgba,
     /// The color that reports something went well.
     #[allow(dead_code)]

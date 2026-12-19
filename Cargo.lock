@@ -2643,12 +2643,15 @@ dependencies = [
  "gethostname",
  "gpui",
  "gpui_platform",
+ "image",
  "percent-encoding",
  "reqwest",
+ "resvg",
  "rusqlite",
  "rustls",
  "serde",
  "serde_json",
+ "usvg",
 ]
 
 [[package]]

@@ -27,9 +27,6 @@ impl AssetSource for Assets {
             "icons/info-circle.svg" => Some(Cow::Borrowed(
                 include_bytes!("../assets/icons/info-circle.svg").as_slice(),
             )),
-            "branding/logo.svg" => Some(Cow::Borrowed(
-                include_bytes!("../assets/branding/logo.svg").as_slice(),
-            )),
             _ => None,
         });
     }
@@ -42,7 +39,6 @@ impl AssetSource for Assets {
                 "icons/danger-triangle.svg".into(),
                 "icons/info-circle.svg".into(),
             ],
-            "branding" => vec!["branding/logo.svg".into()],
             _ => Vec::new(),
         });
     }
