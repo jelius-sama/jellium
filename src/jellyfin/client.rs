@@ -1,3 +1,8 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+ */
+
 use std::time::Duration;
 
 use reqwest::StatusCode;

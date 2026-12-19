@@ -1,3 +1,8 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+ */
+
 use gpui::{Context, EventEmitter, IntoElement, Render, Window, div, prelude::*, px, rgb, rgba};
 
 use crate::config::{self, colors};

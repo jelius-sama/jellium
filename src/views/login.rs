@@ -1,3 +1,8 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+ */
+
 use gpui::{
     Context, Div, Entity, EventEmitter, FontWeight, KeyDownEvent, Render, Task, Window, div,
     prelude::*, px, rgb, rgba,
