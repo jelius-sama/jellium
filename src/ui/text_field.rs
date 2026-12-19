@@ -3,12 +3,13 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
+use std::ops::Range;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, App, Context, CursorStyle, ElementId, Entity, FocusHandle,
-    IntoElement, KeyDownEvent, Keystroke, MouseButton, RenderOnce, Rgba, SharedString, Window, div,
-    prelude::*, px,
+    Animation, AnimationExt, AnyElement, App, ClipboardItem, Context, CursorStyle, ElementId,
+    Entity, FocusHandle, IntoElement, KeyDownEvent, Keystroke, MouseButton, RenderOnce, Rgba,
+    SharedString, Window, div, prelude::*, px,
 };
 
 use crate::theme::ActiveTheme as _;
@@ -25,14 +26,18 @@ const CARET_BLINK: Duration = Duration::from_millis(1100);
 /// What a masked field shows in place of every typed character.
 const MASK: &str = "\u{2022}";
 
-/// A single line of text the user can type into. The field owns its value and its caret and
-/// answers key presses itself; keys it does not use, such as Enter and Tab, are left for the
-/// view around it. Typing reaches the field through `key_char`, which covers plain latin
-/// input; full input-method support can come with an `EntityInputHandler` later.
+/// A single line of text the user can type into. The field owns its value, its caret and
+/// its selection and answers key presses itself; keys it does not use, such as Enter and
+/// Tab, are left for the view around it. Typing reaches the field through `key_char`, which
+/// covers plain latin input; full input-method support can come with an
+/// `EntityInputHandler` later.
 pub struct TextField {
     value: String,
     /// The byte offset of the caret, always on a character boundary.
     cursor: usize,
+    /// Where a selection started, which stays put while shift extends it. The selection
+    /// covers the text between the anchor and the caret, and `None` is no selection.
+    anchor: Option<usize>,
     focus: FocusHandle,
     masked: bool,
     placeholder: SharedString,
@@ -43,6 +48,7 @@ impl TextField {
         return Self {
             value: String::new(),
             cursor: 0,
+            anchor: None,
             focus: cx.focus_handle(),
             masked,
             placeholder: placeholder.into(),
@@ -63,21 +69,22 @@ impl TextField {
         let keystroke = &event.keystroke;
         let key = keystroke.key.as_str();
         let shortcut = keystroke.modifiers.control || keystroke.modifiers.platform;
+        let shift = keystroke.modifiers.shift;
         match key {
             "left" => {
-                self.move_cursor(-1);
+                self.move_cursor(-1, shift);
                 return true;
             }
             "right" => {
-                self.move_cursor(1);
+                self.move_cursor(1, shift);
                 return true;
             }
             "home" => {
-                self.cursor = 0;
+                self.place_cursor(0, shift);
                 return true;
             }
             "end" => {
-                self.cursor = self.value.len();
+                self.place_cursor(self.value.len(), shift);
                 return true;
             }
             "backspace" => {
@@ -87,6 +94,17 @@ impl TextField {
             "delete" => {
                 self.delete();
                 return true;
+            }
+            "a" if shortcut => {
+                self.anchor = Some(0);
+                self.cursor = self.value.len();
+                return true;
+            }
+            "c" if shortcut => {
+                return self.copy_selection(cx);
+            }
+            "x" if shortcut => {
+                return self.cut_selection(cx);
             }
             "v" if shortcut => {
                 self.paste(cx);
@@ -110,14 +128,99 @@ impl TextField {
         }
     }
 
-    /// Types `text` at the caret.
-    fn insert(&mut self, text: &str) {
-        self.value.insert_str(self.cursor, text);
-        self.cursor += text.len();
+    /// The byte range the selection covers, empty at the caret when there is none.
+    fn selection(&self) -> Range<usize> {
+        let anchor = match self.anchor {
+            Some(anchor) => anchor,
+            None => return self.cursor..self.cursor,
+        };
+        return anchor.min(self.cursor)..anchor.max(self.cursor);
     }
 
-    /// Takes the character left of the caret away.
+    /// The three runs the field draws: the text before the selection, the selected run and
+    /// the text after it, each masked when the field hides what it holds.
+    fn runs(&self) -> (String, String, String) {
+        let range = self.selection();
+        match self.masked {
+            false => (
+                self.value[..range.start].to_owned(),
+                self.value[range.start..range.end].to_owned(),
+                self.value[range.end..].to_owned(),
+            ),
+            true => (
+                MASK.repeat(self.value[..range.start].chars().count()),
+                MASK.repeat(self.value[range.start..range.end].chars().count()),
+                MASK.repeat(self.value[range.end..].chars().count()),
+            ),
+        }
+    }
+
+    /// Puts the caret at `at`. With shift held the running selection extends from where it
+    /// started instead of going away.
+    fn place_cursor(&mut self, at: usize, extend: bool) {
+        let before = self.cursor;
+        self.cursor = at;
+        match extend {
+            true => {
+                self.anchor.get_or_insert(before);
+            }
+            false => {
+                self.anchor = None;
+            }
+        }
+    }
+
+    /// Types `text`, taking the selected run away first when one is up.
+    fn insert(&mut self, text: &str) {
+        let range = self.selection();
+        if range.is_empty() {
+            self.value.insert_str(self.cursor, text);
+            self.cursor += text.len();
+            return;
+        }
+        self.value.replace_range(range.clone(), text);
+        self.cursor = range.start + text.len();
+        self.anchor = None;
+    }
+
+    /// Takes the selected text away and leaves the caret where it started, or answers
+    /// without doing anything when nothing is selected.
+    fn delete_selection(&mut self) {
+        let range = self.selection();
+        if range.is_empty() {
+            return;
+        }
+        self.value.replace_range(range.clone(), "");
+        self.cursor = range.start;
+        self.anchor = None;
+    }
+
+    /// Copies the selected text, or answers false when there is nothing to copy.
+    fn copy_selection(&self, cx: &App) -> bool {
+        let range = self.selection();
+        if range.is_empty() {
+            return false;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(self.value[range].to_owned()));
+        return true;
+    }
+
+    /// Copies the selected text and takes it away, or answers false when there is nothing
+    /// to cut.
+    fn cut_selection(&mut self, cx: &App) -> bool {
+        if !self.copy_selection(cx) {
+            return false;
+        }
+        self.delete_selection();
+        return true;
+    }
+
+    /// Takes the character left of the caret away, or the whole selection when one is up.
     fn backspace(&mut self) {
+        if !self.selection().is_empty() {
+            self.delete_selection();
+            return;
+        }
         if self.cursor == 0 {
             return;
         }
@@ -129,8 +232,12 @@ impl TextField {
         self.cursor = start;
     }
 
-    /// Takes the character under the caret away.
+    /// Takes the character under the caret away, or the whole selection when one is up.
     fn delete(&mut self) {
+        if !self.selection().is_empty() {
+            self.delete_selection();
+            return;
+        }
         if self.cursor >= self.value.len() {
             return;
         }
@@ -141,17 +248,17 @@ impl TextField {
         self.value.replace_range(self.cursor..end, "");
     }
 
-    /// Moves the caret one character.
-    fn move_cursor(&mut self, direction: isize) {
+    /// Moves the caret one character, extending the selection with shift held.
+    fn move_cursor(&mut self, direction: isize, extend: bool) {
         match direction {
             -1 => {
                 if let Some(ch) = self.value[..self.cursor].chars().next_back() {
-                    self.cursor -= ch.len_utf8();
+                    self.place_cursor(self.cursor - ch.len_utf8(), extend);
                 }
             }
             1 => {
                 if let Some(ch) = self.value[self.cursor..].chars().next() {
-                    self.cursor += ch.len_utf8();
+                    self.place_cursor(self.cursor + ch.len_utf8(), extend);
                 }
             }
             _ => {}
@@ -198,20 +305,31 @@ impl RenderOnce for TextFieldElement {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let field = self.state.read(cx);
         let focused = field.focus.is_focused(window);
-        let (before, after) = match field.masked {
-            false => (
-                field.value[..field.cursor].to_owned(),
-                field.value[field.cursor..].to_owned(),
-            ),
-            true => (
-                MASK.repeat(field.value[..field.cursor].chars().count()),
-                MASK.repeat(field.value[field.cursor..].chars().count()),
-            ),
-        };
         let empty = field.value.is_empty();
         let placeholder = field.placeholder.clone();
         let theme = *cx.theme();
         let text_color = theme.foreground;
+        let (head, marked, tail) = field.runs();
+        let selection = field.selection();
+
+        let mut runs: Vec<AnyElement> = Vec::new();
+        runs.push(div().text_color(text_color).child(head).into_any_element());
+        if focused && !selection.is_empty() && field.cursor == selection.start {
+            runs.push(caret(theme.caret).into_any_element());
+        }
+        if !selection.is_empty() {
+            runs.push(
+                div()
+                    .bg(theme.selection)
+                    .text_color(text_color)
+                    .child(marked)
+                    .into_any_element(),
+            );
+        }
+        if focused && (selection.is_empty() || field.cursor == selection.end) {
+            runs.push(caret(theme.caret).into_any_element());
+        }
+        runs.push(div().text_color(text_color).child(tail).into_any_element());
 
         return div()
             .id(self.id)
@@ -253,15 +371,10 @@ impl RenderOnce for TextFieldElement {
             .when(empty && focused, |this| {
                 return this.child(caret(theme.caret));
             })
-            .when(empty, |this| {
+            .when(empty && !focused, |this| {
                 return this.child(div().text_color(theme.placeholder).child(placeholder));
             })
-            .when(!empty, |this| {
-                return this
-                    .child(div().text_color(text_color).child(before))
-                    .when(focused, |this| return this.child(caret(theme.caret)))
-                    .child(div().text_color(text_color).child(after));
-            });
+            .when(!empty, |this| return this.children(runs));
     }
 }
 

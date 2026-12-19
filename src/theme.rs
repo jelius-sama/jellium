@@ -52,9 +52,7 @@ pub struct Theme {
     /// The color that reports something went well.
     #[allow(dead_code)]
     pub success: Rgba,
-    /// The fill behind text a selection covers. The text field starts drawing selections in
-    /// the next change, so the token is here already.
-    #[allow(dead_code)]
+    /// The fill behind text a selection covers.
     pub selection: Rgba,
     /// The color of the caret a focused field shows.
     pub caret: Rgba,
