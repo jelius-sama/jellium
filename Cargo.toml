@@ -4,3 +4,11 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+gpui = { git = "https://github.com/sonorahq/gpui", rev = "2fc3b6b0abb980665e3400bbafb0a678f15011a2" }
+gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "2fc3b6b0abb980665e3400bbafb0a678f15011a2", features = ["wayland", "x11"] }
+
+[profile.dev.package.gpui]
+opt-level = 3
+
+[profile.dev.package.gpui_platform]
+opt-level = 3
