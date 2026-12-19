@@ -1,3 +1,8 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+ */
+
 use std::time::Duration;
 
 use reqwest::StatusCode;
@@ -6,7 +11,7 @@ use reqwest::header::AUTHORIZATION;
 
 use crate::jellyfin::JellyfinError;
 use crate::jellyfin::auth;
-use crate::jellyfin::wire::{Authentication, PublicServerInfo};
+use crate::jellyfin::wire::{Authentication, PublicServerInfo, User};
 
 /// How long a whole sign-in may take, so a dead address cannot hold the login page.
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(15);
@@ -104,6 +109,36 @@ pub fn sign_in(server_raw: &str, username: &str, password: &str) -> Result<Sessi
         token,
         device_id,
     });
+}
+
+/// Asks the server whether a kept sign-in still works, which is what the app does with the
+/// session storage holds when it comes back up. A token the server no longer knows fails.
+pub fn verify_session(session: &Session) -> Result<(), JellyfinError> {
+    let client = match http_client(SIGN_IN_TIMEOUT) {
+        Ok(client) => client,
+        Err(err) => return Err(err),
+    };
+    let authorization = auth::header(
+        &auth::device_name(),
+        &session.device_id,
+        Some(&session.token),
+    );
+    let response = client
+        .get(format!("{}/Users/Me", session.server))
+        .header(AUTHORIZATION, authorization)
+        .send();
+    let response = match response {
+        Ok(response) => response,
+        Err(err) => return Err(JellyfinError::Unreachable(err)),
+    };
+    let status = response.status();
+    if !status.is_success() {
+        return Err(JellyfinError::Status(status));
+    }
+    return match response.json::<User>() {
+        Ok(_) => Ok(()),
+        Err(_) => Err(JellyfinError::InvalidAnswer("session check")),
+    };
 }
 
 /// The public system info, read through a client that is already built.

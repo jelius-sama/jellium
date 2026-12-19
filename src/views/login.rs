@@ -1,11 +1,17 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+ */
+
 use gpui::{
     Context, Div, Entity, EventEmitter, FontWeight, KeyDownEvent, Render, Task, Window, div,
-    prelude::*, px, rgb, rgba,
+    prelude::*, px, svg,
 };
 
-use crate::config::{self, colors};
 use crate::jellyfin::{self, Session};
+use crate::theme::{ActiveTheme as _, Theme, with_opacity};
 use crate::ui::text_field::{TextField, TextFieldElement, text_field};
+use crate::ui::toast::{Kind, Toasts};
 
 /// The width of the sign-in card, in pixels.
 const CARD_WIDTH: f32 = 420.0;
@@ -28,24 +34,35 @@ pub struct LoginView {
     /// The sign-in on its way to the server, whose presence also keeps the button idle.
     task: Option<Task<()>>,
     error: Option<String>,
+    /// Whether the first field still has to take the keyboard. The page may be built long
+    /// before it is drawn, so the keyboard moves once the first frame is done.
+    focus_pending: bool,
 }
 
 impl LoginView {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         let server = cx.new(|cx| {
             return TextField::new(false, "http://192.168.1.100:8096", cx);
         });
         let username = cx.new(|cx| return TextField::new(false, "Username", cx));
         let password = cx.new(|cx| return TextField::new(true, "Password", cx));
-        let first = server.read(cx).focus_handle().clone();
-        window.focus(&first, cx);
         return Self {
             server,
             username,
             password,
             task: None,
             error: None,
+            focus_pending: true,
         };
+    }
+
+    /// Fills the server and the username from a sign-in the app kept, before the user
+    /// types. The password is never kept, so it always starts empty.
+    pub fn prefill(&mut self, server: &str, username: &str, cx: &mut Context<Self>) {
+        self.server.update(cx, |field, _| field.set_value(server));
+        self.username
+            .update(cx, |field, _| field.set_value(username));
+        cx.notify();
     }
 
     /// The fields in the order the keyboard walks them.
@@ -115,7 +132,7 @@ impl LoginView {
                         cx.emit(LoginEvent::SignedIn(session));
                     }
                     Err(err) => {
-                        this.error = Some(err.to_string());
+                        Toasts::with_detail(Kind::Failed, "Sign-in failed", err.to_string(), cx);
                     }
                 }
                 cx.notify();
@@ -125,7 +142,7 @@ impl LoginView {
     }
 
     /// One label above one field.
-    fn labeled_field(&self, label: &'static str, element: TextFieldElement) -> Div {
+    fn labeled_field(&self, label: &'static str, element: TextFieldElement, theme: Theme) -> Div {
         return div()
             .flex()
             .flex_col()
@@ -134,7 +151,7 @@ impl LoginView {
                 div()
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(colors::SUBTEXT))
+                    .text_color(theme.muted_foreground)
                     .child(label),
             )
             .child(element);
@@ -142,7 +159,15 @@ impl LoginView {
 }
 
 impl Render for LoginView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.focus_pending {
+            self.focus_pending = false;
+            let handle = self.server.read(cx).focus_handle().clone();
+            window.defer(cx, move |window, cx| {
+                window.focus(&handle, cx);
+            });
+        }
+        let theme = *cx.theme();
         let connecting = self.task.is_some();
         return div()
             .size_full()
@@ -157,44 +182,58 @@ impl Render for LoginView {
                     .gap_5()
                     .w(px(CARD_WIDTH))
                     .p(px(28.0))
-                    .bg(rgba(colors::CARD_BG))
-                    .backdrop_blur(px(config::CARD_BLUR_PX))
+                    .bg(theme.surface)
                     .rounded(px(20.0))
                     .squircle()
                     .border_1()
-                    .border_color(rgba(colors::CARD_BORDER))
+                    .border_color(theme.surface_border)
                     .shadow_lg()
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .gap_1()
+                            .items_start()
+                            .gap_3()
                             .child(
-                                div()
-                                    .text_2xl()
-                                    .text_color(rgb(colors::TEXT))
-                                    .child("Sign in"),
+                                svg()
+                                    .path("branding/logo.svg")
+                                    .size(px(36.0))
+                                    .flex_none()
+                                    .text_color(theme.primary),
                             )
                             .child(
                                 div()
-                                    .text_sm()
-                                    .text_color(rgb(colors::SUBTEXT))
-                                    .child("Connect to your Jellyfin server"),
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_2xl()
+                                            .text_color(theme.foreground)
+                                            .child("Sign in"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(theme.muted_foreground)
+                                            .child("Connect to your Jellyfin server"),
+                                    ),
                             ),
                     )
-                    .child(self.labeled_field("Server", text_field("server-field", &self.server)))
-                    .child(
-                        self.labeled_field(
-                            "Username",
-                            text_field("username-field", &self.username),
-                        ),
-                    )
-                    .child(
-                        self.labeled_field(
-                            "Password",
-                            text_field("password-field", &self.password),
-                        ),
-                    )
+                    .child(self.labeled_field(
+                        "Server",
+                        text_field("server-field", &self.server),
+                        theme,
+                    ))
+                    .child(self.labeled_field(
+                        "Username",
+                        text_field("username-field", &self.username),
+                        theme,
+                    ))
+                    .child(self.labeled_field(
+                        "Password",
+                        text_field("password-field", &self.password),
+                        theme,
+                    ))
                     .when_some(self.error.clone(), |this, error| {
                         return this.child(
                             div()
@@ -202,9 +241,9 @@ impl Render for LoginView {
                                 .py(px(8.0))
                                 .rounded(px(8.0))
                                 .squircle()
-                                .bg(rgba(colors::ERROR_BG))
+                                .bg(theme.danger_surface)
                                 .text_sm()
-                                .text_color(rgb(colors::RED))
+                                .text_color(theme.danger)
                                 .child(error),
                         );
                     })
@@ -219,13 +258,13 @@ impl Render for LoginView {
                             .rounded(px(10.0))
                             .squircle()
                             .bg(match connecting {
-                                true => rgba(colors::BLUE_TINT),
-                                false => rgb(colors::BLUE),
+                                true => with_opacity(theme.primary, 0.6),
+                                false => theme.primary,
                             })
                             .when(!connecting, |this| {
-                                return this.hover(|s| return s.bg(rgb(colors::SAPPHIRE)));
+                                return this.hover(|s| return s.bg(theme.primary_hover));
                             })
-                            .text_color(rgb(colors::BASE))
+                            .text_color(theme.primary_foreground)
                             .font_weight(FontWeight::MEDIUM)
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _event, _window, cx| {

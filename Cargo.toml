@@ -2,6 +2,7 @@
 name = "jellium"
 version = "0.1.0"
 edition = "2024"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 gpui = { git = "https://github.com/sonorahq/gpui", rev = "2fc3b6b0abb980665e3400bbafb0a678f15011a2" }
@@ -13,6 +14,8 @@ serde_json = "1"
 percent-encoding = "2.3"
 fastrand = "2"
 gethostname = "1.1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+dirs = "7"
 
 [profile.dev.package.gpui]
 opt-level = 3

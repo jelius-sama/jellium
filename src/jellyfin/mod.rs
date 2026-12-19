@@ -1,10 +1,15 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+ */
+
 mod auth;
 mod client;
 mod wire;
 
 use std::fmt;
 
-pub use client::{Session, sign_in};
+pub use client::{Session, sign_in, verify_session};
 
 /// What can go wrong while talking to a Jellyfin server, as words the login page can show.
 #[derive(Debug)]
