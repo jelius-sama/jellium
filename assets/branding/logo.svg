@@ -1,7 +1,27 @@
-<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-<path d="M4 13a8 8 0 0 1 16 0" stroke="black" stroke-width="1.5" stroke-linecap="round"/>
-<path d="M4 13h16" stroke="black" stroke-width="1.5" stroke-linecap="round"/>
-<path d="M7.5 13v5.5" stroke="black" stroke-width="1.5" stroke-linecap="round"/>
-<path d="M12 13v7" stroke="black" stroke-width="1.5" stroke-linecap="round"/>
-<path d="M16.5 13v5.5" stroke="black" stroke-width="1.5" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    
+    <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#242436" />
+      <stop offset="100%" stop-color="#181825" />
+    </linearGradient>
+
+    
+    <linearGradient id="mauve" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#cba6f7" />
+      <stop offset="100%" stop-color="#b48ef0" />
+    </linearGradient>
+
+    
+    <path id="play-shape" d="M 196 182 Q 196 154 220 168 L 344 242 Q 368 256 344 270 L 220 344 Q 196 358 196 330 Z" />
+  </defs>
+
+  
+  <rect x="0" y="0" width="512" height="512" fill="url(#bg)" />
+
+  
+  <use href="#play-shape" transform="translate(-36, 0)" fill="#cba6f7" fill-opacity="0.22" />
+
+  
+  <use href="#play-shape" transform="translate(18, 0)" fill="url(#mauve)" />
 </svg>
