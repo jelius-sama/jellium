@@ -11,6 +11,7 @@ use gpui::{
 use crate::jellyfin::{self, Session};
 use crate::theme::{ActiveTheme as _, Theme, with_opacity};
 use crate::ui::text_field::{TextField, TextFieldElement, text_field};
+use crate::ui::toast::{Kind, Toasts};
 
 /// The width of the sign-in card, in pixels.
 const CARD_WIDTH: f32 = 420.0;
@@ -131,7 +132,7 @@ impl LoginView {
                         cx.emit(LoginEvent::SignedIn(session));
                     }
                     Err(err) => {
-                        this.error = Some(err.to_string());
+                        Toasts::with_detail(Kind::Failed, "Sign-in failed", err.to_string(), cx);
                     }
                 }
                 cx.notify();

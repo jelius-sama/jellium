@@ -26,6 +26,7 @@ use gpui_platform::application;
 use crate::config::{TARGET_OPACITY, WINDOW_HEIGHT, WINDOW_WIDTH};
 use crate::jellyfin::{JellyfinError, Session};
 use crate::theme::{ActiveTheme as _, Theme, with_opacity};
+use crate::ui::toast;
 use crate::views::home::{HomeEvent, HomeView};
 use crate::views::login::{LoginEvent, LoginView};
 
@@ -220,7 +221,8 @@ impl Render for RootView {
             .bg(with_opacity(theme.background, self.opacity))
             .justify_center()
             .items_center()
-            .child(screen);
+            .child(screen)
+            .child(toast::stack(cx));
     }
 }
 
@@ -229,6 +231,7 @@ fn main() {
         .with_assets(assets::Assets)
         .run(|cx: &mut App| {
             cx.set_global(Theme::dark());
+            toast::Toasts::install(cx);
 
             let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
             let opacity = hyprland::compensated_app_alpha(TARGET_OPACITY);

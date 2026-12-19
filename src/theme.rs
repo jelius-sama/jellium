@@ -52,6 +52,8 @@ pub struct Theme {
     /// The color that reports something went well.
     #[allow(dead_code)]
     pub success: Rgba,
+    /// The color of a caution that is not a failure yet.
+    pub warning: Rgba,
     /// The fill behind text a selection covers.
     pub selection: Rgba,
     /// The color of the caret a focused field shows.
@@ -78,6 +80,7 @@ impl Theme {
             danger: rgba(0xf38ba8ff),
             danger_surface: rgba(0xf38ba81f),
             success: rgba(0xa6e3a1ff),
+            warning: rgba(0xf9e2afff),
             selection: rgba(0xcba6f74d),
             caret: rgba(0xcdd6f4ff),
         };
@@ -104,6 +107,7 @@ impl Theme {
             danger: rgba(0xd20f39ff),
             danger_surface: rgba(0xd20f391f),
             success: rgba(0x40a02bff),
+            warning: rgba(0xdf8e1dff),
             selection: rgba(0x8839ef40),
             caret: rgba(0x4c4f69ff),
         };
