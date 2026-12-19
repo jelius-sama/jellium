@@ -13,10 +13,18 @@ pub mod colors {
     pub const MAUVE: u32 = 0xcba6f7;
     pub const RED: u32 = 0xf38ba8;
 
+    pub const SAPPHIRE: u32 = 0x74c7ec;
+
     pub const CARD_BG: u32 = 0x31324499;
     pub const CARD_BORDER: u32 = 0xcdd6f433;
     pub const RED_TINT: u32 = 0xf38ba8cc;
     pub const BLUE_TINT: u32 = 0x89b4facc;
+
+    pub const INPUT_BG: u32 = 0x45475a99;
+    pub const INPUT_BORDER: u32 = 0x6c708666;
+    pub const INPUT_BORDER_FOCUS: u32 = 0x89b4fa;
+    pub const PLACEHOLDER: u32 = 0xa6adc877;
+    pub const ERROR_BG: u32 = 0xf38ba81f;
 }
 
 pub fn rgb_with_opacity(hex_rgb: u32, opacity: f32) -> Rgba {
