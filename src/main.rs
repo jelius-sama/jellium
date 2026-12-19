@@ -1,21 +1,102 @@
+// AGENTS.md requires an explicit `return` wherever a value is handed back, which clippy's
+// `needless_return` would otherwise flag on every function. It also forbids the `?`
+// operator for error propagation, which `question_mark` would keep asking for.
+#![allow(clippy::needless_return, clippy::question_mark)]
+
 mod config;
 mod hyprland;
+mod jellyfin;
+mod ui;
+mod views;
 
 use gpui::{
-    App, Bounds, Context, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions, div,
-    prelude::*, px, rgb, rgba, size,
+    AnyView, App, Bounds, Context, Entity, Render, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
 };
 use gpui_platform::application;
 
-use crate::config::{CARD_BLUR_PX, TARGET_OPACITY, WINDOW_HEIGHT, WINDOW_WIDTH, colors};
+use crate::config::{TARGET_OPACITY, WINDOW_HEIGHT, WINDOW_WIDTH, colors};
+use crate::jellyfin::Session;
+use crate::views::home::{HomeEvent, HomeView};
+use crate::views::login::{LoginEvent, LoginView};
 
-struct CounterApp {
-    count: i32,
+/// Which page the window shows. The pages hand the root their events, and the root owns
+/// which one exists.
+enum Screen {
+    Login(Entity<LoginView>),
+    Home(Entity<HomeView>),
+}
+
+/// The root of the window: it draws the blurred backdrop the pages sit on and switches
+/// between them as the user signs in and out.
+struct RootView {
+    screen: Screen,
     opacity: f32,
 }
 
-impl CounterApp {
-    fn new(opacity: f32, cx: &mut Context<Self>) -> Self {
+impl RootView {
+    fn new(opacity: f32, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let login = Self::open_login(window, cx);
+        let this = Self {
+            screen: Screen::Login(login),
+            opacity,
+        };
+        this.watch_opacity(cx);
+        return this;
+    }
+
+    /// Builds the login page and signs the root up for its sign-ins.
+    fn open_login(window: &mut Window, cx: &mut Context<Self>) -> Entity<LoginView> {
+        let login = cx.new(|cx| return LoginView::new(window, cx));
+        cx.subscribe_in(&login, window, Self::on_login_event)
+            .detach();
+        return login;
+    }
+
+    /// Builds the home page for a fresh session and signs the root up for signing out.
+    fn open_home(
+        session: &Session,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<HomeView> {
+        let home = cx.new(|_| return HomeView::new(session.clone()));
+        cx.subscribe_in(&home, window, Self::on_home_event).detach();
+        return home;
+    }
+
+    fn on_login_event(
+        this: &mut Self,
+        _login: &Entity<LoginView>,
+        event: &LoginEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            LoginEvent::SignedIn(session) => {
+                this.screen = Screen::Home(Self::open_home(session, window, cx));
+                cx.notify();
+            }
+        }
+    }
+
+    fn on_home_event(
+        this: &mut Self,
+        _home: &Entity<HomeView>,
+        event: &HomeEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            HomeEvent::SignedOut => {
+                this.screen = Screen::Login(Self::open_login(window, cx));
+                cx.notify();
+            }
+        }
+    }
+
+    /// Keeps the window background in step with Hyprland's own window opacity, which the
+    /// compositor can change at any reload of its config.
+    fn watch_opacity(&self, cx: &mut Context<Self>) {
         let mut rx = hyprland::spawn_reload_watcher(TARGET_OPACITY);
 
         cx.spawn(async move |this, cx| {
@@ -23,10 +104,7 @@ impl CounterApp {
                 let (next_rx, maybe_opacity) = cx
                     .background_executor()
                     .spawn(async move {
-                        let val = match rx.recv() {
-                            Ok(v) => Some(v),
-                            Err(_) => None,
-                        };
+                        let val = rx.recv().ok();
                         return (rx, val);
                     })
                     .await;
@@ -48,13 +126,15 @@ impl CounterApp {
             }
         })
         .detach();
-
-        return Self { count: 0, opacity };
     }
 }
 
-impl Render for CounterApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Render for RootView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let screen: AnyView = match &self.screen {
+            Screen::Login(login) => login.clone().into(),
+            Screen::Home(home) => home.clone().into(),
+        };
         return div()
             .relative()
             .flex()
@@ -62,7 +142,6 @@ impl Render for CounterApp {
             .bg(config::rgb_with_opacity(colors::BASE, self.opacity))
             .justify_center()
             .items_center()
-            .text_color(rgb(colors::TEXT))
             .child(
                 div()
                     .absolute()
@@ -95,72 +174,7 @@ impl Render for CounterApp {
                             ),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap_4()
-                    .w(px(320.0))
-                    .p_6()
-                    .bg(rgba(colors::CARD_BG))
-                    .backdrop_blur(px(CARD_BLUR_PX))
-                    .rounded(px(20.0))
-                    .squircle()
-                    .border_1()
-                    .border_color(rgba(colors::CARD_BORDER))
-                    .shadow_lg()
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(colors::SUBTEXT))
-                            .child("GPUI Counter"),
-                    )
-                    .child(div().text_3xl().child(format!("{}", self.count)))
-                    .child(
-                        div()
-                            .flex()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .id("dec-btn")
-                                    .px_5()
-                                    .py_2()
-                                    .bg(rgba(colors::RED_TINT))
-                                    .hover(|s| {
-                                        return s.bg(rgb(colors::RED));
-                                    })
-                                    .text_color(rgb(colors::BASE))
-                                    .rounded(px(10.0))
-                                    .squircle()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _event, _window, cx| {
-                                        this.count -= 1;
-                                        cx.notify();
-                                    }))
-                                    .child("-"),
-                            )
-                            .child(
-                                div()
-                                    .id("inc-btn")
-                                    .px_5()
-                                    .py_2()
-                                    .bg(rgba(colors::BLUE_TINT))
-                                    .hover(|s| {
-                                        return s.bg(rgb(colors::BLUE));
-                                    })
-                                    .text_color(rgb(colors::BASE))
-                                    .rounded(px(10.0))
-                                    .squircle()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _event, _window, cx| {
-                                        this.count += 1;
-                                        cx.notify();
-                                    }))
-                                    .child("+"),
-                            ),
-                    ),
-            );
+            .child(screen);
     }
 }
 
@@ -175,9 +189,9 @@ fn main() {
                 window_background: WindowBackgroundAppearance::Blurred,
                 ..Default::default()
             },
-            move |_, cx| {
+            move |window, cx| {
                 return cx.new(move |cx| {
-                    return CounterApp::new(opacity, cx);
+                    return RootView::new(opacity, window, cx);
                 });
             },
         )
