@@ -5,7 +5,7 @@
 
 use gpui::{
     Context, Div, Entity, EventEmitter, FontWeight, KeyDownEvent, Render, Task, Window, div,
-    prelude::*, px,
+    prelude::*, px, svg,
 };
 
 use crate::jellyfin::{self, Session};
@@ -191,19 +191,32 @@ impl Render for LoginView {
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .gap_1()
+                            .items_start()
+                            .gap_3()
                             .child(
-                                div()
-                                    .text_2xl()
-                                    .text_color(theme.foreground)
-                                    .child("Sign in"),
+                                svg()
+                                    .path("branding/logo.svg")
+                                    .size(px(36.0))
+                                    .flex_none()
+                                    .text_color(theme.primary),
                             )
                             .child(
                                 div()
-                                    .text_sm()
-                                    .text_color(theme.muted_foreground)
-                                    .child("Connect to your Jellyfin server"),
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_2xl()
+                                            .text_color(theme.foreground)
+                                            .child("Sign in"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(theme.muted_foreground)
+                                            .child("Connect to your Jellyfin server"),
+                                    ),
                             ),
                     )
                     .child(self.labeled_field(
