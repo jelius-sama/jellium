@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, App, Context, CursorStyle, ElementId, Entity, FocusHandle,
-    IntoElement, KeyDownEvent, Keystroke, MouseButton, RenderOnce, SharedString, Window, div,
-    prelude::*, px, rgb, rgba,
+    IntoElement, KeyDownEvent, Keystroke, MouseButton, RenderOnce, Rgba, SharedString, Window, div,
+    prelude::*, px,
 };
 
-use crate::config::colors;
+use crate::theme::ActiveTheme as _;
 
 /// The height, corner radius and text size of every field, in pixels.
 const FIELD_HEIGHT: f32 = 38.0;
@@ -210,7 +210,8 @@ impl RenderOnce for TextFieldElement {
         };
         let empty = field.value.is_empty();
         let placeholder = field.placeholder.clone();
-        let text_color = rgb(colors::TEXT);
+        let theme = *cx.theme();
+        let text_color = theme.foreground;
 
         return div()
             .id(self.id)
@@ -219,11 +220,11 @@ impl RenderOnce for TextFieldElement {
             .w_full()
             .h(px(FIELD_HEIGHT))
             .px(px(12.0))
-            .bg(rgba(colors::INPUT_BG))
+            .bg(theme.input)
             .border_1()
             .border_color(match focused {
-                true => rgb(colors::INPUT_BORDER_FOCUS),
-                false => rgba(colors::INPUT_BORDER),
+                true => theme.input_border_focus,
+                false => theme.input_border,
             })
             .rounded(px(FIELD_RADIUS))
             .squircle()
@@ -249,31 +250,29 @@ impl RenderOnce for TextFieldElement {
                     });
                 }
             })
-            .when(empty && focused, |this| return this.child(caret()))
+            .when(empty && focused, |this| {
+                return this.child(caret(theme.caret));
+            })
             .when(empty, |this| {
-                return this.child(
-                    div()
-                        .text_color(rgba(colors::PLACEHOLDER))
-                        .child(placeholder),
-                );
+                return this.child(div().text_color(theme.placeholder).child(placeholder));
             })
             .when(!empty, |this| {
                 return this
                     .child(div().text_color(text_color).child(before))
-                    .when(focused, |this| return this.child(caret()))
+                    .when(focused, |this| return this.child(caret(theme.caret)))
                     .child(div().text_color(text_color).child(after));
             });
     }
 }
 
 /// The blinking caret, a thin rounded line that breathes while the field holds the keyboard.
-fn caret() -> impl IntoElement {
+fn caret(color: Rgba) -> impl IntoElement {
     return div()
         .w(px(CARET_WIDTH))
         .h(px(CARET_HEIGHT))
         .mx(px(1.0))
         .rounded_full()
-        .bg(rgb(colors::TEXT))
+        .bg(color)
         .with_animation(
             "caret",
             Animation::new(CARET_BLINK)

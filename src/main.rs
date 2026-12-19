@@ -11,17 +11,19 @@
 mod config;
 mod hyprland;
 mod jellyfin;
+mod theme;
 mod ui;
 mod views;
 
 use gpui::{
     AnyView, App, Bounds, Context, Entity, Render, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
+    WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
 use gpui_platform::application;
 
-use crate::config::{TARGET_OPACITY, WINDOW_HEIGHT, WINDOW_WIDTH, colors};
+use crate::config::{TARGET_OPACITY, WINDOW_HEIGHT, WINDOW_WIDTH};
 use crate::jellyfin::Session;
+use crate::theme::{ActiveTheme as _, Theme, with_opacity};
 use crate::views::home::{HomeEvent, HomeView};
 use crate::views::login::{LoginEvent, LoginView};
 
@@ -135,7 +137,8 @@ impl RootView {
 }
 
 impl Render for RootView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = *cx.theme();
         let screen: AnyView = match &self.screen {
             Screen::Login(login) => login.clone().into(),
             Screen::Home(home) => home.clone().into(),
@@ -144,54 +147,24 @@ impl Render for RootView {
             .relative()
             .flex()
             .size_full()
-            .bg(config::rgb_with_opacity(colors::BASE, self.opacity))
+            .bg(with_opacity(theme.background, self.opacity))
             .justify_center()
             .items_center()
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .justify_center()
-                    .items_center()
-                    .child(
-                        div()
-                            .relative()
-                            .w(px(360.0))
-                            .h(px(240.0))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top(px(-40.0))
-                                    .left(px(-40.0))
-                                    .size(px(180.0))
-                                    .rounded_full()
-                                    .bg(rgb(colors::BLUE)),
-                            )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .bottom(px(-40.0))
-                                    .right(px(-40.0))
-                                    .size(px(180.0))
-                                    .rounded_full()
-                                    .bg(rgb(colors::MAUVE)),
-                            ),
-                    ),
-            )
             .child(screen);
     }
 }
 
 fn main() {
     application().run(|cx: &mut App| {
+        cx.set_global(Theme::dark());
+
         let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
         let opacity = hyprland::compensated_app_alpha(TARGET_OPACITY);
 
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_background: WindowBackgroundAppearance::Blurred,
+                window_background: WindowBackgroundAppearance::Opaque,
                 ..Default::default()
             },
             move |window, cx| {

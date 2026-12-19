@@ -3,10 +3,10 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
-use gpui::{Context, EventEmitter, IntoElement, Render, Window, div, prelude::*, px, rgb, rgba};
+use gpui::{Context, EventEmitter, IntoElement, Render, Window, div, prelude::*, px};
 
-use crate::config::{self, colors};
 use crate::jellyfin::Session;
+use crate::theme::ActiveTheme as _;
 
 /// What the home page tells the rest of the app.
 pub enum HomeEvent {
@@ -30,6 +30,7 @@ impl HomeView {
 
 impl Render for HomeView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = *cx.theme();
         let server = self
             .session
             .server_name
@@ -48,23 +49,22 @@ impl Render for HomeView {
                     .gap_4()
                     .w(px(420.0))
                     .p(px(28.0))
-                    .bg(rgba(colors::CARD_BG))
-                    .backdrop_blur(px(config::CARD_BLUR_PX))
+                    .bg(theme.surface)
                     .rounded(px(20.0))
                     .squircle()
                     .border_1()
-                    .border_color(rgba(colors::CARD_BORDER))
+                    .border_color(theme.surface_border)
                     .shadow_lg()
                     .child(
                         div()
                             .text_2xl()
-                            .text_color(rgb(colors::TEXT))
+                            .text_color(theme.foreground)
                             .child(format!("Welcome, {}", self.session.username)),
                     )
                     .child(
                         div()
                             .text_sm()
-                            .text_color(rgb(colors::SUBTEXT))
+                            .text_color(theme.muted_foreground)
                             .child(format!("Connected to {server}")),
                     )
                     .child(
@@ -72,9 +72,10 @@ impl Render for HomeView {
                             .id("sign-out-button")
                             .px(px(18.0))
                             .py(px(8.0))
-                            .bg(rgba(colors::RED_TINT))
-                            .hover(|s| return s.bg(rgb(colors::RED)))
-                            .text_color(rgb(colors::BASE))
+                            .border_1()
+                            .border_color(theme.surface_border)
+                            .hover(|s| return s.bg(theme.input))
+                            .text_color(theme.foreground)
                             .rounded(px(10.0))
                             .squircle()
                             .cursor_pointer()

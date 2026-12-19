@@ -5,11 +5,11 @@
 
 use gpui::{
     Context, Div, Entity, EventEmitter, FontWeight, KeyDownEvent, Render, Task, Window, div,
-    prelude::*, px, rgb, rgba,
+    prelude::*, px,
 };
 
-use crate::config::{self, colors};
 use crate::jellyfin::{self, Session};
+use crate::theme::{ActiveTheme as _, Theme, with_opacity};
 use crate::ui::text_field::{TextField, TextFieldElement, text_field};
 
 /// The width of the sign-in card, in pixels.
@@ -130,7 +130,7 @@ impl LoginView {
     }
 
     /// One label above one field.
-    fn labeled_field(&self, label: &'static str, element: TextFieldElement) -> Div {
+    fn labeled_field(&self, label: &'static str, element: TextFieldElement, theme: Theme) -> Div {
         return div()
             .flex()
             .flex_col()
@@ -139,7 +139,7 @@ impl LoginView {
                 div()
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(colors::SUBTEXT))
+                    .text_color(theme.muted_foreground)
                     .child(label),
             )
             .child(element);
@@ -148,6 +148,7 @@ impl LoginView {
 
 impl Render for LoginView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = *cx.theme();
         let connecting = self.task.is_some();
         return div()
             .size_full()
@@ -162,12 +163,11 @@ impl Render for LoginView {
                     .gap_5()
                     .w(px(CARD_WIDTH))
                     .p(px(28.0))
-                    .bg(rgba(colors::CARD_BG))
-                    .backdrop_blur(px(config::CARD_BLUR_PX))
+                    .bg(theme.surface)
                     .rounded(px(20.0))
                     .squircle()
                     .border_1()
-                    .border_color(rgba(colors::CARD_BORDER))
+                    .border_color(theme.surface_border)
                     .shadow_lg()
                     .child(
                         div()
@@ -177,29 +177,31 @@ impl Render for LoginView {
                             .child(
                                 div()
                                     .text_2xl()
-                                    .text_color(rgb(colors::TEXT))
+                                    .text_color(theme.foreground)
                                     .child("Sign in"),
                             )
                             .child(
                                 div()
                                     .text_sm()
-                                    .text_color(rgb(colors::SUBTEXT))
+                                    .text_color(theme.muted_foreground)
                                     .child("Connect to your Jellyfin server"),
                             ),
                     )
-                    .child(self.labeled_field("Server", text_field("server-field", &self.server)))
-                    .child(
-                        self.labeled_field(
-                            "Username",
-                            text_field("username-field", &self.username),
-                        ),
-                    )
-                    .child(
-                        self.labeled_field(
-                            "Password",
-                            text_field("password-field", &self.password),
-                        ),
-                    )
+                    .child(self.labeled_field(
+                        "Server",
+                        text_field("server-field", &self.server),
+                        theme,
+                    ))
+                    .child(self.labeled_field(
+                        "Username",
+                        text_field("username-field", &self.username),
+                        theme,
+                    ))
+                    .child(self.labeled_field(
+                        "Password",
+                        text_field("password-field", &self.password),
+                        theme,
+                    ))
                     .when_some(self.error.clone(), |this, error| {
                         return this.child(
                             div()
@@ -207,9 +209,9 @@ impl Render for LoginView {
                                 .py(px(8.0))
                                 .rounded(px(8.0))
                                 .squircle()
-                                .bg(rgba(colors::ERROR_BG))
+                                .bg(theme.danger_surface)
                                 .text_sm()
-                                .text_color(rgb(colors::RED))
+                                .text_color(theme.danger)
                                 .child(error),
                         );
                     })
@@ -224,13 +226,13 @@ impl Render for LoginView {
                             .rounded(px(10.0))
                             .squircle()
                             .bg(match connecting {
-                                true => rgba(colors::BLUE_TINT),
-                                false => rgb(colors::BLUE),
+                                true => with_opacity(theme.primary, 0.6),
+                                false => theme.primary,
                             })
                             .when(!connecting, |this| {
-                                return this.hover(|s| return s.bg(rgb(colors::SAPPHIRE)));
+                                return this.hover(|s| return s.bg(theme.primary_hover));
                             })
-                            .text_color(rgb(colors::BASE))
+                            .text_color(theme.primary_foreground)
                             .font_weight(FontWeight::MEDIUM)
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _event, _window, cx| {
