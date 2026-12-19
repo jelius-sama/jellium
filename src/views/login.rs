@@ -33,24 +33,35 @@ pub struct LoginView {
     /// The sign-in on its way to the server, whose presence also keeps the button idle.
     task: Option<Task<()>>,
     error: Option<String>,
+    /// Whether the first field still has to take the keyboard. The page may be built long
+    /// before it is drawn, so the keyboard moves once the first frame is done.
+    focus_pending: bool,
 }
 
 impl LoginView {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         let server = cx.new(|cx| {
             return TextField::new(false, "http://192.168.1.100:8096", cx);
         });
         let username = cx.new(|cx| return TextField::new(false, "Username", cx));
         let password = cx.new(|cx| return TextField::new(true, "Password", cx));
-        let first = server.read(cx).focus_handle().clone();
-        window.focus(&first, cx);
         return Self {
             server,
             username,
             password,
             task: None,
             error: None,
+            focus_pending: true,
         };
+    }
+
+    /// Fills the server and the username from a sign-in the app kept, before the user
+    /// types. The password is never kept, so it always starts empty.
+    pub fn prefill(&mut self, server: &str, username: &str, cx: &mut Context<Self>) {
+        self.server.update(cx, |field, _| field.set_value(server));
+        self.username
+            .update(cx, |field, _| field.set_value(username));
+        cx.notify();
     }
 
     /// The fields in the order the keyboard walks them.
@@ -147,7 +158,14 @@ impl LoginView {
 }
 
 impl Render for LoginView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.focus_pending {
+            self.focus_pending = false;
+            let handle = self.server.read(cx).focus_handle().clone();
+            window.defer(cx, move |window, cx| {
+                window.focus(&handle, cx);
+            });
+        }
         let theme = *cx.theme();
         let connecting = self.task.is_some();
         return div()

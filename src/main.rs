@@ -11,6 +11,7 @@
 mod config;
 mod hyprland;
 mod jellyfin;
+mod storage;
 mod theme;
 mod ui;
 mod views;
@@ -22,7 +23,7 @@ use gpui::{
 use gpui_platform::application;
 
 use crate::config::{TARGET_OPACITY, WINDOW_HEIGHT, WINDOW_WIDTH};
-use crate::jellyfin::Session;
+use crate::jellyfin::{JellyfinError, Session};
 use crate::theme::{ActiveTheme as _, Theme, with_opacity};
 use crate::views::home::{HomeEvent, HomeView};
 use crate::views::login::{LoginEvent, LoginView};
@@ -42,45 +43,49 @@ struct RootView {
 }
 
 impl RootView {
-    fn new(opacity: f32, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let login = Self::open_login(window, cx);
+    fn new(opacity: f32, cx: &mut Context<Self>) -> Self {
+        let login = Self::open_login(cx);
         let this = Self {
             screen: Screen::Login(login),
             opacity,
         };
         this.watch_opacity(cx);
+        this.restore_session(cx);
         return this;
     }
 
     /// Builds the login page and signs the root up for its sign-ins.
-    fn open_login(window: &mut Window, cx: &mut Context<Self>) -> Entity<LoginView> {
-        let login = cx.new(|cx| return LoginView::new(window, cx));
-        cx.subscribe_in(&login, window, Self::on_login_event)
-            .detach();
+    fn open_login(cx: &mut Context<Self>) -> Entity<LoginView> {
+        let login = cx.new(|cx| return LoginView::new(cx));
+        cx.subscribe(&login, Self::on_login_event).detach();
         return login;
     }
 
     /// Builds the home page for a fresh session and signs the root up for signing out.
-    fn open_home(
-        session: &Session,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<HomeView> {
+    fn open_home(session: &Session, cx: &mut Context<Self>) -> Entity<HomeView> {
         let home = cx.new(|_| return HomeView::new(session.clone()));
-        cx.subscribe_in(&home, window, Self::on_home_event).detach();
+        cx.subscribe(&home, Self::on_home_event).detach();
         return home;
     }
 
     fn on_login_event(
         this: &mut Self,
-        _login: &Entity<LoginView>,
+        _login: Entity<LoginView>,
         event: &LoginEvent,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
             LoginEvent::SignedIn(session) => {
-                this.screen = Screen::Home(Self::open_home(session, window, cx));
+                let kept = session.clone();
+                cx.background_executor()
+                    .spawn(async move {
+                        match storage::store_session(&kept) {
+                            Ok(_) => {}
+                            Err(err) => eprintln!("[storage] {}", err),
+                        }
+                    })
+                    .detach();
+                this.screen = Screen::Home(Self::open_home(session, cx));
                 cx.notify();
             }
         }
@@ -88,17 +93,81 @@ impl RootView {
 
     fn on_home_event(
         this: &mut Self,
-        _home: &Entity<HomeView>,
+        _home: Entity<HomeView>,
         event: &HomeEvent,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
             HomeEvent::SignedOut => {
-                this.screen = Screen::Login(Self::open_login(window, cx));
+                cx.background_executor()
+                    .spawn(async {
+                        match storage::clear_session() {
+                            Ok(_) => {}
+                            Err(err) => eprintln!("[storage] {}", err),
+                        }
+                    })
+                    .detach();
+                this.screen = Screen::Login(Self::open_login(cx));
                 cx.notify();
             }
         }
+    }
+
+    /// Brings back the sign-in the app kept, if the server still knows it. While the server
+    /// is asked the login page stays up; a token the server turned down is forgotten, and a
+    /// server that could not be asked is left alone, so an offline start keeps the session
+    /// for the next one.
+    fn restore_session(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let kept = cx
+                .background_executor()
+                .spawn(async {
+                    return storage::load_session();
+                })
+                .await;
+            let session = match kept {
+                Some(session) => session,
+                None => return,
+            };
+            let check = session.clone();
+            let verified = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::verify_session(&check);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match verified {
+                    Ok(()) => {
+                        this.screen = Screen::Home(Self::open_home(&session, cx));
+                    }
+                    Err(err) => {
+                        if let JellyfinError::Status(status) = &err
+                            && matches!(status.as_u16(), 401 | 403)
+                        {
+                            cx.background_executor()
+                                .spawn(async {
+                                    match storage::clear_session() {
+                                        Ok(_) => {}
+                                        Err(err) => eprintln!("[storage] {}", err),
+                                    }
+                                })
+                                .detach();
+                        }
+                        match &this.screen {
+                            Screen::Login(login) => {
+                                login.update(cx, |login, cx| {
+                                    login.prefill(&session.server, &session.username, cx);
+                                });
+                            }
+                            Screen::Home(_) => {}
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Keeps the window background in step with Hyprland's own window opacity, which the
@@ -167,9 +236,9 @@ fn main() {
                 window_background: WindowBackgroundAppearance::Opaque,
                 ..Default::default()
             },
-            move |window, cx| {
+            move |_window, cx| {
                 return cx.new(move |cx| {
-                    return RootView::new(opacity, window, cx);
+                    return RootView::new(opacity, cx);
                 });
             },
         )

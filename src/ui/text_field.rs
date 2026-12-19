@@ -59,6 +59,13 @@ impl TextField {
         return &self.value;
     }
 
+    /// Replaces what the field holds and puts the caret at the end.
+    pub fn set_value(&mut self, value: &str) {
+        self.value = value.to_owned();
+        self.cursor = self.value.len();
+        self.anchor = None;
+    }
+
     pub fn focus_handle(&self) -> &FocusHandle {
         return &self.focus;
     }
