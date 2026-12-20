@@ -15,6 +15,8 @@ mod hyprland;
 mod root;
 mod themes;
 
+use std::borrow::Cow;
+
 use gpui::{App, Bounds, KeyBinding, WindowBounds, WindowOptions, prelude::*, px, size};
 use gpui_platform::application;
 
@@ -93,6 +95,17 @@ fn main() {
             ui::motion::apply(Stillness::System, Pace::Base, cx);
             icons::set("solar");
             views::branding::install(cx);
+            // The design names Inter as the face of the interface, and the bundled copies
+            // go into the text system so every request for the family lands on them, on
+            // any desktop, the face the desktop wears included.
+            let fonts = vec![
+                Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Regular.ttf").as_slice()),
+                Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Bold.ttf").as_slice()),
+            ];
+            match cx.text_system().add_fonts(fonts) {
+                Ok(_) => {}
+                Err(err) => eprintln!("[fonts] the bundled Inter could not be loaded: {err}"),
+            }
             Toasts::install(cx);
             router::init(Destination::Login, cx);
 
