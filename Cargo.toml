@@ -5,6 +5,7 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 
 [dependencies]
+anyhow = "1"
 gpui = { git = "https://github.com/sonorahq/gpui", rev = "2fc3b6b0abb980665e3400bbafb0a678f15011a2", features = ["test-support"] }
 gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "2fc3b6b0abb980665e3400bbafb0a678f15011a2", features = ["font-kit", "wayland", "x11"] }
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls-no-provider", "http2", "gzip"] }

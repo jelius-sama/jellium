@@ -17,9 +17,13 @@ mod hyprland;
 // a second language ships.
 #[allow(unused_imports, dead_code)]
 mod i18n;
+// The icons crate came from Sonora's icons crate; the pack catalog reads as unused until the
+// appearance picker ships.
+#[allow(dead_code)]
 mod icons;
 mod jellyfin;
 mod storage;
+mod themes;
 mod toasts;
 // The ui tree came from Sonora's ui crate, whose own files address their siblings through
 // the crate root. Everything public lands here once, so `crate::theme` and friends keep
@@ -36,7 +40,7 @@ pub use i18n::{FluentArgs, Value, lookup};
 
 use gpui::{
     AnyView, App, Bounds, Context, Entity, Hsla, KeyBinding, Render, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowOptions, div, prelude::*, px, rgba, size,
+    WindowBackgroundAppearance, WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
 use gpui_platform::application;
 
@@ -56,14 +60,17 @@ enum Screen {
 /// them as the user signs in and out.
 struct RootView {
     screen: Screen,
+    stack: Entity<toasts::ToastStack>,
     opacity: f32,
 }
 
 impl RootView {
     fn new(opacity: f32, cx: &mut Context<Self>) -> Self {
         let login = Self::open_login(cx);
+        let stack = cx.new(toasts::ToastStack::new);
         let this = Self {
             screen: Screen::Login(login),
+            stack,
             opacity,
         };
         this.watch_opacity(cx);
@@ -234,10 +241,11 @@ impl Render for RootView {
             .flex()
             .size_full()
             .bg(with_opacity(theme.background, self.opacity))
+            .text_color(theme.foreground)
             .justify_center()
             .items_center()
             .child(screen)
-            .child(toasts::stack(cx));
+            .child(self.stack.clone());
     }
 }
 
@@ -293,19 +301,9 @@ fn main() {
         .run(|cx: &mut App| {
             cx.bind_keys(input_bindings());
 
-            let look = Look {
-                kind: ThemeKind::Dark,
-                rounding: Rounding::Rounded,
-                rows: RowSize::Regular,
-                font: 14.,
-                transparent: false,
-                transparency: 1.,
-                blur: false,
-                blur_window: false,
-                tint: Some(rgba(0xcba6f7ff).into()),
-                tint_secondary: None,
-            };
-            Theme::init(look, &ThemeOverrides::default(), cx);
+            themes::install(cx);
+            ui::motion::apply(ui::Stillness::System, ui::Pace::Base, cx);
+            icons::set("solar");
             toasts::Toasts::install(cx);
             branding::install(cx);
 
