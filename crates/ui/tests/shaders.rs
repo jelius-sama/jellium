@@ -1,3 +1,8 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+ */
+
 //! Every shader under `shaders/` must register. GPUI validates a source with naga when it
 //! registers it, and a source that fails validation is logged once at paint time and then
 //! paints nothing, so a broken shader would show as a missing surface rather than an error.

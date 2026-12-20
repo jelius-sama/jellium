@@ -1,3 +1,8 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+ */
+
 // Wash: soft radial blobs of colour laid over a surface that shows the desktop through it, the
 // header of a page tinted by the colours of the artwork above. Each blob is an ellipse around
 // its centre, its colour fading to nothing at the reach, and the blobs stack the way CSS
