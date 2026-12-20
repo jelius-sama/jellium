@@ -5,41 +5,37 @@
 
 use std::borrow::Cow;
 
-use gpui::{AssetSource, Result, SharedString};
+use gpui::{App, AssetSource, Result, SharedString};
 
-/// The files the binary carries, looked up by the path they sit at under `assets/`. A file
-/// dropped into that folder joins the binary by being named here, so nothing is read from
-/// the disk the app runs on.
+/// The embedded assets exposed to GPUI: the icon packs through the icons registry, and the
+/// brand mark besides them.
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some(bytes) = crate::icons::asset(path) {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
         return Ok(match path {
-            "icons/check-circle.svg" => Some(Cow::Borrowed(
-                include_bytes!("../assets/icons/check-circle.svg").as_slice(),
+            "branding/logo.svg" => Some(Cow::Borrowed(
+                include_bytes!("../assets/branding/logo.svg").as_slice(),
             )),
-            "icons/close-circle.svg" => Some(Cow::Borrowed(
-                include_bytes!("../assets/icons/close-circle.svg").as_slice(),
-            )),
-            "icons/danger-triangle.svg" => Some(Cow::Borrowed(
-                include_bytes!("../assets/icons/danger-triangle.svg").as_slice(),
-            )),
-            "icons/info-circle.svg" => Some(Cow::Borrowed(
-                include_bytes!("../assets/icons/info-circle.svg").as_slice(),
+            "branding/icon.svg" => Some(Cow::Borrowed(
+                include_bytes!("../assets/branding/icon.svg").as_slice(),
             )),
             _ => None,
         });
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        return Ok(match path {
-            "icons" => vec![
-                "icons/check-circle.svg".into(),
-                "icons/close-circle.svg".into(),
-                "icons/danger-triangle.svg".into(),
-                "icons/info-circle.svg".into(),
-            ],
-            _ => Vec::new(),
-        });
+        return crate::icons::Assets.list(path);
+    }
+}
+
+/// Fonts are not embedded yet; the system fonts serve through font-kit.
+impl Assets {
+    #[allow(dead_code)]
+    pub fn load_fonts(&self, _cx: &App) -> Result<()> {
+        return Ok(());
     }
 }

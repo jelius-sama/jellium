@@ -1,0 +1,142 @@
+// Generates the icon registry from `assets/icons`: one entry per icon in every pack, with
+// the bytes embedded straight from the assets folder, plus the sorted list of names every
+// pack may be asked to draw.
+
+// AGENTS.md requires an explicit `return` wherever a value is handed back, which clippy's
+// `needless_return` would otherwise flag on every function.
+#![allow(clippy::needless_return)]
+
+use std::env;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::PathBuf;
+
+const BASE: &str = "lucide";
+const KIND: &str = "svg";
+
+fn main() {
+    let assets = workspace().join("assets/icons");
+
+    let mut packs: Vec<(String, Vec<PathBuf>)> = folders(&assets);
+    packs.sort_by_key(|(id, _)| (id != BASE, id.clone()));
+
+    let mut icons = String::new();
+    let mut declared = String::new();
+    let mut names = Vec::new();
+    let mut start = 0;
+
+    for (id, files) in &packs {
+        let mut sorted = files.clone();
+        sorted.sort();
+        for file in &sorted {
+            let name = file
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .expect("an icon file names itself in utf-8")
+                .to_owned();
+            let path = format!("icons/{id}/{name}.{KIND}");
+            // The icon is staged into the output directory, since an include path inside the
+            // generated file resolves from there and an absolute one would not travel between
+            // checkouts that share a target directory.
+            let staged = staged(file, id, &name);
+            writeln!(
+                icons,
+                "    Icon {{ name: {name:?}, path: {path:?}, bytes: include_bytes!(concat!(env!(\"OUT_DIR\"), {staged:?})) }},"
+            )
+            .expect("a string never fails");
+            println!("cargo:rerun-if-changed={}", file.display());
+            names.push(name);
+        }
+
+        let end = start + sorted.len();
+        writeln!(
+            declared,
+            "    Pack {{ id: {id:?}, start: {start}, end: {end} }},"
+        )
+        .expect("a string never fails");
+        start = end;
+    }
+
+    names.sort();
+    names.dedup();
+    let names: String = names
+        .iter()
+        .map(|name| format!("    {name:?},\n"))
+        .collect();
+
+    let source = format!(
+        "pub(crate) static ICONS: &[Icon] = &[\n{icons}];\n\n\
+         pub(crate) static PACKS: &[Pack] = &[\n{declared}];\n\n\
+         pub static NAMES: &[&str] = &[\n{names}];\n"
+    );
+
+    let out = PathBuf::from(env::var("OUT_DIR").expect("cargo sets the output")).join("packs.rs");
+    fs::write(&out, source).expect("cannot write the icon registry");
+    println!("cargo:rerun-if-changed=build.rs");
+}
+
+/// The folders directly inside `assets/icons`, each with the icon files it holds. Loose
+/// files, such as the license and this folder's readme, are left out.
+fn folders(assets: &PathBuf) -> Vec<(String, Vec<PathBuf>)> {
+    let read = match fs::read_dir(assets) {
+        Ok(read) => read,
+        Err(err) => {
+            panic!("cannot read {}: {err}", assets.display());
+        }
+    };
+    let mut packs = Vec::new();
+    for entry in read {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) => panic!("cannot read an entry of {}: {err}", assets.display()),
+        };
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let id = match path.file_name().and_then(|name| name.to_str()) {
+            Some(id) => id.to_owned(),
+            None => continue,
+        };
+        let mut files = Vec::new();
+        let inner = match fs::read_dir(&path) {
+            Ok(inner) => inner,
+            Err(err) => panic!("cannot read {}: {err}", path.display()),
+        };
+        for file in inner {
+            let file = match file {
+                Ok(file) => file,
+                Err(err) => panic!("cannot read an entry of {}: {err}", path.display()),
+            };
+            let path = file.path();
+            let is_svg = path.extension().is_some_and(|kind| kind == KIND);
+            if is_svg {
+                files.push(path);
+            }
+        }
+        packs.push((id, files));
+    }
+    return packs;
+}
+
+/// The workspace root, reached through the crate's own manifest directory.
+fn workspace() -> PathBuf {
+    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("cargo names the crate"));
+    return manifest;
+}
+
+/// Copies `file` into the output directory under its pack and name, and answers the path
+/// that reads it back from there, relative to the output directory the generated file
+/// prefixes itself.
+fn staged(file: &PathBuf, pack: &str, name: &str) -> String {
+    let out = PathBuf::from(env::var("OUT_DIR").expect("cargo sets the output"));
+    let folder = out.join("icons").join(pack);
+    if let Err(err) = fs::create_dir_all(&folder) {
+        panic!("cannot make {}: {err}", folder.display());
+    }
+    let copy = folder.join(format!("{name}.{KIND}"));
+    if let Err(err) = fs::copy(file, &copy) {
+        panic!("cannot stage {}: {err}", file.display());
+    }
+    return format!("/icons/{pack}/{name}.{KIND}");
+}
