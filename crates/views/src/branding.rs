@@ -67,7 +67,16 @@ pub fn wordmark(cx: &App) -> Option<Arc<RenderImage>> {
 /// Renders the brand svg in its own colors at `side` wide, its height following the svg's
 /// own shape.
 fn rasterize(svg: &[u8], side: u32) -> Result<RenderImage, String> {
+    // The wordmark writes the app's name in text, and usvg draws text only from the fonts
+    // it is handed: the bundled Inter first, so the mark always draws in the face the
+    // design names, and the desktop's own fonts behind it for anything else.
     let mut options = Options::default();
+    options.fontdb_mut().load_font_data(
+        include_bytes!("../../../assets/fonts/Inter-Regular.ttf").to_vec(),
+    );
+    options
+        .fontdb_mut()
+        .load_font_data(include_bytes!("../../../assets/fonts/Inter-Bold.ttf").to_vec());
     options.fontdb_mut().load_system_fonts();
     let tree = match Tree::from_data(svg, &options) {
         Ok(tree) => tree,
@@ -108,9 +117,24 @@ mod tests {
             Ok(_) => {}
             Err(err) => panic!("the icon did not rasterize: {err}"),
         }
-        match rasterize(include_bytes!("../../../assets/branding/brand.svg"), WORDMARK_SIDE) {
-            Ok(_) => {}
+        let wordmark = match rasterize(include_bytes!("../../../assets/branding/brand.svg"), WORDMARK_SIDE) {
+            Ok(wordmark) => wordmark,
             Err(err) => panic!("the wordmark did not rasterize: {err}"),
-        }
+        };
+        // The wordmark's name draws in the bundled Inter, so the region past the icon
+        // carries ink even on a desktop without a single font of its own.
+        let bytes = match wordmark.as_bytes(0) {
+            Some(bytes) => bytes,
+            None => panic!("the wordmark carries no frame"),
+        };
+        let width = wordmark.size(0).width.0 as usize;
+        let inked = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(index, pixel)| index % width >= 140 && pixel[3] > 0)
+            .count();
+        assert!(inked > 0, "the wordmark's text drew no ink");
     }
 }
