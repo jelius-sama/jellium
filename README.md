@@ -6,7 +6,8 @@
 
 A native, Linux-only Jellyfin media client built with Rust and
 [GPUI](https://github.com/sonorahq/gpui) — no Electron, no webviews, one window
-drawn by the GPU.
+drawn by the GPU, built to feel like a desktop application and not a website in
+a wrapper.
 
 Jellium talks to a Jellyfin server over its REST API, keeps the access token it
 earns in a sqlite database under the XDG data directory, and draws every surface
@@ -20,17 +21,13 @@ compositor config reloads.
 
 ## Features
 
-- A native GPUI interface of solid surfaces, themed Catppuccin Mocha with Latte
-  waiting behind a switch and mauve as the accent
-- Sign-in to any Jellyfin server: the address as typed — a bare host becomes
-  `http://` — password authentication, and a token that is kept while the
-  password never is
-- Sessions kept in sqlite under the XDG data directory, with the token checked
-  against the server when the app starts and forgotten the moment the server
-  turns it down
-- A Hyprland-aware window background, compensated against the compositor's own
-  opacity
-- Toasts for everything that fails, after Sonner
+- Runs against your own server — no accounts, no cloud, no telemetry
+- Sign-in with a username and password, where the address can be typed without
+  its scheme
+- Sessions that survive a restart: the app comes back signed in, and asks
+  again only when the server no longer knows the session
+- A polished dark interface built on Catppuccin Mocha, drawn by the GPU from
+  top to bottom
 
 ## Roadmap
 
@@ -38,6 +35,9 @@ compositor config reloads.
 - Playback through mpv, with subtitles and audio track selection
 - Watch state and playback progress reported back to the server
 - Transcoding for when a file does not fit the connection
+- Motion throughout: springs and smooth transitions on every view, the way a
+  native app moves
+- Keyboard navigation across the whole interface
 - Settings, including the switch to the light theme
 
 ## Screenshots
@@ -84,6 +84,11 @@ Patches are reviewed by reply, and accepted work is applied by a maintainer.
 
 ## License
 
-Jellium is [GPL-3.0-or-later](LICENSE). The icons in `assets/icons` come from
-the [Solar icon set](https://github.com/480-Design/Solar-Icon-Set) by
+Jellium is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version — the full text is in [LICENSE](LICENSE).
+
+The icons in `assets/icons` come from the
+[Solar icon set](https://github.com/480-Design/Solar-Icon-Set) by
 480 Design (CC BY 4.0).
