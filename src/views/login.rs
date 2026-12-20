@@ -4,15 +4,14 @@
  */
 
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, KeyDownEvent, Render, Task, Window, div, img,
+    Context, Entity, EventEmitter, Focusable as _, KeyDownEvent, Render, Task, Window, div,
     prelude::*, px,
 };
 
 use crate::branding;
 use crate::jellyfin::{self, Session};
-use crate::theme::{ActiveTheme as _, Theme, with_opacity};
-use crate::ui::text_field::{TextField, TextFieldElement, text_field};
-use crate::ui::toast::{Kind, Toasts};
+use crate::toasts::{Kind, Toasts};
+use crate::ui::{ActiveTheme as _, Button, Input, Label};
 
 /// The width of the sign-in card, in pixels.
 const CARD_WIDTH: f32 = 420.0;
@@ -27,11 +26,11 @@ impl EventEmitter<LoginEvent> for LoginView {}
 
 /// The login page: the address of a Jellyfin server, a username and a password, and one
 /// button that asks the server for a session. While a sign-in is under way the button
-/// answers nothing, and whatever the server said shows under the fields.
+/// answers nothing, and whatever the server said arrives as a toast.
 pub struct LoginView {
-    server: Entity<TextField>,
-    username: Entity<TextField>,
-    password: Entity<TextField>,
+    server: Entity<Input>,
+    username: Entity<Input>,
+    password: Entity<Input>,
     /// The sign-in on its way to the server, whose presence also keeps the button idle.
     task: Option<Task<()>>,
     /// Whether the first field still has to take the keyboard. The page may be built long
@@ -42,10 +41,10 @@ pub struct LoginView {
 impl LoginView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let server = cx.new(|cx| {
-            return TextField::new(false, "http://192.168.1.100:8096", cx);
+            return Input::new("http://192.168.1.100:8096", cx);
         });
-        let username = cx.new(|cx| return TextField::new(false, "Username", cx));
-        let password = cx.new(|cx| return TextField::new(true, "Password", cx));
+        let username = cx.new(|cx| return Input::new("Username", cx));
+        let password = cx.new(|cx| return Input::new("Password", cx).masked());
         return Self {
             server,
             username,
@@ -58,14 +57,15 @@ impl LoginView {
     /// Fills the server and the username from a sign-in the app kept, before the user
     /// types. The password is never kept, so it always starts empty.
     pub fn prefill(&mut self, server: &str, username: &str, cx: &mut Context<Self>) {
-        self.server.update(cx, |field, _| field.set_value(server));
+        self.server
+            .update(cx, |field, cx| field.set_text(server, cx));
         self.username
-            .update(cx, |field, _| field.set_value(username));
+            .update(cx, |field, cx| field.set_text(username, cx));
         cx.notify();
     }
 
     /// The fields in the order the keyboard walks them.
-    fn fields(&self) -> [&Entity<TextField>; 3] {
+    fn fields(&self) -> [&Entity<Input>; 3] {
         return [&self.server, &self.username, &self.password];
     }
 
@@ -73,7 +73,7 @@ impl LoginView {
     fn cycle_focus(&self, reverse: bool, window: &mut Window, cx: &mut Context<Self>) {
         let fields = self.fields();
         let current = fields.iter().position(|field| {
-            return field.read(cx).focus_handle().is_focused(window);
+            return field.read(cx).focus_handle(cx).is_focused(window);
         });
         let next = match (current, reverse) {
             (Some(ix), false) => (ix + 1) % fields.len(),
@@ -81,7 +81,7 @@ impl LoginView {
             (None, false) => 0,
             (None, true) => fields.len() - 1,
         };
-        let handle = fields[next].read(cx).focus_handle().clone();
+        let handle = fields[next].read(cx).focus_handle(cx).clone();
         window.focus(&handle, cx);
     }
 
@@ -105,9 +105,9 @@ impl LoginView {
         if self.task.is_some() {
             return;
         }
-        let server = self.server.read(cx).value().to_owned();
-        let username = self.username.read(cx).value().trim().to_owned();
-        let password = self.password.read(cx).value().to_owned();
+        let server = self.server.read(cx).text().to_owned();
+        let username = self.username.read(cx).text().trim().to_owned();
+        let password = self.password.read(cx).text().to_owned();
         if username.is_empty() {
             Toasts::show(Kind::Warning, "Enter a username", cx);
             return;
@@ -139,19 +139,13 @@ impl LoginView {
     }
 
     /// One label above one field.
-    fn labeled_field(&self, label: &'static str, element: TextFieldElement, theme: Theme) -> Div {
+    fn labeled_field(&self, label: &'static str, field: &Entity<Input>) -> impl IntoElement {
         return div()
             .flex()
             .flex_col()
             .gap_1p5()
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.muted_foreground)
-                    .child(label),
-            )
-            .child(element);
+            .child(Label::new(label).eyebrow())
+            .child(field.clone());
     }
 }
 
@@ -159,7 +153,7 @@ impl Render for LoginView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.focus_pending {
             self.focus_pending = false;
-            let handle = self.server.read(cx).focus_handle().clone();
+            let handle = self.server.read(cx).focus_handle(cx).clone();
             window.defer(cx, move |window, cx| {
                 window.focus(&handle, cx);
             });
@@ -179,11 +173,10 @@ impl Render for LoginView {
                     .gap_5()
                     .w(px(CARD_WIDTH))
                     .p(px(28.0))
-                    .bg(theme.surface)
-                    .rounded(px(20.0))
-                    .squircle()
+                    .bg(theme.popover)
+                    .rounded(theme.radius)
                     .border_1()
-                    .border_color(theme.surface_border)
+                    .border_color(theme.border)
                     .shadow_lg()
                     .child(
                         div()
@@ -191,69 +184,35 @@ impl Render for LoginView {
                             .items_start()
                             .gap_3()
                             .when_some(branding::mark(cx), |this, mark| {
-                                return this.child(img(mark).size(px(36.0)).flex_none());
+                                return this.child(gpui::img(mark).size(px(36.0)).flex_none());
                             })
                             .child(
                                 div()
                                     .flex()
                                     .flex_col()
                                     .gap_1()
+                                    .child(Label::new("Sign in").title())
                                     .child(
-                                        div()
-                                            .text_2xl()
-                                            .text_color(theme.foreground)
-                                            .child("Sign in"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .text_color(theme.muted_foreground)
-                                            .child("Connect to your Jellyfin server"),
+                                        Label::new("Connect to your Jellyfin server")
+                                            .text_color(theme.muted_foreground),
                                     ),
                             ),
                     )
-                    .child(self.labeled_field(
-                        "Server",
-                        text_field("server-field", &self.server),
-                        theme,
-                    ))
-                    .child(self.labeled_field(
-                        "Username",
-                        text_field("username-field", &self.username),
-                        theme,
-                    ))
-                    .child(self.labeled_field(
-                        "Password",
-                        text_field("password-field", &self.password),
-                        theme,
-                    ))
+                    .child(self.labeled_field("Server", &self.server))
+                    .child(self.labeled_field("Username", &self.username))
+                    .child(self.labeled_field("Password", &self.password))
                     .child(
-                        div()
-                            .id("sign-in-button")
-                            .flex()
-                            .justify_center()
-                            .items_center()
-                            .w_full()
-                            .py(px(10.0))
-                            .rounded(px(10.0))
-                            .squircle()
-                            .bg(match connecting {
-                                true => with_opacity(theme.primary, 0.6),
-                                false => theme.primary,
-                            })
-                            .when(!connecting, |this| {
-                                return this.hover(|s| return s.bg(theme.primary_hover));
-                            })
-                            .text_color(theme.primary_foreground)
-                            .font_weight(FontWeight::MEDIUM)
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _event, _window, cx| {
-                                this.submit(cx);
-                            }))
-                            .child(match connecting {
+                        Button::new("sign-in-button")
+                            .label(match connecting {
                                 true => "Connecting\u{2026}",
                                 false => "Sign in",
-                            }),
+                            })
+                            .primary()
+                            .disabled(connecting)
+                            .w_full()
+                            .on_click(cx.listener(|this, _event, _window, cx| {
+                                this.submit(cx);
+                            })),
                     ),
             );
     }

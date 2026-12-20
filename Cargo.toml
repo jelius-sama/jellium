@@ -5,7 +5,8 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 
 [dependencies]
-gpui = { git = "https://github.com/sonorahq/gpui", rev = "2fc3b6b0abb980665e3400bbafb0a678f15011a2" }
+anyhow = "1"
+gpui = { git = "https://github.com/sonorahq/gpui", rev = "2fc3b6b0abb980665e3400bbafb0a678f15011a2", features = ["test-support"] }
 gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "2fc3b6b0abb980665e3400bbafb0a678f15011a2", features = ["font-kit", "wayland", "x11"] }
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls-no-provider", "http2", "gzip"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
@@ -19,6 +20,15 @@ dirs = "7"
 image = { version = "0.25", default-features = false }
 resvg = "0.49"
 usvg = "0.49"
+fast_image_resize = { version = "6.2", default-features = false, features = ["image"] }
+futures = "0.3"
+log = "0.4"
+qrcodegen = "1"
+unicode-bidi = "0.3"
+unicode-segmentation = "1.13"
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "background", "inhibit", "settings"] }
+fluent-bundle = "0.16"
+unic-langid = { version = "0.9", features = ["macros"] }
 
 [profile.dev.package.gpui]
 opt-level = 3
