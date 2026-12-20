@@ -22,8 +22,9 @@ struct ThemeFile {
     theme: ThemeOverrides,
 }
 
-/// The theme the app wears while it has no appearance settings: Catppuccin Mocha, straight
-/// from the file Sonora bundles, laid over the framework's own dark palette.
+/// The theme the app wears while it has no appearance settings: Catppuccin Mocha from the
+/// file Sonora bundles, laid over the framework's own dark palette with the recessed field
+/// fill the design asks for.
 pub fn install(cx: &mut gpui::App) {
     let file: ThemeFile =
         match serde_json::from_str(include_str!("../assets/themes/catppuccin/mocha.json")) {

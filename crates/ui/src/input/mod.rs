@@ -333,6 +333,9 @@ pub struct Input {
     /// Whether the field holds something that was turned down, which its border shows in the
     /// danger colour until it is cleared.
     invalid: bool,
+    /// Text drawn muted before the field's text, a fixed part of the value such as the scheme
+    /// of an address. It steps aside once the text carries a scheme of its own.
+    prefix: Option<SharedString>,
     /// The Fluent key of the muted unit drawn after the text inside the field.
     suffix: Option<SharedString>,
     /// Text drawn muted at the field's end, after the text, that changes on its own.
@@ -374,6 +377,7 @@ impl Input {
             masked: false,
             end: false,
             invalid: false,
+            prefix: None,
             suffix: None,
             trailing: None,
             shortcut: None,
@@ -452,6 +456,13 @@ impl Input {
     /// line up by their last digit. Text too long for the field starts at its start as usual.
     pub fn align_end(mut self) -> Self {
         self.end = true;
+        self
+    }
+
+    /// Draws `text` muted before the field's text, a fixed part of the value such as the
+    /// scheme of an address.
+    pub fn prefix(mut self, text: impl Into<SharedString>) -> Self {
+        self.prefix = Some(text.into());
         self
     }
 

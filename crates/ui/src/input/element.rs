@@ -302,9 +302,11 @@ impl Render for Input {
             (false, true) => theme.metrics.control_small,
             (false, false) => theme.metrics.field,
         };
+        // A field that stands on its own is a pill, its ends rounded out to half its height,
+        // while one tucked into a menu keeps the softer corner a menu's own edge asks for.
         let radius = match self.tucked {
             true => crate::tucked(theme.radius, window),
-            false => theme.radius,
+            false => height / 2.,
         };
 
         let focused = self.focus_handle.is_focused(window);
@@ -483,6 +485,19 @@ impl Render for Input {
                         .text_color(theme.muted_foreground),
                 )
             })
+            .when_some(
+                self.prefix
+                    .clone()
+                    .filter(|_| !self.content.contains("://")),
+                |this, prefix| {
+                    this.child(
+                        div()
+                            .flex_none()
+                            .text_color(theme.muted_foreground)
+                            .child(prefix),
+                    )
+                },
+            )
             .child(Text { input: cx.entity() })
             .when_some(self.suffix.clone(), |this, key| {
                 this.child(

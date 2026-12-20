@@ -232,6 +232,7 @@ pub struct ThemeOverrides {
     pub secondary: Option<String>,
     pub secondary_hover: Option<String>,
     pub secondary_active: Option<String>,
+    pub field: Option<String>,
     pub primary: Option<String>,
     pub primary_foreground: Option<String>,
     pub primary_hover: Option<String>,
@@ -276,6 +277,7 @@ impl ThemeOverrides {
                 | "secondary"
                 | "secondary_hover"
                 | "secondary_active"
+                | "field"
                 | "primary"
                 | "primary_foreground"
                 | "primary_hover"
@@ -326,6 +328,7 @@ impl ThemeOverrides {
             secondary,
             secondary_hover,
             secondary_active,
+            field,
             primary,
             primary_foreground,
             primary_hover,
@@ -381,6 +384,9 @@ pub struct Theme {
     /// usually covers, so only what shows through a hover moved, not its contrast.
     pub secondary_hover: Hsla,
     pub secondary_active: Hsla,
+    /// The fill a field that stands on its own draws, the recessed surface below the page it
+    /// sits on.
+    pub field: Hsla,
     pub primary: Hsla,
     pub primary_foreground: Hsla,
     pub primary_hover: Hsla,
@@ -453,6 +459,7 @@ impl Theme {
             secondary: rgb(0x171717).into(),
             secondary_hover: rgba(0x36363666).into(),
             secondary_active: rgba(0x4d4d4d66).into(),
+            field: rgb(0x050505).into(),
             primary: rgb(0xfafafa).into(),
             primary_foreground: rgb(0x171717).into(),
             primary_hover: rgba(0xe5e5e5b3).into(),
@@ -501,6 +508,7 @@ impl Theme {
             secondary: rgb(0xf5f5f5).into(),
             secondary_hover: rgba(0xd5d5d566).into(),
             secondary_active: rgba(0xb7b7b766).into(),
+            field: rgb(0xf0f0f0).into(),
             primary: rgb(0x171717).into(),
             primary_foreground: rgb(0xfafafa).into(),
             primary_hover: rgba(0x262626b3).into(),
@@ -559,6 +567,7 @@ impl Theme {
             secondary,
             secondary_hover,
             secondary_active,
+            field,
             muted,
             popover,
             sidebar,
@@ -623,6 +632,7 @@ impl Theme {
             self.secondary,
             self.muted,
             self.sidebar_accent,
+            self.field,
         ];
         let reads = |text: Hsla| {
             grounds.iter().all(|&ground| {
@@ -750,6 +760,7 @@ impl Theme {
             secondary,
             secondary_hover,
             secondary_active,
+            field,
             primary,
             primary_foreground,
             primary_hover,
@@ -797,6 +808,7 @@ impl Theme {
         apply_color!(secondary);
         apply_color!(secondary_hover);
         apply_color!(secondary_active);
+        apply_color!(field);
         apply_color!(primary);
         apply_color!(primary_foreground);
         apply_color!(primary_hover);
@@ -867,6 +879,7 @@ impl Theme {
             &mut self.secondary,
             &mut self.secondary_hover,
             &mut self.secondary_active,
+            &mut self.field,
             &mut self.muted,
             &mut self.table_hover,
             &mut self.table_active,
