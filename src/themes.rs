@@ -46,8 +46,10 @@ pub fn install(cx: &mut gpui::App) {
         font: 14.,
         transparent: false,
         transparency: 1.,
-        blur: false,
-        blur_window: false,
+        // The design's glass surfaces frost what they float on, and the window asks the
+        // compositor to blur the desktop behind it.
+        blur: true,
+        blur_window: true,
         tint: None,
         tint_secondary: None,
     };

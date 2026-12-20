@@ -15,10 +15,7 @@ mod hyprland;
 mod root;
 mod themes;
 
-use gpui::{
-    App, Bounds, KeyBinding, WindowBackgroundAppearance, WindowBounds, WindowOptions, prelude::*,
-    px, size,
-};
+use gpui::{App, Bounds, KeyBinding, WindowBounds, WindowOptions, prelude::*, px, size};
 use gpui_platform::application;
 
 use crate::actions::{NavigateBack, NavigateForward, Quit};
@@ -27,10 +24,10 @@ use crate::root::RootView;
 use router::Destination;
 use state::toast::Toasts;
 use ui::{
-    Backspace, BackspaceToStart, BackspaceWord, Copy, Cut, Delete, DeleteToEnd, DeleteWord,
-    Dismiss, End, Home, INPUT_CONTEXT, Left, Pace, Paste, Redo, Right, SelectAll, SelectEnd,
-    SelectHome, SelectLeft, SelectRight, SelectWordLeft, SelectWordRight, Space, Stillness, Undo,
-    WordLeft, WordRight,
+    ActiveTheme as _, Backspace, BackspaceToStart, BackspaceWord, Copy, Cut, Delete, DeleteToEnd,
+    DeleteWord, Dismiss, End, Home, INPUT_CONTEXT, Left, Pace, Paste, Redo, Right, SelectAll,
+    SelectEnd, SelectHome, SelectLeft, SelectRight, SelectWordLeft, SelectWordRight, Space,
+    Stillness, Undo, WordLeft, WordRight,
 };
 
 /// The keys the app answers: the text fields' editing keys over the ui crate's input
@@ -111,11 +108,14 @@ fn main() {
 
             let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
             let opacity = hyprland::compensated_app_alpha(TARGET_OPACITY);
+            // The look's blur decides the window's background: a blurred window where the
+            // platform can blur the desktop behind it, a plain see-through one where not.
+            let background = ui::backdrop(cx.theme().blur_window, cx.theme().transparent);
 
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_background: WindowBackgroundAppearance::Opaque,
+                    window_background: background,
                     ..Default::default()
                 },
                 move |_window, cx| {
