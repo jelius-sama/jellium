@@ -5,12 +5,13 @@
 
 use gpui::{
     App, Context, Entity, EventEmitter, Focusable as _, FontWeight, KeyDownEvent, Render, Task,
-    TextAlign, Window, div, prelude::*, px,
+    Window, accesskit::Role, div, prelude::*, px, rgba,
 };
 
+use crate::branding;
 use jellyfin::Session;
 use state::toast::{Kind, Toasts};
-use ui::{ActiveTheme as _, Button, Input, Label, Text};
+use ui::{ActiveTheme as _, Button, Input, Label, Text, Wash};
 
 /// The width of the sign-in column, in pixels.
 const COLUMN_WIDTH: f32 = 380.0;
@@ -42,7 +43,7 @@ impl LoginView {
         let server = cx.new(|cx| {
             return Input::new("jellyfin.example.com", cx).prefix("https://");
         });
-        let username = cx.new(|cx| return Input::new("jelius", cx));
+        let username = cx.new(|cx| return Input::new("username", cx));
         let password = cx.new(|cx| return Input::new("Password", cx).masked());
         return Self {
             server,
@@ -171,12 +172,22 @@ impl Render for LoginView {
         let connecting = self.task.is_some();
         return div()
             .size_full()
+            .relative()
             .flex()
             .justify_center()
             .items_center()
             .on_key_down(cx.listener(Self::on_key))
+            // The wash the sign-in lays over the window: two tints in the corners the design
+            // puts them in, each reaching half the window's width and three fifths of its
+            // height. It stays see-through, so the wallpaper behind a faded window reads on.
+            .child(
+                Wash::new()
+                    .blob(rgba(0x3b2a6355), [0.30, 0.20], [0.50, 0.60])
+                    .blob(rgba(0x1f254755), [0.80, 0.90], [0.50, 0.60]),
+            )
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_col()
                     .gap_3p5()
@@ -186,12 +197,25 @@ impl Render for LoginView {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(
-                                Label::new("Jellium")
-                                    .heading("sign-in-title", 1)
-                                    .text_size(theme.text(Text::Display))
-                                    .font_weight(FontWeight::BOLD),
-                            )
+                            // The wordmark stands in for the page's title, announced as one;
+                            // the text takes its place should the mark fail to rasterize.
+                            .map(|this| match branding::wordmark(cx) {
+                                Some(mark) => this.child(
+                                    div()
+                                        .id("sign-in-wordmark")
+                                        .role(Role::Heading)
+                                        .aria_level(1)
+                                        .aria_label("Jellium")
+                                        // brand.svg runs 360 by 96, so this keeps its shape.
+                                        .child(gpui::img(mark).w(px(135.)).h(px(36.))),
+                                ),
+                                None => this.child(
+                                    Label::new("Jellium")
+                                        .heading("sign-in-title", 1)
+                                        .text_size(theme.text(Text::Display))
+                                        .font_weight(FontWeight::BOLD),
+                                ),
+                            })
                             .child(
                                 Label::new("Connect to your Jellyfin server.")
                                     .text_size(theme.text(Text::Label))
@@ -214,12 +238,6 @@ impl Render for LoginView {
                             .on_click(cx.listener(|this, _event, _window, cx| {
                                 this.submit(cx);
                             })),
-                    )
-                    .child(
-                        Label::new("No scheme needed. Jellium tries https first, then http.")
-                            .text_size(theme.text(Text::Label))
-                            .text_color(theme.muted_foreground)
-                            .text_align(TextAlign::Center),
                     ),
             );
     }

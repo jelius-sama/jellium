@@ -10,23 +10,30 @@ use image::{Frame, RgbaImage};
 use resvg::tiny_skia::{Pixmap, Transform};
 use usvg::Tree;
 
-/// The side length the brand mark is rasterized at, which leaves room for the sizes every
+/// The side length the brand icon is rasterized at, which leaves room for the sizes every
 /// view shows it at on a 2x display.
 const MARK_SIDE: u32 = 256;
+/// The width the wordmark is rasterized at, the wider of the two for the longer it is.
+const WORDMARK_SIDE: u32 = 512;
 
-/// The brand mark, rasterized in its own colors once at startup.
+/// The brand icon, rasterized in its own colors once at startup.
 struct Mark(Arc<RenderImage>);
 
 impl Global for Mark {}
 
-/// Rasterizes the brand icon once, so every view can draw it with `img()`. The `svg()`
-/// element would flatten the mark to a single color, since it tints the alpha mask of an
-/// svg with the text color, and the mark is drawn in several.
+/// The brand wordmark, rasterized in its own colors once at startup.
+struct Wordmark(Arc<RenderImage>);
+
+impl Global for Wordmark {}
+
+/// Rasterizes the brand icon and the wordmark once, so every view can draw them with `img()`.
+/// The `svg()` element would flatten the marks to a single color, since it tints the alpha
+/// mask of an svg with the text color, and the marks are drawn in several.
 pub fn install(cx: &mut App) {
     if cx.try_global::<Mark>().is_some() {
         return;
     }
-    let mark = match rasterize(include_bytes!("../../../assets/branding/icon.svg")) {
+    let mark = match rasterize(include_bytes!("../../../assets/branding/icon.svg"), MARK_SIDE) {
         Ok(mark) => mark,
         Err(err) => {
             eprintln!("[branding] {}", err);
@@ -34,25 +41,42 @@ pub fn install(cx: &mut App) {
         }
     };
     cx.set_global(Mark(Arc::new(mark)));
+    let wordmark =
+        match rasterize(include_bytes!("../../../assets/branding/brand.svg"), WORDMARK_SIDE) {
+            Ok(wordmark) => wordmark,
+            Err(err) => {
+                eprintln!("[branding] {}", err);
+                return;
+            }
+        };
+    cx.set_global(Wordmark(Arc::new(wordmark)));
 }
 
-/// The brand mark, or `None` when it failed to be made and the views draw without it.
+/// The brand icon, or `None` when it failed to be made and the views draw without it.
 pub fn mark(cx: &App) -> Option<Arc<RenderImage>> {
     let Mark(mark) = cx.try_global::<Mark>()?;
     return Some(mark.clone());
 }
 
-/// Renders the brand svg in its own colors at [`MARK_SIDE`].
-fn rasterize(svg: &[u8]) -> Result<RenderImage, String> {
+/// The brand wordmark, or `None` when it failed to be made and the views draw without it.
+pub fn wordmark(cx: &App) -> Option<Arc<RenderImage>> {
+    let Wordmark(wordmark) = cx.try_global::<Wordmark>()?;
+    return Some(wordmark.clone());
+}
+
+/// Renders the brand svg in its own colors at `side` wide, its height following the svg's
+/// own shape.
+fn rasterize(svg: &[u8], side: u32) -> Result<RenderImage, String> {
     let tree = match Tree::from_data(svg, &usvg::Options::default()) {
         Ok(tree) => tree,
         Err(err) => return Err(format!("the app mark is not valid svg: {err}")),
     };
-    let mut pixmap = match Pixmap::new(MARK_SIDE, MARK_SIDE) {
+    let scale = side as f32 / tree.size().width();
+    let height = (tree.size().height() * scale).round().max(1.) as u32;
+    let mut pixmap = match Pixmap::new(side, height) {
         Some(pixmap) => pixmap,
         None => return Err("the app mark could not be rasterized".to_owned()),
     };
-    let scale = MARK_SIDE as f32 / tree.size().width();
     resvg::render(
         &tree,
         Transform::from_scale(scale, scale),
@@ -60,12 +84,12 @@ fn rasterize(svg: &[u8]) -> Result<RenderImage, String> {
     );
     // resvg keeps the pixels premultiplied, which an `image` frame cannot carry, so every
     // pixel goes back to straight alpha first.
-    let mut rgba = Vec::with_capacity((MARK_SIDE * MARK_SIDE * 4) as usize);
+    let mut rgba = Vec::with_capacity((side * height * 4) as usize);
     for pixel in pixmap.pixels() {
         let color = pixel.demultiply();
         rgba.extend_from_slice(&[color.red(), color.green(), color.blue(), color.alpha()]);
     }
-    let frame = match RgbaImage::from_raw(MARK_SIDE, MARK_SIDE, rgba) {
+    let frame = match RgbaImage::from_raw(side, height, rgba) {
         Some(buffer) => Frame::new(buffer),
         None => return Err("the app mark rasterized to the wrong shape".to_owned()),
     };
