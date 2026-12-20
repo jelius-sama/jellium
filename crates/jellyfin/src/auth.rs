@@ -59,8 +59,9 @@ fn escape(value: &str) -> String {
     return utf8_percent_encode(value, UNRESERVED).to_string();
 }
 
-/// The server address as typed, with a scheme and without a trailing slash. A bare host is
-/// taken to be plain http, the way a server on the local network usually is.
+/// The server address as typed, with a scheme and without a trailing slash. The scheme is
+/// taken explicitly: an address typed with one keeps it, and a bare host takes the https the
+/// sign-in field shows, rather than a scheme the app guesses at behind the user's back.
 pub fn normalize_server(raw: &str) -> Result<String, JellyfinError> {
     let trimmed = raw.trim().trim_end_matches('/');
     if trimmed.is_empty() {
@@ -68,7 +69,7 @@ pub fn normalize_server(raw: &str) -> Result<String, JellyfinError> {
     }
     match trimmed.contains("://") {
         true => return Ok(trimmed.to_owned()),
-        false => return Ok(format!("http://{trimmed}")),
+        false => return Ok(format!("https://{trimmed}")),
     }
 }
 
@@ -103,7 +104,7 @@ mod tests {
     fn server_gets_a_scheme_and_loses_its_trailing_slash() {
         assert_eq!(
             normalize_server(" media.local:8096/ ").unwrap(),
-            "http://media.local:8096"
+            "https://media.local:8096"
         );
         assert_eq!(
             normalize_server("https://jf.example.org/jellyfin/").unwrap(),
