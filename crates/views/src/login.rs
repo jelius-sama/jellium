@@ -4,17 +4,16 @@
  */
 
 use gpui::{
-    Context, Entity, EventEmitter, Focusable as _, KeyDownEvent, Render, Task, Window, div,
-    prelude::*, px,
+    App, Context, Entity, EventEmitter, Focusable as _, FontWeight, KeyDownEvent, Render, Task,
+    TextAlign, Window, div, prelude::*, px,
 };
 
-use crate::branding;
 use jellyfin::Session;
 use state::toast::{Kind, Toasts};
-use ui::{ActiveTheme as _, Button, Input, Label};
+use ui::{ActiveTheme as _, Button, Input, Label, Text};
 
-/// The width of the sign-in card, in pixels.
-const CARD_WIDTH: f32 = 420.0;
+/// The width of the sign-in column, in pixels.
+const COLUMN_WIDTH: f32 = 380.0;
 
 /// What the login page tells the rest of the app.
 pub enum LoginEvent {
@@ -41,9 +40,9 @@ pub struct LoginView {
 impl LoginView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let server = cx.new(|cx| {
-            return Input::new("http://192.168.1.100:8096", cx);
+            return Input::new("jellyfin.example.com", cx).prefix("https://");
         });
-        let username = cx.new(|cx| return Input::new("Username", cx));
+        let username = cx.new(|cx| return Input::new("jelius", cx));
         let password = cx.new(|cx| return Input::new("Password", cx).masked());
         return Self {
             server,
@@ -138,13 +137,23 @@ impl LoginView {
         self.task = Some(task);
     }
 
-    /// One label above one field.
-    fn labeled_field(&self, label: &'static str, field: &Entity<Input>) -> impl IntoElement {
+    /// One label above one field, the label drawn in the page's muted secondary text.
+    fn labeled_field(
+        &self,
+        label: &'static str,
+        field: &Entity<Input>,
+        cx: &App,
+    ) -> impl IntoElement {
+        let theme = cx.theme();
         return div()
             .flex()
             .flex_col()
             .gap_1p5()
-            .child(Label::new(label).eyebrow())
+            .child(
+                Label::new(label)
+                    .text_size(theme.text(Text::Label))
+                    .text_color(theme.muted_foreground),
+            )
             .child(field.clone());
     }
 }
@@ -170,37 +179,28 @@ impl Render for LoginView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_5()
-                    .w(px(CARD_WIDTH))
-                    .p(px(28.0))
-                    .bg(theme.popover)
-                    .rounded(theme.radius)
-                    .border_1()
-                    .border_color(theme.border)
-                    .shadow_lg()
+                    .gap_3p5()
+                    .w(px(COLUMN_WIDTH))
                     .child(
                         div()
                             .flex()
-                            .items_start()
-                            .gap_3()
-                            .when_some(branding::mark(cx), |this, mark| {
-                                return this.child(gpui::img(mark).size(px(36.0)).flex_none());
-                            })
+                            .flex_col()
+                            .gap_1()
                             .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .child(Label::new("Sign in").title())
-                                    .child(
-                                        Label::new("Connect to your Jellyfin server")
-                                            .text_color(theme.muted_foreground),
-                                    ),
+                                Label::new("Jellium")
+                                    .heading("sign-in-title", 1)
+                                    .text_size(theme.text(Text::Display))
+                                    .font_weight(FontWeight::BOLD),
+                            )
+                            .child(
+                                Label::new("Connect to your Jellyfin server.")
+                                    .text_size(theme.text(Text::Label))
+                                    .text_color(theme.muted_foreground),
                             ),
                     )
-                    .child(self.labeled_field("Server", &self.server))
-                    .child(self.labeled_field("Username", &self.username))
-                    .child(self.labeled_field("Password", &self.password))
+                    .child(self.labeled_field("Server address", &self.server, cx))
+                    .child(self.labeled_field("Username", &self.username, cx))
+                    .child(self.labeled_field("Password", &self.password, cx))
                     .child(
                         Button::new("sign-in-button")
                             .label(match connecting {
@@ -208,11 +208,18 @@ impl Render for LoginView {
                                 false => "Sign in",
                             })
                             .primary()
+                            .large()
                             .disabled(connecting)
                             .w_full()
                             .on_click(cx.listener(|this, _event, _window, cx| {
                                 this.submit(cx);
                             })),
+                    )
+                    .child(
+                        Label::new("No scheme needed. Jellium tries https first, then http.")
+                            .text_size(theme.text(Text::Label))
+                            .text_color(theme.muted_foreground)
+                            .text_align(TextAlign::Center),
                     ),
             );
     }
