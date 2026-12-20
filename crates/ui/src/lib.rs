@@ -70,6 +70,7 @@ mod veil;
 mod view;
 mod visualizer;
 mod wallpaper;
+mod wash;
 mod waves;
 
 pub use arrow_ring::ArrowRing;
@@ -176,4 +177,5 @@ pub use veil::{VeilEdge, VeilRamp, effects, veil};
 pub use view::Mode;
 pub use visualizer::{Levels, Visualizer, VisualizerStyle};
 pub use wallpaper::{Backed, WALLPAPER_TRANSPARENCY, wallpaper};
+pub use wash::Wash;
 pub use waves::Waves;
