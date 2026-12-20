@@ -1,8 +1,8 @@
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use crate::i18n::t;
 use gpui::{FontFeatures, SharedString};
-use i18n::t;
 
 /// Built once and shared, since every clock and number column on screen asks for it each frame.
 static TABULAR: LazyLock<FontFeatures> =

@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Div, DragMoveEvent, ElementId, Empty, Hsla, MouseButton, MouseDownEvent,
@@ -5,7 +6,6 @@ use gpui::{
     Stateful, StyleRefinement, TextRun, Window, canvas, div, linear_color_stop, linear_gradient,
     point, px, size,
 };
-use i18n::t;
 use std::{cell::Cell, ops::RangeInclusive, rc::Rc};
 
 use crate::{ActiveTheme as _, Text, Theme};

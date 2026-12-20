@@ -72,7 +72,7 @@ pub fn grip(cx: &App) -> Svg {
     let theme = cx.theme();
 
     svg()
-        .path(icons::path("icons/grip-vertical.svg"))
+        .path(crate::icons::path("icons/grip-vertical.svg"))
         .flex_none()
         .size(theme.text(Text::Body))
         .text_color(theme.muted_foreground)
@@ -174,7 +174,7 @@ impl RenderOnce for Ghost {
             .when_some(self.badge, |chip, badge| {
                 chip.child(
                     svg()
-                        .path(icons::path(&badge))
+                        .path(crate::icons::path(&badge))
                         .flex_none()
                         .size(theme.text(Text::Small))
                         .text_color(theme.muted_foreground),

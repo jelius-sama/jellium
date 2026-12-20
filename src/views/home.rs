@@ -3,11 +3,11 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
-use gpui::{Context, EventEmitter, IntoElement, Render, Window, div, img, prelude::*, px};
+use gpui::{Context, EventEmitter, IntoElement, Render, Window, div, prelude::*, px};
 
 use crate::branding;
 use crate::jellyfin::Session;
-use crate::theme::ActiveTheme as _;
+use crate::ui::{ActiveTheme as _, Button, Label};
 
 /// What the home page tells the rest of the app.
 pub enum HomeEvent {
@@ -50,43 +50,26 @@ impl Render for HomeView {
                     .gap_4()
                     .w(px(420.0))
                     .p(px(28.0))
-                    .bg(theme.surface)
-                    .rounded(px(20.0))
-                    .squircle()
+                    .bg(theme.popover)
+                    .rounded(theme.radius)
                     .border_1()
-                    .border_color(theme.surface_border)
+                    .border_color(theme.border)
                     .shadow_lg()
                     .when_some(branding::mark(cx), |this, mark| {
-                        return this.child(img(mark).size(px(36.0)));
+                        return this.child(gpui::img(mark).size(px(48.0)));
                     })
+                    .child(Label::new(format!("Welcome, {}", self.session.username)).title())
                     .child(
-                        div()
-                            .text_2xl()
-                            .text_color(theme.foreground)
-                            .child(format!("Welcome, {}", self.session.username)),
+                        Label::new(format!("Connected to {server}"))
+                            .text_color(theme.muted_foreground),
                     )
                     .child(
-                        div()
-                            .text_sm()
-                            .text_color(theme.muted_foreground)
-                            .child(format!("Connected to {server}")),
-                    )
-                    .child(
-                        div()
-                            .id("sign-out-button")
-                            .px(px(18.0))
-                            .py(px(8.0))
-                            .border_1()
-                            .border_color(theme.surface_border)
-                            .hover(|s| return s.bg(theme.input))
-                            .text_color(theme.foreground)
-                            .rounded(px(10.0))
-                            .squircle()
-                            .cursor_pointer()
+                        Button::new("sign-out-button")
+                            .label("Sign out")
+                            .ghost()
                             .on_click(cx.listener(|_this, _event, _window, cx| {
                                 cx.emit(HomeEvent::SignedOut);
-                            }))
-                            .child("Sign out"),
+                            })),
                     ),
             );
     }

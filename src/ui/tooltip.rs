@@ -257,7 +257,7 @@ impl Render for Tooltip {
             .text_color(theme.popover_foreground)
             .child(match self.raw {
                 true => self.text.clone(),
-                false => i18n::lookup(&self.text, None),
+                false => crate::i18n::lookup(&self.text, None),
             })
             .when(follow, |this| this.child(tracker(cx.entity_id())));
 

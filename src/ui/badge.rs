@@ -86,8 +86,10 @@ impl RenderOnce for Badge {
         let mut badge = match mark {
             Mark::Explicit => badge
                 .w(rems(SIDE))
-                .child(glyph(icons::path("icons/explicit.svg"), SIDE)),
-            Mark::Icon(icon) => badge.w(rems(SIDE)).child(glyph(icons::path(&icon), GLYPH)),
+                .child(glyph(crate::icons::path("icons/explicit.svg"), SIDE)),
+            Mark::Icon(icon) => badge
+                .w(rems(SIDE))
+                .child(glyph(crate::icons::path(&icon), GLYPH)),
             Mark::Text(text) => badge
                 .px(theme.metrics.pad / 2.)
                 .text_size(theme.text(Text::Tiny))

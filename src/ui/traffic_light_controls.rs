@@ -103,7 +103,7 @@ impl RenderOnce for TrafficLightControls {
                         .window_control_area(control.area())
                         .child(
                             svg()
-                                .path(icons::path(control.icon()))
+                                .path(crate::icons::path(control.icon()))
                                 .id("glyph")
                                 .size(GLYPH)
                                 .flex_none()

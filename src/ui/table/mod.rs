@@ -14,7 +14,7 @@ use gpui::{
     StyleRefinement, TextAlign, WeakEntity, Window, actions, div, point, px, rems, svg,
 };
 
-use i18n::t;
+use crate::i18n::t;
 
 use crate::artwork::{PREFETCH_REACH, Prefetch, artwork_epoch};
 use crate::drag::{Edge, drop_gap, drop_marker, picked_gap_sits};
@@ -437,7 +437,7 @@ pub struct TableDelegate<S: TableSource> {
     width: Steady,
     layout: Layout,
     heads: Vec<Pixels>,
-    measured: Option<(i18n::Language, Pixels, SharedString)>,
+    measured: Option<(crate::i18n::Language, Pixels, SharedString)>,
     /// Whether the columns were laid out for rows with room for a second line, so a change of
     /// row height lays them out again.
     stacks: bool,
@@ -515,7 +515,7 @@ impl<S: TableSource> TableDelegate<S> {
             self.relayout(cx);
         }
         let stamp = (
-            i18n::language(),
+            crate::i18n::language(),
             window.rem_size(),
             window.text_style().font_family,
         );
@@ -2295,7 +2295,7 @@ impl<S: TableSource> TableState<S> {
                                 })
                                 .child(
                                     svg()
-                                        .path(icons::path(icon))
+                                        .path(crate::icons::path(icon))
                                         .size(theme.text(Text::Body))
                                         .flex_none()
                                         .text_color(theme.table_head_foreground),
@@ -2315,7 +2315,7 @@ impl<S: TableSource> TableState<S> {
                                     .items_center()
                                     .child(
                                         svg()
-                                            .path(icons::path(sort_icon(direction)))
+                                            .path(crate::icons::path(sort_icon(direction)))
                                             .size(SORT_ARROW)
                                             .flex_none()
                                             .text_color(match direction {
@@ -2793,7 +2793,7 @@ impl<S: TableSource> TableState<S> {
         let label = self.delegate.source.heading(section, cx);
         let glyph = self.delegate.source.heading_icon(section, cx).map(|icon| {
             svg()
-                .path(icons::path(icon))
+                .path(crate::icons::path(icon))
                 .flex_none()
                 .size(theme.text(Text::Body))
                 .text_color(theme.muted_foreground)

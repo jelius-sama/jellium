@@ -53,7 +53,7 @@ impl RenderOnce for Spinner {
         let overrides = std::mem::take(base.style());
 
         let mut icon = base
-            .path(icons::path("icons/loader-circle.svg"))
+            .path(crate::icons::path("icons/loader-circle.svg"))
             .size(SIZE)
             .flex_none()
             .text_color(cx.theme().muted_foreground);

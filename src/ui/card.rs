@@ -554,7 +554,7 @@ impl RenderOnce for Card {
                         .bg(theme.overlay)
                         .child(
                             svg()
-                                .path(icons::path(PLAYING_GLYPH))
+                                .path(crate::icons::path(PLAYING_GLYPH))
                                 .size(px((art / px(1.) * SCRIM_RATIO).round()).max(SCRIM_MIN))
                                 .flex_none()
                                 .text_color(theme.overlay_foreground),
@@ -655,11 +655,11 @@ impl RenderOnce for Card {
                                     // a number has no picture for a veil to dim
                                     .when(!numbered, |this| this.bg(theme.overlay))
                                     .role(gpui::accesskit::Role::Button)
-                                    .aria_label(i18n::lookup(hint, None))
+                                    .aria_label(crate::i18n::lookup(hint, None))
                                     .tip(hint, Perch::Below)
                                     .child(
                                         svg()
-                                            .path(icons::path(glyph))
+                                            .path(crate::icons::path(glyph))
                                             .size(size)
                                             .flex_none()
                                             .text_color(match numbered {
@@ -712,7 +712,7 @@ impl RenderOnce for Card {
         // stands in for it, and the explicit badge is read after them.
         let about = [
             description.or_else(|| eyebrow.clone()),
-            explicit.then(|| i18n::lookup("song-explicit", None)),
+            explicit.then(|| crate::i18n::lookup("song-explicit", None)),
             mark.as_ref().map(|(_, label)| label.clone()),
         ]
         .into_iter()

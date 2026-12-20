@@ -170,10 +170,10 @@ fn label(part: &str) -> SharedString {
         ("ctrl", true) => SharedString::new_static("⌃"),
         ("alt", true) => SharedString::new_static("⌥"),
         ("shift", true) => SharedString::new_static("⇧"),
-        ("secondary" | "ctrl", false) => i18n::lookup("key-ctrl", None),
-        ("cmd" | "super" | "win", false) => i18n::lookup("key-super", None),
-        ("alt", false) => i18n::lookup("key-alt", None),
-        ("shift", false) => i18n::lookup("key-shift", None),
+        ("secondary" | "ctrl", false) => crate::i18n::lookup("key-ctrl", None),
+        ("cmd" | "super" | "win", false) => crate::i18n::lookup("key-super", None),
+        ("alt", false) => crate::i18n::lookup("key-alt", None),
+        ("shift", false) => crate::i18n::lookup("key-shift", None),
         (part, _) => named(part),
     }
 }
@@ -181,12 +181,12 @@ fn label(part: &str) -> SharedString {
 /// The cap of a key that is not a modifier.
 fn named(part: &str) -> SharedString {
     match part {
-        "escape" => i18n::lookup("key-escape", None),
-        "enter" => i18n::lookup("key-enter", None),
-        "space" => i18n::lookup("key-space", None),
-        "tab" => i18n::lookup("key-tab", None),
-        "backspace" => i18n::lookup("key-backspace", None),
-        "delete" => i18n::lookup("key-delete", None),
+        "escape" => crate::i18n::lookup("key-escape", None),
+        "enter" => crate::i18n::lookup("key-enter", None),
+        "space" => crate::i18n::lookup("key-space", None),
+        "tab" => crate::i18n::lookup("key-tab", None),
+        "backspace" => crate::i18n::lookup("key-backspace", None),
+        "delete" => crate::i18n::lookup("key-delete", None),
         "up" => SharedString::new_static("↑"),
         "down" => SharedString::new_static("↓"),
         "left" => SharedString::new_static("←"),

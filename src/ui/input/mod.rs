@@ -521,7 +521,7 @@ impl Input {
     fn placeholder(&self) -> SharedString {
         match self.hint.is_empty() {
             true => SharedString::default(),
-            false => i18n::lookup(&self.hint, None),
+            false => crate::i18n::lookup(&self.hint, None),
         }
     }
 

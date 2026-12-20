@@ -127,7 +127,7 @@ impl Pin {
         Self::new(
             PinKind::Liked,
             LIKED_ID,
-            i18n::lookup("library-liked-songs", None).to_string(),
+            crate::i18n::lookup("library-liked-songs", None).to_string(),
         )
     }
 
@@ -149,7 +149,7 @@ impl Pin {
     /// title stored when they were pinned.
     pub fn label(&self) -> SharedString {
         match self.kind {
-            PinKind::Liked => i18n::lookup("library-liked-songs", None),
+            PinKind::Liked => crate::i18n::lookup("library-liked-songs", None),
             _ => SharedString::from(self.title.clone()),
         }
     }
@@ -286,7 +286,7 @@ impl Render for DraggedPin {
 
         Ghost::new(self.position, self.pin.label())
             .when_some(more, |ghost, more| {
-                ghost.more(i18n::t!("common-more-count", count = more))
+                ghost.more(crate::i18n::t!("common-more-count", count = more))
             })
             .art(self.pin.cover.clone())
             .fallback(self.pin.kind.icon())

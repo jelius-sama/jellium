@@ -172,7 +172,7 @@ impl Label {
             .when_some(self.icon, |this, icon| {
                 this.flex().items_center().gap_2().child(
                     svg()
-                        .path(icons::path(icon))
+                        .path(crate::icons::path(icon))
                         .size(theme.text(Text::Small))
                         .flex_none()
                         .text_color(theme.muted_foreground),

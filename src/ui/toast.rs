@@ -247,8 +247,8 @@ impl RenderOnce for Toast {
         // runs inside carry no nodes of their own.
         let name = message.clone();
         // the percentage drawn beside a progress ring is read after the detail
-        let percent =
-            progress.map(|done| i18n::t!("unit-percent", value = (done * 100.).floor() as usize));
+        let percent = progress
+            .map(|done| crate::i18n::t!("unit-percent", value = (done * 100.).floor() as usize));
         let about = match (detail.clone(), percent) {
             (Some(detail), Some(percent)) => {
                 Some(SharedString::from(format!("{detail}, {percent}")))
@@ -307,7 +307,7 @@ impl RenderOnce for Toast {
             ),
             (None, false, Some(icon)) => Some(
                 svg()
-                    .path(icons::path(icon))
+                    .path(crate::icons::path(icon))
                     .size(ICON)
                     .flex_none()
                     .text_color(tint.unwrap_or(theme.popover_foreground))
@@ -382,7 +382,7 @@ impl RenderOnce for Toast {
             div()
                 .flex_none()
                 .text_color(theme.muted_foreground)
-                .child(i18n::t!(
+                .child(crate::i18n::t!(
                     "unit-percent",
                     value = (done * 100.).floor() as usize
                 ))

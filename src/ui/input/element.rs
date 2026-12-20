@@ -6,7 +6,7 @@ use gpui::{
     UnderlineStyle, Window, div, fill, point, px, relative, size, svg,
 };
 
-use i18n::t;
+use crate::i18n::t;
 
 use crate::button::Button;
 use crate::glass::{Glass as _, blurring};
@@ -402,7 +402,7 @@ impl Render for Input {
             })
             .map(|this| match self.name.as_ref() {
                 Some(key) => this
-                    .aria_label(i18n::lookup(key, None))
+                    .aria_label(crate::i18n::lookup(key, None))
                     .when(!self.hint.is_empty(), |this| {
                         this.aria_placeholder(self.placeholder())
                     }),
@@ -474,7 +474,7 @@ impl Render for Input {
             .when_some(self.icon.clone(), |this, path| {
                 this.child(
                     svg()
-                        .path(icons::path(path))
+                        .path(crate::icons::path(path))
                         .map(|icon| match self.bare {
                             true => icon.size_5(),
                             false => icon.size(gpui::rems(ICON)),
@@ -490,7 +490,7 @@ impl Render for Input {
                         .flex_none()
                         .text_size(theme.text(crate::Text::Label))
                         .text_color(theme.muted_foreground)
-                        .child(i18n::lookup(&key, None)),
+                        .child(crate::i18n::lookup(&key, None)),
                 )
             })
             .when_some(self.trailing.clone(), |this, text| {
@@ -567,7 +567,7 @@ impl Input {
             .overflow_hidden()
             .child(
                 svg()
-                    .path(icons::path(icon))
+                    .path(crate::icons::path(icon))
                     .size(gpui::rems(ICON))
                     .flex_none()
                     .text_color(theme.muted_foreground),

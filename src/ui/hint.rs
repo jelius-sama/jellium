@@ -69,7 +69,7 @@ impl RenderOnce for Hint {
 
         let mut hint = base.flex_none().flex().items_center().child(
             svg()
-                .path(icons::path(icon))
+                .path(crate::icons::path(icon))
                 .size(theme.text(Text::Label))
                 .text_color(color),
         );

@@ -1,5 +1,5 @@
+use crate::i18n::t;
 use gpui::{Pixels, SharedString, TextRun, Window, px};
-use i18n::t;
 
 const HEADER: f32 = 0.75;
 /// The text size the metrics below are drawn at. Another size scales each by its share of this.

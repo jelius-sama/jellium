@@ -8,7 +8,7 @@ use gpui::{
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use gpui::{CursorStyle, Decorations, ResizeEdge};
 
-use i18n::t;
+use crate::i18n::t;
 
 use crate::motion::{Glowing as _, glow_fill, mix};
 use crate::theme::ActiveTheme as _;
@@ -289,7 +289,7 @@ impl RenderOnce for WindowControls {
                             ),
                             None => this.child(
                                 svg()
-                                    .path(icons::path(control.icon()))
+                                    .path(crate::icons::path(control.icon()))
                                     .id("glyph")
                                     .size(GLYPH)
                                     .flex_none()

@@ -829,9 +829,11 @@ impl RenderOnce for Button {
                 label.clone().or_else(|| detail.clone()).or(spoken),
             ),
             None => (
-                label
-                    .clone()
-                    .or_else(|| tooltip.as_ref().map(|(key, _)| i18n::lookup(key, None))),
+                label.clone().or_else(|| {
+                    tooltip
+                        .as_ref()
+                        .map(|(key, _)| crate::i18n::lookup(key, None))
+                }),
                 detail.clone().or(spoken),
             ),
         };
@@ -1046,7 +1048,7 @@ impl RenderOnce for Button {
             .when_some(trailing, |this, path| {
                 this.child(
                     svg()
-                        .path(icons::path(path))
+                        .path(crate::icons::path(path))
                         .size(ICON)
                         .flex_none()
                         .text_color(foreground),
@@ -1134,7 +1136,7 @@ impl RenderOnce for Button {
 /// and moved `shift` sideways from its place.
 fn glyph(path: SharedString, color: Hsla, turn: f32, scale: f32, shift: Pixels) -> Svg {
     svg()
-        .path(icons::path(path))
+        .path(crate::icons::path(path))
         .size(ICON)
         .flex_none()
         .text_color(color)

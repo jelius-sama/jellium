@@ -1,11 +1,11 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::i18n::t;
 use gpui::{
     App, Global, Hsla, Pixels, Rgba, SharedString, Task, WindowAppearance,
     WindowBackgroundAppearance, px, rgb, rgba,
 };
-use i18n::t;
 use serde::{Deserialize, Serialize};
 
 use crate::metrics::{Metrics, Rounding, RowSize, Text};

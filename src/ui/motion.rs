@@ -5,13 +5,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::i18n::t;
 use gpui::{
     Animation, AnimationElement, AnimationExt as _, App, ElementId, Entity, HoverListenerMode,
     Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, RenderOnce, Rgba,
     SharedString, SpringConfig, SpringState, StatefulInteractiveElement, StyleRefinement, Styled,
     Window, canvas, ease_in_out, ease_out_quint, px,
 };
-use i18n::t;
 
 const CONTROL: Duration = Duration::from_millis(110);
 const QUICK: Duration = Duration::from_millis(120);

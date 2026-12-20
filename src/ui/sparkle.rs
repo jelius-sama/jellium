@@ -19,7 +19,7 @@ impl Sparkle {
 impl RenderOnce for Sparkle {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let sparkle: Svg = svg()
-            .path(icons::path("icons/sparkles.svg"))
+            .path(crate::icons::path("icons/sparkles.svg"))
             .flex_none()
             .size(rems(SIDE))
             .text_color(cx.theme().primary);

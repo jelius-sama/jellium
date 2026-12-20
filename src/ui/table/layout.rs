@@ -153,7 +153,7 @@ impl<F: 'static> ColumnSpec<F> {
     pub fn label(&self) -> SharedString {
         match self.header.is_empty() {
             true => SharedString::default(),
-            false => i18n::lookup(self.header, None),
+            false => crate::i18n::lookup(self.header, None),
         }
     }
 

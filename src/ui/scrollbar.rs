@@ -1002,7 +1002,7 @@ impl Render for Scrollbar {
                     .child(
                         div()
                             .size(marker)
-                            .child(img(icons::path(MIDDLE_SCROLL_MARKER)).size_full()),
+                            .child(img(crate::icons::path(MIDDLE_SCROLL_MARKER)).size_full()),
                     ),
             )
         });
@@ -1174,7 +1174,7 @@ impl Render for Scrollbar {
                         )
                         .cursor_pointer()
                         .role(gpui::accesskit::Role::Button)
-                        .aria_label(i18n::lookup("queue-now-playing", None))
+                        .aria_label(crate::i18n::lookup("queue-now-playing", None))
                         .tip("queue-now-playing", Perch::Below)
                         .on_mouse_down(
                             MouseButton::Left,

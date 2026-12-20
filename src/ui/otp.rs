@@ -248,7 +248,7 @@ impl Render for OtpInput {
             // the focus handle doubles as the element id, as it does for `Input`
             .id(&self.focus_handle)
             .role(gpui::accesskit::Role::TextInput)
-            .aria_label(i18n::lookup(&self.name, None))
+            .aria_label(crate::i18n::lookup(&self.name, None))
             .when(!self.value.is_empty(), |this| {
                 this.aria_value(SharedString::from(self.value.clone()))
             })

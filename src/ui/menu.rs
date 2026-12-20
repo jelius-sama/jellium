@@ -1052,7 +1052,7 @@ impl RenderOnce for Menu {
                         .when_some(icon.filter(|_| !has_artwork), |this, icon| {
                             this.child(
                                 svg()
-                                    .path(icons::path(icon))
+                                    .path(crate::icons::path(icon))
                                     .size(px(14.))
                                     .flex_none()
                                     .text_color(if disabled {
@@ -1102,7 +1102,7 @@ impl RenderOnce for Menu {
                     }
                 })
                 .when_some(tooltip.clone(), |this, key| {
-                    this.aria_description(i18n::lookup(&key, None))
+                    this.aria_description(crate::i18n::lookup(&key, None))
                 })
                 .when_some(tooltip, |this, key| this.tip(key, Perch::Follow))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

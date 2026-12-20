@@ -158,7 +158,7 @@ impl RenderOnce for Initials {
             .map(|this| match icon {
                 Some(icon) => this.child(
                     svg()
-                        .path(icons::path(&icon))
+                        .path(crate::icons::path(&icon))
                         .size(size * GLYPH)
                         .text_color(theme.muted_foreground),
                 ),

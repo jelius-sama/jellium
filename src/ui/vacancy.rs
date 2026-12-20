@@ -104,7 +104,7 @@ impl RenderOnce for Vacancy {
             .when_some(icon, |this, icon| {
                 this.child(
                     svg()
-                        .path(icons::path(icon))
+                        .path(crate::icons::path(icon))
                         .size(glyph)
                         .mt(match compact {
                             true => theme.metrics.pad,

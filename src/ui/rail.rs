@@ -6,7 +6,7 @@ use gpui::{
 
 use std::time::Duration;
 
-use i18n::t;
+use crate::i18n::t;
 
 use crate::glide::Glide;
 use crate::motion::{Glowing as _, ease_out_cubic, paced};
@@ -262,7 +262,7 @@ impl RenderOnce for Arrow {
             .shadow_md()
             .child(
                 svg()
-                    .path(icons::path(icon))
+                    .path(crate::icons::path(icon))
                     .size(CHEVRON)
                     .text_color(theme.foreground),
             )

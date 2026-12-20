@@ -1,12 +1,12 @@
 use gpui::prelude::*;
 use std::f32::consts::FRAC_PI_2;
 
+use crate::i18n::t;
 use gpui::{
     App, Background, Bounds, Div, Hsla, IntoElement, PathBuilder, Pixels, Point, RenderOnce,
     ShaderInstance, SharedString, StyleRefinement, Window, canvas, div, linear_color_stop,
     linear_gradient, point, px, relative,
 };
-use i18n::t;
 
 use crate::shader::Effect;
 use crate::snapped;

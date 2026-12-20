@@ -6,7 +6,7 @@ use gpui::{
 
 use std::time::Duration;
 
-use i18n::t;
+use crate::i18n::t;
 
 use crate::button::Button;
 use crate::menu::Menu;
@@ -225,7 +225,7 @@ impl RenderOnce for OptionCard {
         // The card reads as one radio of its set, or as a button when it is dashed and adds or
         // opens something. Its tooltip names a card without a label and otherwise follows the
         // detail, since it says why a disabled card cannot be chosen.
-        let hint = tooltip.as_ref().map(|key| i18n::lookup(key, None));
+        let hint = tooltip.as_ref().map(|key| crate::i18n::lookup(key, None));
         let name = label.clone().or_else(|| hint.clone());
         let about = [detail.clone(), hint.filter(|_| label.is_some())]
             .into_iter()
@@ -354,7 +354,7 @@ impl RenderOnce for OptionCard {
                             .when(variants.is_some(), |this| {
                                 this.child(
                                     svg()
-                                        .path(icons::path("icons/chevron-down.svg"))
+                                        .path(crate::icons::path("icons/chevron-down.svg"))
                                         .size(CHEVRON)
                                         .flex_none()
                                         .text_color(color),

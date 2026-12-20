@@ -7,7 +7,7 @@ use gpui::{
     Render, SharedString, Stateful, StyleRefinement, Window, canvas, div, px, relative,
 };
 
-use i18n::t;
+use crate::i18n::t;
 
 use crate::Sort;
 use crate::theme::ActiveTheme as _;

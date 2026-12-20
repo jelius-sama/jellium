@@ -5,29 +5,43 @@
 
 // AGENTS.md requires an explicit `return` wherever a value is handed back, which clippy's
 // `needless_return` would otherwise flag on every function. It also forbids the `?`
-// operator for error propagation, which `question_mark` would keep asking for.
+// operator for error propagation, which `question_mark` would keep asking for. Code copied
+// from Sonora keeps its own form and leans on the same allowances.
 #![allow(clippy::needless_return, clippy::question_mark)]
 
 mod assets;
 mod branding;
 mod config;
 mod hyprland;
+// The i18n tree came from Sonora's i18n crate; its catalog of locales reads as unused until
+// a second language ships.
+#[allow(unused_imports, dead_code)]
+mod i18n;
+mod icons;
 mod jellyfin;
 mod storage;
-mod theme;
+mod toasts;
+// The ui tree came from Sonora's ui crate, whose own files address their siblings through
+// the crate root. Everything public lands here once, so `crate::theme` and friends keep
+// resolving the way they did at home. The `t` macro reaches for `$crate`, so the names it
+// names live here too. The tree is a component catalog: parts the app has not reached yet
+// read as unused, and their pub-use lines as unused imports.
+#[allow(dead_code, unused_imports)]
 mod ui;
 mod views;
 
+use ui::*;
+
+pub use i18n::{FluentArgs, Value, lookup};
+
 use gpui::{
-    AnyView, App, Bounds, Context, Entity, Render, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowOptions, div, prelude::*, px, size,
+    AnyView, App, Bounds, Context, Entity, Hsla, KeyBinding, Render, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowOptions, div, prelude::*, px, rgba, size,
 };
 use gpui_platform::application;
 
 use crate::config::{TARGET_OPACITY, WINDOW_HEIGHT, WINDOW_WIDTH};
 use crate::jellyfin::{JellyfinError, Session};
-use crate::theme::{ActiveTheme as _, Theme, with_opacity};
-use crate::ui::toast;
 use crate::views::home::{HomeEvent, HomeView};
 use crate::views::login::{LoginEvent, LoginView};
 
@@ -38,8 +52,8 @@ enum Screen {
     Home(Entity<HomeView>),
 }
 
-/// The root of the window: it draws the blurred backdrop the pages sit on and switches
-/// between them as the user signs in and out.
+/// The root of the window: it paints the background the pages sit on and switches between
+/// them as the user signs in and out.
 struct RootView {
     screen: Screen,
     opacity: f32,
@@ -223,16 +237,76 @@ impl Render for RootView {
             .justify_center()
             .items_center()
             .child(screen)
-            .child(toast::stack(cx));
+            .child(toasts::stack(cx));
     }
+}
+
+/// `color` with its alpha replaced by `opacity`, which is how the window background keeps
+/// to the opacity Hyprland's compensation asks for.
+fn with_opacity(color: Hsla, opacity: f32) -> Hsla {
+    return Hsla {
+        a: opacity.clamp(0.0, 1.0),
+        ..color
+    };
+}
+
+/// The keys the text fields answer, bound over the ui crate's input context. The actions
+/// come from the ui crate; the app owns which keys reach them.
+fn input_bindings() -> Vec<KeyBinding> {
+    let input = Some(INPUT_CONTEXT);
+    return vec![
+        KeyBinding::new("backspace", Backspace, input),
+        KeyBinding::new("ctrl-backspace", BackspaceWord, input),
+        KeyBinding::new("alt-backspace", BackspaceWord, input),
+        KeyBinding::new("cmd-backspace", BackspaceToStart, input),
+        KeyBinding::new("delete", Delete, input),
+        KeyBinding::new("ctrl-delete", DeleteWord, input),
+        KeyBinding::new("cmd-delete", DeleteToEnd, input),
+        KeyBinding::new("left", Left, input),
+        KeyBinding::new("right", Right, input),
+        KeyBinding::new("ctrl-left", WordLeft, input),
+        KeyBinding::new("ctrl-right", WordRight, input),
+        KeyBinding::new("alt-left", WordLeft, input),
+        KeyBinding::new("alt-right", WordRight, input),
+        KeyBinding::new("shift-left", SelectLeft, input),
+        KeyBinding::new("shift-right", SelectRight, input),
+        KeyBinding::new("shift-ctrl-left", SelectWordLeft, input),
+        KeyBinding::new("shift-ctrl-right", SelectWordRight, input),
+        KeyBinding::new("shift-alt-left", SelectWordLeft, input),
+        KeyBinding::new("shift-alt-right", SelectWordRight, input),
+        KeyBinding::new("home", Home, input),
+        KeyBinding::new("end", End, input),
+        KeyBinding::new("shift-home", SelectHome, input),
+        KeyBinding::new("shift-end", SelectEnd, input),
+        KeyBinding::new("ctrl-a", SelectAll, input),
+        KeyBinding::new("ctrl-v", Paste, input),
+        KeyBinding::new("ctrl-c", Copy, input),
+        KeyBinding::new("ctrl-x", Cut, input),
+        KeyBinding::new("space", Space, input),
+        KeyBinding::new("escape", Dismiss, input),
+    ];
 }
 
 fn main() {
     application()
         .with_assets(assets::Assets)
         .run(|cx: &mut App| {
-            cx.set_global(Theme::dark());
-            toast::Toasts::install(cx);
+            cx.bind_keys(input_bindings());
+
+            let look = Look {
+                kind: ThemeKind::Dark,
+                rounding: Rounding::Rounded,
+                rows: RowSize::Regular,
+                font: 14.,
+                transparent: false,
+                transparency: 1.,
+                blur: false,
+                blur_window: false,
+                tint: Some(rgba(0xcba6f7ff).into()),
+                tint_secondary: None,
+            };
+            Theme::init(look, &ThemeOverrides::default(), cx);
+            toasts::Toasts::install(cx);
             branding::install(cx);
 
             let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);

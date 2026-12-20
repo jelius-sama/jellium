@@ -96,7 +96,7 @@ impl RenderOnce for Notice {
             .gap_2()
             .child(
                 svg()
-                    .path(icons::path(icon))
+                    .path(crate::icons::path(icon))
                     .size(ICON)
                     .flex_none()
                     .text_color(tint),

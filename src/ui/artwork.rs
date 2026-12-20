@@ -1612,7 +1612,7 @@ fn blank(
         .justify_center()
         .child(
             svg()
-                .path(icons::path(fallback))
+                .path(crate::icons::path(fallback))
                 .size(size.min(tall) * 0.46)
                 .text_color(glyph),
         )
@@ -1647,7 +1647,7 @@ pub fn marked(
                 .bg(theme.overlay)
                 .child(
                     svg()
-                        .path(icons::path(icon.into()))
+                        .path(crate::icons::path(icon.into()))
                         .size(glyph)
                         .flex_none()
                         .text_color(theme.overlay_foreground),
