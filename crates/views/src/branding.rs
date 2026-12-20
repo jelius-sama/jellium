@@ -67,9 +67,6 @@ pub fn wordmark(cx: &App) -> Option<Arc<RenderImage>> {
 /// Renders the brand svg in its own colors at `side` wide, its height following the svg's
 /// own shape.
 fn rasterize(svg: &[u8], side: u32) -> Result<RenderImage, String> {
-    // The wordmark writes the app's name in text, and usvg draws text only from the fonts
-    // it is handed, so the desktop's own fonts go into the options. A desktop without any
-    // draws the word blank rather than failing the mark.
     let mut options = Options::default();
     options.fontdb_mut().load_system_fonts();
     let tree = match Tree::from_data(svg, &options) {
@@ -87,12 +84,12 @@ fn rasterize(svg: &[u8], side: u32) -> Result<RenderImage, String> {
         Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );
-    // resvg keeps the pixels premultiplied, which an `image` frame cannot carry, so every
-    // pixel goes back to straight alpha first.
-    let mut rgba = Vec::with_capacity((side * height * 4) as usize);
-    for pixel in pixmap.pixels() {
-        let color = pixel.demultiply();
-        rgba.extend_from_slice(&[color.red(), color.green(), color.blue(), color.alpha()]);
+    // resvg keeps the pixels premultiplied RGBA, and the renderer reads a frame as
+    // straight-alpha BGRA, so every pixel goes through the swap the svg renderer uses,
+    // which reorders and un-premultiplies in one pass.
+    let mut rgba = pixmap.take();
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        gpui::swap_rgba_pa_to_bgra(pixel);
     }
     let frame = match RgbaImage::from_raw(side, height, rgba) {
         Some(buffer) => Frame::new(buffer),
