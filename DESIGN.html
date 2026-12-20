@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Jellium UI v2</title>
+<style>
+:root{--crust:#11111b;--mantle:#181825;--base:#1e1e2e;--s0:#313244;--s1:#45475a;--s2:#585b70;--o0:#6c7086;--sub:#a6adc8;--text:#cdd6f4;--mauve:#cba6f7;--lav:#b4befe;--blue:#89b4fa;--red:#f38ba8}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0b0b13;color:var(--text);font:14px/1.45 Inter,Cantarell,system-ui,sans-serif;padding:32px;display:flex;flex-direction:column;align-items:center;gap:56px}
+.lbl,.note{width:1280px;color:var(--o0);font-size:13px}.lbl{margin-bottom:-40px}
+.win{width:1280px;height:760px;background:var(--mantle);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;position:relative;border:1px solid var(--s0)}
+.body{flex:1;display:flex;min-height:0}
+/* titlebar */
+.tb{height:48px;flex:none;display:flex;align-items:center;gap:6px;padding:0 14px}
+.ic{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;font-weight:400;font-size:17px;color:var(--sub)}
+.ic.on{color:var(--mauve)}.ic.dim{color:var(--s2)}
+.sp{flex:1}
+.av{width:30px;height:30px;border-radius:50%;background:var(--mauve);color:var(--crust);display:grid;place-items:center;font-weight:700;flex:none}
+/* sidebar */
+.side{width:208px;padding:6px 10px 12px;display:flex;flex-direction:column;gap:2px;flex:none}
+.closed .side{display:none}
+.nav{display:flex;align-items:center;gap:12px;padding:9px 10px;border-radius:8px;color:var(--sub)}
+.nav b{width:18px;text-align:center;font-weight:400;color:var(--o0)}
+.nav.on{background:var(--s0);color:var(--text)}.nav.on b{color:var(--mauve)}
+.sec{padding:18px 10px 6px;color:var(--o0);font-size:12px}
+.sbot{margin-top:auto;border-top:1px solid var(--s0);padding-top:8px;display:flex;flex-direction:column;gap:2px}
+.me{display:flex;align-items:center;gap:10px;padding:8px 10px}
+.me small{display:block;color:var(--o0);font-size:12px;line-height:1.2}
+/* panel */
+.panel{flex:1;margin:0 8px 8px 0;background:var(--base);border-radius:14px;position:relative;overflow:hidden}
+.closed .panel{margin-left:8px}
+.panel>*{position:relative}
+.wash{position:absolute!important;inset:0 0 auto 0;height:360px;filter:blur(36px);opacity:.75;transform:scale(1.15);
+ background:radial-gradient(40% 70% at 15% 20%,var(--w1),transparent),radial-gradient(45% 80% at 55% 0,var(--w2),transparent),radial-gradient(40% 70% at 95% 30%,var(--w3),transparent);
+ -webkit-mask-image:linear-gradient(#000 30%,transparent);mask-image:linear-gradient(#000 30%,transparent)}
+.scroll{padding:0 32px}
+h1{font-size:28px;font-weight:700;letter-spacing:-.3px}
+h2{font-size:18px;font-weight:600;margin:26px 0 12px}
+.m{color:var(--sub);font-size:13px}
+/* art */
+.art{background:linear-gradient(155deg,var(--a),var(--b));position:relative;overflow:hidden}
+.art span{position:absolute;left:10px;right:10px;bottom:10px;font-weight:700;font-size:15px;line-height:1.15;color:#fff;text-shadow:0 1px 8px #0008}
+.row{display:flex;gap:16px}
+.pos{width:150px;flex:none}.pos .art{aspect-ratio:2/3;border-radius:8px}
+.pos p{margin-top:8px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pos small{color:var(--o0);font-size:12px}
+.wide{width:272px;flex:none}.wide .art{aspect-ratio:16/9;border-radius:8px}.wide .art span{font-size:13px;font-weight:600}.wide p{margin-top:8px;font-weight:500}
+.bar{position:absolute;left:0;right:0;bottom:0;height:4px;background:#0006}.bar i{display:block;height:100%;background:var(--mauve)}
+.focus .art{outline:2px solid var(--mauve);outline-offset:3px}
+/* controls */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:40px;padding:0 22px;border-radius:20px;font-weight:600;background:#31324488;border:1px solid var(--s1);color:var(--text)}
+.btn.pri{background:var(--mauve);color:var(--crust);border-color:var(--mauve)}
+.btn.rd{width:40px;padding:0}
+.btns{display:flex;gap:10px;margin-top:14px}
+.chips{display:inline-flex;padding:4px;gap:2px;border-radius:20px;border:1px solid var(--s1)}
+.chip{height:30px;padding:0 14px;border-radius:15px;color:var(--sub);display:inline-flex;align-items:center;font-size:13px}.chip.on{background:var(--s0);color:var(--text)}
+.pill{display:inline-block;border:1px solid var(--s1);border-radius:4px;padding:0 6px;font-size:12px;color:var(--sub)}
+.search{height:38px;border-radius:19px;border:1px solid var(--s1);background:#18182566;padding:0 16px;display:flex;align-items:center;color:var(--o0);width:380px}
+.kbd{margin-left:auto;font-size:11px;border:1px solid var(--s1);border-radius:4px;padding:0 5px}
+/* glass */
+.glass{background:#181825bb;-webkit-backdrop-filter:blur(24px) saturate(1.4);backdrop-filter:blur(24px) saturate(1.4);border:1px solid #ffffff1a}
+/* sign in */
+.signin{flex:1;display:grid;place-items:center;background:radial-gradient(50% 60% at 30% 20%,#3b2a6355,transparent),radial-gradient(50% 60% at 80% 90%,#1f254755,transparent),var(--base);margin:0 8px 8px;border-radius:14px;position:relative}
+.center{width:380px;display:flex;flex-direction:column;gap:14px}
+.field{display:flex;flex-direction:column;gap:6px}.field label{font-size:13px;color:var(--sub)}
+.inp{height:42px;border-radius:21px;background:var(--mantle);border:1px solid var(--s1);padding:0 18px;display:flex;align-items:center;gap:2px}
+.inp em{font-style:normal;color:var(--o0)}.inp.f{border-color:var(--mauve);box-shadow:0 0 0 3px #cba6f733}
+.toast{position:absolute;left:50%;bottom:36px;transform:translateX(-50%);width:420px;border-radius:14px;padding:12px 14px;display:flex;gap:12px;align-items:flex-start;box-shadow:0 14px 40px #000a}
+.toast .d{width:22px;height:22px;border-radius:50%;background:var(--red);color:var(--crust);display:grid;place-items:center;font-weight:700;flex:none;margin-top:1px}
+.toast p{flex:1}.toast small{display:block;color:var(--sub)}.toast .x{color:var(--o0)}
+/* grid & detail */
+.grid{display:grid;grid-template-columns:repeat(var(--c,6),1fr);gap:22px 18px}.grid .pos{width:auto}
+.hero{height:220px;display:flex;align-items:flex-end;gap:28px;padding-top:20px}
+.hero .art{width:146px;aspect-ratio:2/3;border-radius:10px;box-shadow:0 10px 30px #0008;flex:none;margin-bottom:-60px}
+.sel{display:flex;gap:12px;margin-top:16px}.sel .field{gap:4px}.sel .inp{width:200px;height:38px;justify-content:space-between}
+.cast{display:flex;gap:14px}.cast div{width:92px;text-align:center;font-size:12px;color:var(--sub)}
+.cast i{display:block;width:64px;height:64px;border-radius:50%;margin:0 auto 6px;background:linear-gradient(135deg,var(--s1),var(--s0))}
+/* player */
+.pl{flex:1;position:relative;background:radial-gradient(ellipse at 40% 40%,#33466b,#0b0f1c 70%)}
+.pt{position:absolute;left:28px;top:24px}.pt h1{font-size:22px;text-shadow:0 1px 10px #000}
+.dock{position:absolute;left:20px;right:20px;bottom:20px;border-radius:16px;padding:12px 18px;display:flex;align-items:center;gap:20px}
+.dock .t{width:200px;display:flex;gap:12px;align-items:center}.dock .t .art{width:44px;height:62px;border-radius:5px;flex:none}
+.dock .mid{flex:1}.dock .tr{display:flex;justify-content:center;align-items:center;gap:22px;font-size:17px;margin-bottom:6px}
+.play{width:40px;height:40px;border-radius:50%;background:var(--mauve);color:var(--crust);display:grid;place-items:center;font-size:15px}
+.seek{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--sub)}
+.seek div{flex:1;height:4px;border-radius:2px;background:#ffffff33;position:relative}.seek i{position:absolute;inset:0 62% 0 0;background:var(--mauve);border-radius:2px}
+.seek i:after{content:"";position:absolute;right:-6px;top:-4px;width:12px;height:12px;border-radius:50%;background:var(--lav)}
+.dock .rt{width:200px;display:flex;justify-content:flex-end;gap:18px;font-size:16px;color:var(--sub)}
+.menu{position:absolute;right:20px;bottom:128px;width:250px;border-radius:12px;padding:6px;box-shadow:0 12px 40px #000a}
+.menu p{padding:8px 10px;border-radius:6px;display:flex;justify-content:space-between;color:var(--sub)}.menu p.on{background:#ffffff14;color:var(--text)}
+.menu h4{padding:8px 10px 4px;font-size:12px;color:var(--o0);font-weight:500}
+
+.tb{position:relative}.tb .search{position:absolute;left:50%;transform:translateX(-50%);width:440px;height:34px}.search.f{border-color:var(--mauve);box-shadow:0 0 0 3px #cba6f733}
+.full .tb{position:absolute;left:0;top:0;z-index:5}.full .side{padding-top:54px}.full .panel{margin-top:8px}.full.closed .scroll{padding-top:44px}
+.scrim{position:absolute;inset:0;z-index:20;background:#11111b99;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);display:flex;justify-content:center;padding-top:84px}
+.pal{width:640px;height:fit-content;border-radius:16px;overflow:hidden;box-shadow:0 24px 70px #000b}
+.pi{display:flex;align-items:center;gap:12px;padding:0 18px;height:54px;border-bottom:1px solid #ffffff14;font-size:16px}
+.pi .sc{font-size:12px;background:var(--s0);border-radius:12px;padding:2px 10px;color:var(--sub);margin-left:auto}
+.ph{padding:12px 18px 4px;font-size:12px;color:var(--o0)}
+.pr{display:flex;align-items:center;gap:12px;padding:6px 18px;position:relative}.pr.on{background:#ffffff14}.pr.on:before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:2px;background:var(--mauve)}
+.pr .art{width:32px;height:46px;border-radius:4px;flex:none}.pr .art.w{width:64px;height:36px}.pr small{display:block;color:var(--o0);font-size:12px}.pr .k{margin-left:auto;font-size:12px;color:var(--o0)}
+.pf{display:flex;gap:18px;padding:10px 18px;border-top:1px solid #ffffff14;font-size:12px;color:var(--o0);margin-top:6px}
+.ep{display:flex;gap:16px;align-items:center;padding:10px;border-radius:10px}.ep.on{background:#ffffff0f}.ep .art{width:150px;aspect-ratio:16/9;border-radius:6px;flex:none}.ep .n{width:20px;text-align:right;color:var(--o0)}.ep p{max-width:520px}.ep .r{margin-left:auto;color:var(--o0)}
+
+.tg{width:40px;height:22px;border-radius:11px;background:var(--s1);position:relative;flex:none}.tg:after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--text)}.tg.on{background:var(--mauve)}.tg.on:after{left:21px;background:var(--crust)}
+.set{display:flex;align-items:center;gap:20px;padding:14px 0;border-bottom:1px solid var(--s0)}.set div{flex:1}.set small{display:block;color:var(--o0);font-size:12px}
+.sn{width:190px;flex:none;display:flex;flex-direction:column;gap:2px}.sn .nav{padding:8px 12px}
+.card{border:1px solid var(--s0);border-radius:14px;background:#18182588;padding:18px 20px}
+.btn.dng{color:var(--red);border-color:#f38ba888}
+.dev{display:flex;align-items:center;gap:14px;padding:14px 20px;border-bottom:1px solid var(--s0)}.dev:last-child{border:0}.dev .di{width:38px;height:38px;border-radius:10px;background:var(--s0);display:grid;place-items:center;color:var(--sub);flex:none}.dev div.t{flex:1}.dev small{display:block;color:var(--o0);font-size:12px}
+.tag{font-size:11px;background:#cba6f72a;color:var(--mauve);border-radius:9px;padding:1px 8px;margin-left:8px}
+.bigq{height:54px;border-radius:27px;border:1px solid var(--mauve);box-shadow:0 0 0 3px #cba6f733;background:#18182599;padding:0 22px;display:flex;align-items:center;gap:12px;font-size:17px;margin-top:40px}
+.pop{position:absolute!important;border-radius:12px;padding:6px;box-shadow:0 12px 40px #000a;z-index:6}.pop p{padding:8px 12px;border-radius:6px;display:flex;justify-content:space-between;gap:30px;color:var(--sub)}.pop p.on{background:#ffffff14;color:var(--text)}.pop hr{border:0;border-top:1px solid #ffffff14;margin:5px 0}
+.hb{position:absolute;top:8px;right:8px;width:26px;height:26px;border-radius:50%;background:#181825aa;color:var(--mauve);display:grid;place-items:center;font-size:13px}.hb:after{content:"";}
+.rec{display:flex;align-items:center;gap:16px;padding:8px 10px;border-radius:10px}.rec .art{width:160px;aspect-ratio:16/9;border-radius:6px;flex:none}.rec .r{margin-left:auto;display:flex;align-items:center;gap:16px;color:var(--o0)}
+.seg{display:inline-flex;padding:3px;border-radius:18px;border:1px solid var(--s1)}
+</style></head><body>
+
+<div class="lbl">1 — Sign in. Errors are a glass toast. No toolbar and no search, so the screen uses the full window height.</div>
+<div class="win"><div class="signin" style="margin:0;border-radius:0"><div class="center">
+ <h1>Jellium</h1><p class="m" style="margin-top:-8px">Connect to your Jellyfin server.</p>
+ <div class="field"><label>Server address</label><div class="inp"><em>https://</em>jellyfin.example.com</div></div>
+ <div class="field"><label>Username</label><div class="inp f">jelius</div></div>
+ <div class="field"><label>Password</label><div class="inp">••••••••••</div></div>
+ <button class="btn pri" style="height:44px;margin-top:4px">Sign in</button>
+ <p class="m" style="text-align:center">No scheme needed. Jellium tries https first, then http.</p>
+</div>
+<div class="toast glass"><div class="d">!</div><p><b>Sign in failed</b><small>The server didn't accept that username or password.</small></p><span class="x">✕</span></div>
+</div></div>
+
+<div class="lbl">2 — Home. Search sits centered in the top bar; it is the only thing there besides sidebar toggle and navigation.</div>
+<div class="win"><div class="tb"><b class="ic on">◧</b><b class="ic">‹</b><b class="ic dim">›</b><b class="ic">↻</b><div class="search">⌕ &nbsp;Search in all libraries<span class="kbd">/</span></div></div>
+<div class="body">
+ <div class="side"><div class="nav on"><b>⌂</b>Home</div><div class="nav"><b>⌕</b>Search</div><div class="nav"><b>↺</b>Recents</div>
+  <div class="sec">Library</div><div class="nav"><b>▭</b>Movies</div><div class="nav"><b>▤</b>Shows</div><div class="nav"><b>♡</b>Favorites</div>
+  <div class="sbot"><div class="nav"><b>⚙</b>Settings</div><div class="me"><div class="av">J</div><div>jelius<small>jellyfin.example.com</small></div></div></div></div>
+ <div class="panel" style="--w1:#7a3b4f;--w2:#4a3a8a;--w3:#2e6a8a"><div class="wash"></div>
+  <div class="scroll"><div class="hero" style="height:200px;flex-direction:column;align-items:flex-start;justify-content:flex-end;gap:4px;padding-bottom:6px">
+    <span class="m">Continue watching · 1 h 12 m left</span><h1 style="font-size:40px">The Long Orbit</h1><span class="m">2024 · Sci-fi · 2 h 31 m &nbsp;<span class="pill">4K</span> <span class="pill">HDR</span></span>
+    <div class="btns" style="margin-top:8px"><button class="btn pri">▶ Resume</button><button class="btn rd">♡</button><button class="btn rd">⋯</button></div></div>
+   <h2>Continue watching</h2>
+   <div class="row">
+    <div class="wide focus"><div class="art" style="--a:#7a3b4f;--b:#1f2547"><span>Harbor Lights</span><div class="bar"><i style="width:62%"></i></div></div><p>Harbor Lights</p><small class="m">S2 · E4 · 18 min left</small></div>
+    <div class="wide"><div class="art" style="--a:#2c6b5f;--b:#18243a"><span>Salt &amp; Ember</span><div class="bar"><i style="width:28%"></i></div></div><p>Salt &amp; Ember</p><small class="m">1 h 40 m left</small></div>
+    <div class="wide"><div class="art" style="--a:#6b5a2c;--b:#2b1f3d"><span>Quiet Machines</span><div class="bar"><i style="width:80%"></i></div></div><p>Quiet Machines</p><small class="m">S1 · E7 · 9 min left</small></div></div>
+   <h2>Recently added</h2>
+   <div class="row">
+    <div class="pos"><div class="art" style="--a:#8a4a2e;--b:#2a1a30"><span>Cinder Road</span></div><p>Cinder Road</p><small>2025</small></div>
+    <div class="pos"><div class="art" style="--a:#2e6a8a;--b:#14203a"><span>Low Tide</span></div><p>Low Tide</p><small>2023</small></div>
+    <div class="pos"><div class="art" style="--a:#6a2e8a;--b:#1a1030"><span>Paper Moons</span></div><p>Paper Moons</p><small>2026</small></div>
+    <div class="pos"><div class="art" style="--a:#4a8a5e;--b:#10242a"><span>The Greenhouse</span></div><p>The Greenhouse</p><small>2 seasons</small></div>
+    <div class="pos"><div class="art" style="--a:#8a2e4a;--b:#241020"><span>Redline</span></div><p>Redline</p><small>2022</small></div></div>
+  </div></div></div></div>
+
+<div class="lbl">3 — Library with the sidebar closed. The panel widens and the grid gains a column; ◧ reopens it.</div>
+<div class="win closed"><div class="tb"><b class="ic">◧</b><b class="ic">‹</b><b class="ic dim">›</b><b class="ic">↻</b><div class="search">⌕ &nbsp;Search in Movies<span class="kbd">/</span></div></div>
+<div class="body"><div class="side"></div>
+ <div class="panel" style="--w1:#2e6a8a;--w2:#6a2e8a;--w3:#8a4a2e"><div class="wash" style="height:300px"></div>
+  <div class="scroll"><div style="padding-top:34px;display:flex;align-items:baseline;gap:14px"><h1 style="font-size:36px">Movies</h1><span class="m">248 titles</span></div>
+   <div style="display:flex;gap:10px;margin:16px 0 22px;align-items:center"><button class="btn pri" style="height:38px">▶ Play all</button><button class="btn rd" style="height:38px;width:38px">⤮</button>
+    <span class="chips" style="margin-left:14px"><span class="chip on">All</span><span class="chip">Unwatched</span><span class="chip">Favorites</span></span><span class="chip" style="margin-left:auto;border:1px solid var(--s1)">Sort: Date added ▾</span></div>
+   <div class="grid" style="--c:7">
+    <div class="pos"><div class="art" style="--a:#8a4a2e;--b:#2a1a30"><span>Cinder Road</span></div><p>Cinder Road</p><small>2025</small></div>
+    <div class="pos focus"><div class="art" style="--a:#2e6a8a;--b:#14203a"><span>Low Tide</span></div><p>Low Tide</p><small>2023</small></div>
+    <div class="pos"><div class="art" style="--a:#6a2e8a;--b:#1a1030"><span>Paper Moons</span></div><p>Paper Moons</p><small>2026</small></div>
+    <div class="pos"><div class="art" style="--a:#4a8a5e;--b:#10242a"><span>Greenhouse</span></div><p>Greenhouse</p><small>2024</small></div>
+    <div class="pos"><div class="art" style="--a:#8a2e4a;--b:#241020"><span>Redline</span></div><p>Redline</p><small>2022</small></div>
+    <div class="pos"><div class="art" style="--a:#8a7a2e;--b:#2a2410"><span>Old Wires</span></div><p>Old Wires</p><small>2021</small></div>
+    <div class="pos"><div class="art" style="--a:#2e4a8a;--b:#10142a"><span>Static</span></div><p>Static</p><small>2020</small></div>
+    <div class="pos"><div class="art" style="--a:#8a5a2e;--b:#2a1a14"><span>Brass Hour</span></div><p>Brass Hour</p><small>2019</small></div>
+    <div class="pos"><div class="art" style="--a:#2e8a7a;--b:#10242a"><span>Undertow</span></div><p>Undertow</p><small>2018</small></div>
+    <div class="pos"><div class="art" style="--a:#7a2e8a;--b:#201030"><span>Lantern</span></div><p>Lantern</p><small>2018</small></div>
+    <div class="pos"><div class="art" style="--a:#8a2e2e;--b:#241014"><span>Ashfall</span></div><p>Ashfall</p><small>2017</small></div>
+    <div class="pos"><div class="art" style="--a:#5a8a2e;--b:#1a2410"><span>Meadow</span></div><p>Meadow</p><small>2016</small></div>
+    <div class="pos"><div class="art" style="--a:#8a2e7a;--b:#241020"><span>Veil</span></div><p>Veil</p><small>2015</small></div>
+    <div class="pos"><div class="art" style="--a:#2e8a4a;--b:#102a1a"><span>Kestrel</span></div><p>Kestrel</p><small>2015</small></div>
+   </div></div></div></div></div>
+
+<div class="lbl">4 — Search opened (press / or click the bar). A command palette scoped to the current library; Tab widens it to all libraries.</div>
+<div class="win closed"><div class="scrim"><div class="pal glass">
+<div class="pi"><span>⌕</span>orbit<span class="sc">in Movies &nbsp;✕</span></div>
+<div class="ph">Movies</div>
+<div class="pr on"><div class="art" style="--a:#7a3b4f;--b:#1f2547"></div><div>The Long Orbit<small>2024 · 2 h 31 m</small></div><span class="k">↵ Open</span></div>
+<div class="pr"><div class="art" style="--a:#2e6a8a;--b:#14203a"></div><div>Orbital Decay<small>2019 · 1 h 52 m</small></div></div>
+<div class="ph">Shows</div>
+<div class="pr"><div class="art" style="--a:#4a8a5e;--b:#10242a"></div><div>Orbit Station<small>2 seasons</small></div></div>
+<div class="ph">Actions</div>
+<div class="pr"><span style="width:32px;text-align:center;color:var(--o0)">⌕</span><div>Search all libraries for “orbit”</div><span class="k">Tab</span></div>
+<div class="pf"><span>↑↓ Navigate</span><span>↵ Open</span><span>Tab Search all libraries</span><span style="margin-left:auto">Esc Close</span></div>
+</div></div><div class="tb"><b class="ic">◧</b><b class="ic">‹</b><b class="ic dim">›</b><b class="ic">↻</b><div class="search f">⌕ &nbsp;Search in Movies<span class="kbd">/</span></div></div>
+<div class="body"><div class="side"></div>
+ <div class="panel" style="--w1:#2e6a8a;--w2:#6a2e8a;--w3:#8a4a2e"><div class="wash" style="height:300px"></div>
+  <div class="scroll"><div style="padding-top:34px;display:flex;align-items:baseline;gap:14px"><h1 style="font-size:36px">Movies</h1><span class="m">248 titles</span></div>
+   <div style="display:flex;gap:10px;margin:16px 0 22px;align-items:center"><button class="btn pri" style="height:38px">▶ Play all</button><button class="btn rd" style="height:38px;width:38px">⤮</button>
+    <span class="chips" style="margin-left:14px"><span class="chip on">All</span><span class="chip">Unwatched</span><span class="chip">Favorites</span></span><span class="chip" style="margin-left:auto;border:1px solid var(--s1)">Sort: Date added ▾</span></div>
+   <div class="grid" style="--c:7">
+    <div class="pos"><div class="art" style="--a:#8a4a2e;--b:#2a1a30"><span>Cinder Road</span></div><p>Cinder Road</p><small>2025</small></div>
+    <div class="pos focus"><div class="art" style="--a:#2e6a8a;--b:#14203a"><span>Low Tide</span></div><p>Low Tide</p><small>2023</small></div>
+    <div class="pos"><div class="art" style="--a:#6a2e8a;--b:#1a1030"><span>Paper Moons</span></div><p>Paper Moons</p><small>2026</small></div>
+    <div class="pos"><div class="art" style="--a:#4a8a5e;--b:#10242a"><span>Greenhouse</span></div><p>Greenhouse</p><small>2024</small></div>
+    <div class="pos"><div class="art" style="--a:#8a2e4a;--b:#241020"><span>Redline</span></div><p>Redline</p><small>2022</small></div>
+    <div class="pos"><div class="art" style="--a:#8a7a2e;--b:#2a2410"><span>Old Wires</span></div><p>Old Wires</p><small>2021</small></div>
+    <div class="pos"><div class="art" style="--a:#2e4a8a;--b:#10142a"><span>Static</span></div><p>Static</p><small>2020</small></div>
+    <div class="pos"><div class="art" style="--a:#8a5a2e;--b:#2a1a14"><span>Brass Hour</span></div><p>Brass Hour</p><small>2019</small></div>
+    <div class="pos"><div class="art" style="--a:#2e8a7a;--b:#10242a"><span>Undertow</span></div><p>Undertow</p><small>2018</small></div>
+    <div class="pos"><div class="art" style="--a:#7a2e8a;--b:#201030"><span>Lantern</span></div><p>Lantern</p><small>2018</small></div>
+    <div class="pos"><div class="art" style="--a:#8a2e2e;--b:#241014"><span>Ashfall</span></div><p>Ashfall</p><small>2017</small></div>
+    <div class="pos"><div class="art" style="--a:#5a8a2e;--b:#1a2410"><span>Meadow</span></div><p>Meadow</p><small>2016</small></div>
+    <div class="pos"><div class="art" style="--a:#8a2e7a;--b:#241020"><span>Veil</span></div><p>Veil</p><small>2015</small></div>
+    <div class="pos"><div class="art" style="--a:#2e8a4a;--b:#102a1a"><span>Kestrel</span></div><p>Kestrel</p><small>2015</small></div>
+   </div></div></div></div></div>
+
+<div class="lbl">5 — Movie detail. No search bar here, so the panel runs the full window height and the nav buttons float over the sidebar area.</div>
+<div class="win full"><div class="tb"><b class="ic on">◧</b><b class="ic">‹</b><b class="ic dim">›</b><b class="ic">↻</b></div>
+<div class="body">
+ <div class="side"><div class="nav"><b>⌂</b>Home</div><div class="nav"><b>⌕</b>Search</div><div class="nav"><b>↺</b>Recents</div>
+  <div class="sec">Library</div><div class="nav on"><b>▭</b>Movies</div><div class="nav"><b>▤</b>Shows</div><div class="nav"><b>♡</b>Favorites</div>
+  <div class="sbot"><div class="nav"><b>⚙</b>Settings</div><div class="me"><div class="av">J</div><div>jelius<small>jellyfin.example.com</small></div></div></div></div>
+ <div class="panel" style="--w1:#7a3b4f;--w2:#3b4f9a;--w3:#6a2e8a"><div class="wash" style="height:420px;opacity:.9"></div>
+  <div class="scroll"><div class="hero" style="height:240px">
+    <div class="art" style="--a:#7a3b4f;--b:#1f2547"><span style="font-size:17px">The Long Orbit</span></div>
+    <div style="padding-bottom:14px"><h1 style="font-size:40px">The Long Orbit</h1><p class="m" style="margin-top:4px">2024 · 2 h 31 m · Sci-fi, Drama &nbsp;<span class="pill">4K</span> <span class="pill">HDR10</span> <span class="pill">5.1</span></p>
+     <div class="btns" style="margin-top:12px"><button class="btn pri">▶ Resume from 1:19:00</button><button class="btn">Play from start</button><button class="btn rd">♡</button><button class="btn rd">✓</button><button class="btn rd">⋯</button></div></div></div>
+   <div style="margin-left:174px;margin-top:-34px">
+    <p style="max-width:560px;margin-top:62px">A salvage crew drifting past the edge of mapped space picks up a signal that repeats their own call sign, years before they were ever assigned it.</p>
+    <div class="sel"><div class="field"><label>Audio</label><div class="inp">English · 5.1 <span style="margin-left:auto;color:var(--o0)">▾</span></div></div><div class="field"><label>Subtitles</label><div class="inp">English · SDH <span style="margin-left:auto;color:var(--o0)">▾</span></div></div></div></div>
+   <h2 style="margin-top:34px">Cast</h2>
+   <div class="cast"><div><i></i>Maren Voss<br>Captain Iri</div><div><i></i>Dev Okafor<br>Tomas</div><div><i></i>Lin Hao<br>Pilot</div><div><i></i>Sela Park<br>Medic</div><div><i></i>Ruben Ahl<br>Voice</div></div>
+  </div></div></div></div>
+
+<div class="lbl">6 — Show page. Also no search bar, full height; seasons are chips, episodes are rows.</div>
+<div class="win full"><div class="tb"><b class="ic on">◧</b><b class="ic">‹</b><b class="ic dim">›</b><b class="ic">↻</b></div>
+<div class="body">
+ <div class="side"><div class="nav"><b>⌂</b>Home</div><div class="nav"><b>⌕</b>Search</div><div class="nav"><b>↺</b>Recents</div>
+  <div class="sec">Library</div><div class="nav"><b>▭</b>Movies</div><div class="nav on"><b>▤</b>Shows</div><div class="nav"><b>♡</b>Favorites</div>
+  <div class="sbot"><div class="nav"><b>⚙</b>Settings</div><div class="me"><div class="av">J</div><div>jelius<small>jellyfin.example.com</small></div></div></div></div>
+ <div class="panel" style="--w1:#2c6b5f;--w2:#7a3b4f;--w3:#1f2547"><div class="wash" style="height:400px;opacity:.9"></div>
+  <div class="scroll"><div class="hero" style="height:230px">
+   <div class="art" style="--a:#7a3b4f;--b:#1f2547;margin-bottom:0"><span style="font-size:17px">Harbor Lights</span></div>
+   <div style="padding-bottom:6px"><h1 style="font-size:40px">Harbor Lights</h1><p class="m" style="margin-top:4px">3 seasons · 28 episodes · Drama &nbsp;<span class="pill">HD</span></p>
+    <div class="btns" style="margin-top:12px"><button class="btn pri">▶ Resume S2 · E4</button><button class="btn rd">♡</button><button class="btn rd">✓</button><button class="btn rd">⋯</button></div></div></div>
+   <div style="display:flex;align-items:center;margin:22px 0 10px"><span class="chips"><span class="chip">Season 1</span><span class="chip on">Season 2</span><span class="chip">Season 3</span></span><span class="m" style="margin-left:auto">10 episodes</span></div>
+   <div class="ep"><span class="n">3</span><div class="art" style="--a:#2c6b5f;--b:#18243a"></div><div><b>Slack Water</b><p class="m">The ferry schedule collapses and Ines has to choose which route to save.</p></div><span class="r">46 min</span></div>
+   <div class="ep on"><span class="n">4</span><div class="art" style="--a:#7a3b4f;--b:#1f2547"><div class="bar"><i style="width:62%"></i></div></div><div><b>The Tide Table</b><p class="m">A drowned logbook surfaces with a name nobody expected.</p></div><span class="r">18 min left</span></div>
+   <div class="ep"><span class="n">5</span><div class="art" style="--a:#6b5a2c;--b:#2b1f3d"></div><div><b>Night Pilot</b><p class="m">Marek takes the wheel through the fog bank alone.</p></div><span class="r">44 min</span></div>
+  </div></div></div></div>
+<div class="lbl">7 — Player. Controls sit in a floating blurred dock (Sonora-style); the track menu is glass too.</div>
+<div class="win"><div class="pl">
+ <div class="pt"><span class="m" style="color:#ffffffaa">‹ Esc to leave</span><h1>The Long Orbit</h1></div>
+ <div class="menu glass"><h4>Audio</h4><p class="on">English · 5.1 <span>✓</span></p><p>Japanese · Stereo</p><h4>Subtitles</h4><p>Off</p><p class="on">English · SDH <span>✓</span></p><p>Spanish</p></div>
+ <div class="dock glass">
+  <div class="t"><div class="art" style="--a:#7a3b4f;--b:#1f2547"></div><div><b>The Long Orbit</b><div class="m">2024 · Sci-fi</div></div></div>
+  <div class="mid"><div class="tr"><span>⇄</span><span>⏮</span><div class="play">▶</div><span>⏭</span><span>⟲</span></div><div class="seek">1:00:12<div><i></i></div>2:31:00</div></div>
+  <div class="rt"><span>♪</span><span>CC</span><span>🔊</span><span>⛶</span></div></div>
+</div></div>
+
+<div class="lbl">8 — Search page, with results. The page is the search field, so there is no top-bar search. Typing filters live; chips narrow by type.</div>
+<div class="win full"><div class="tb"><b class="ic on">◧</b><b class="ic">‹</b><b class="ic">›</b><b class="ic">↻</b></div><div class="body"><div class="side"><div class="nav"><b>⌂</b>Home</div><div class="nav on"><b>⌕</b>Search</div><div class="nav"><b>↺</b>Recents</div><div class="sec">Library</div><div class="nav"><b>▭</b>Movies</div><div class="nav"><b>▤</b>Shows</div><div class="nav"><b>♡</b>Favorites</div><div class="sbot"><div class="nav"><b>⚙</b>Settings</div><div class="me"><div class="av">J</div><div>jelius<small>jellyfin.example.com</small></div></div></div></div><div class="panel" style="--w1:#3b4f9a;--w2:#7a3b4f;--w3:#2e6a8a"><div class="wash" style="height:360px"></div><div class="scroll"><div style="height:2px"></div><div class="bigq"><span>⌕</span>harbor<span class="kbd" style="margin-left:auto">Esc clears</span></div>
+<div style="margin:16px 0 4px"><span class="chips"><span class="chip on">All · 9</span><span class="chip">Movies · 3</span><span class="chip">Shows · 2</span><span class="chip">People · 3</span><span class="chip">Episodes · 1</span></span></div>
+<div class="row" style="margin-top:22px;gap:24px;align-items:stretch">
+ <div class="card" style="width:430px;display:flex;gap:18px;align-items:center"><div class="art" style="width:110px;aspect-ratio:2/3;border-radius:8px;--a:#7a3b4f;--b:#1f2547"><span style="font-size:13px">Harbor Lights</span></div><div><span class="m">Top result · Show</span><h2 style="margin:2px 0 4px;font-size:22px">Harbor Lights</h2><p class="m">3 seasons · Drama</p><div class="btns" style="margin-top:12px"><button class="btn pri" style="height:36px">▶ Resume S2 · E4</button></div></div></div>
+ <div style="flex:1"><h2 style="margin-top:0">Movies</h2><div class="row"><div class="pos"><div class="art" style="--a:#2e6a8a;--b:#14203a"><span>Harbor Road</span></div><p>Harbor Road</p><small>2021</small></div><div class="pos"><div class="art" style="--a:#6a2e8a;--b:#1a1030"><span>Night Harbor</span></div><p>Night Harbor</p><small>2019</small></div><div class="pos"><div class="art" style="--a:#4a8a5e;--b:#10242a"><span>Harborline</span></div><p>Harborline</p><small>2017</small></div></div></div></div>
+<h2>People</h2><div class="cast"><div><i></i>Ines Harbor<br>Actor</div><div><i></i>Tom Harbord<br>Director</div><div><i></i>Lena Harbin<br>Actor</div></div></div></div></div></div>
+<div class="lbl">9 — Search page, empty state: recent searches and genres.</div>
+<div class="win full"><div class="tb"><b class="ic on">◧</b><b class="ic">‹</b><b class="ic">›</b><b class="ic">↻</b></div><div class="body"><div class="side"><div class="nav"><b>⌂</b>Home</div><div class="nav on"><b>⌕</b>Search</div><div class="nav"><b>↺</b>Recents</div><div class="sec">Library</div><div class="nav"><b>▭</b>Movies</div><div class="nav"><b>▤</b>Shows</div><div class="nav"><b>♡</b>Favorites</div><div class="sbot"><div class="nav"><b>⚙</b>Settings</div><div class="me"><div class="av">J</div><div>jelius<small>jellyfin.example.com</small></div></div></div></div><div class="panel" style="--w1:#3b4f9a;--w2:#7a3b4f;--w3:#2e6a8a"><div class="wash" style="height:360px"></div><div class="scroll"><div class="bigq"><span>⌕</span><span style="color:var(--o0)">Search movies, shows and people</span></div>
+<div style="max-width:520px"><h2>Recent searches</h2><div class="set" style="padding:10px 4px"><span class="m">↺</span><div>the long orbit</div><span class="m">✕</span></div><div class="set" style="padding:10px 4px"><span class="m">↺</span><div>harbor lights</div><span class="m">✕</span></div><div class="set" style="padding:10px 4px"><span class="m">↺</span><div>salt ember</div><span class="m">✕</span></div><div style="margin-top:8px"><span class="m" style="cursor:default">Clear all</span></div></div>
+<h2>Browse by genre</h2><div style="display:flex;gap:8px;flex-wrap:wrap;max-width:700px"><span class="chip" style="border:1px solid var(--s1);height:34px">Drama</span><span class="chip" style="border:1px solid var(--s1);height:34px">Sci-fi</span><span class="chip" style="border:1px solid var(--s1);height:34px">Comedy</span><span class="chip" style="border:1px solid var(--s1);height:34px">Thriller</span><span class="chip" style="border:1px solid var(--s1);height:34px">Documentary</span><span class="chip" style="border:1px solid var(--s1);height:34px">Animation</span><span class="chip" style="border:1px solid var(--s1);height:34px">Horror</span><span class="chip" style="border:1px solid var(--s1);height:34px">Romance</span></div></div></div></div></div>
+<div class="lbl">10 — Shows library. Same pattern as Movies.</div>
+<div class="win"><div class="tb"><b class="ic on">◧</b><b class="ic">‹</b><b class="ic">›</b><b class="ic">↻</b><div class="search">⌕ &nbsp;Search in Shows<span class="kbd">/</span></div></div><div class="body"><div class="side"><div class="nav"><b>⌂</b>Home</div><div class="nav"><b>⌕</b>Search</div><div class="nav"><b>↺</b>Recents</div><div class="sec">Library</div><div class="nav"><b>▭</b>Movies</div><div class="nav on"><b>▤</b>Shows</div><div class="nav"><b>♡</b>Favorites</div><div class="sbot"><div class="nav"><b>⚙</b>Settings</div><div class="me"><div class="av">J</div><div>jelius<small>jellyfin.example.com</small></div></div></div></div><div class="panel" style="--w1:#2c6b5f;--w2:#7a3b4f;--w3:#1f2547"><div class="wash" style="height:300px"></div><div class="scroll"><div style="padding-top:34px;display:flex;align-items:baseline;gap:14px"><h1 style="font-size:36px">Shows</h1><span class="m">64 shows</span></div><div style="display:flex;gap:10px;margin:16px 0 22px;align-items:center"><button class="btn pri" style="height:38px">▶ Shuffle</button><span class="chips"><span class="chip on">All</span><span class="chip">Continuing</span><span class="chip">Unwatched</span><span class="chip">Favorites</span></span><span class="chip" style="margin-left:auto;border:1px solid var(--s1)">Sort: Date added ▾</span></div><div class="grid" style="--c:6"><div class="pos"><div class="art" style="--a:#8a4a2e;--b:#2a1a30"><span>Cinder Road</span></div><p>Cinder Road</p><small>3 seasons</small></div><div class="pos focus"><div class="art" style="--a:#2e6a8a;--b:#14203a"><span>Low Tide</span></div><p>Low Tide</p><small>3 seasons</small></div><div class="pos"><div class="art" style="--a:#6a2e8a;--b:#1a1030"><span>Paper Moons</span></div><p>Paper Moons</p><small>3 seasons</small></div><div class="pos"><div class="art" style="--a:#4a8a5e;--b:#10242a"><span>Greenhouse</span></div><p>Greenhouse</p><small>3 seasons</small></div><div class="pos"><div class="art" style="--a:#8a2e4a;--b:#241020"><span>Redline</span></div><p>Redline</p><small>3 seasons</small></div><div class="pos"><div class="art" style="--a:#8a7a2e;--b:#2a2410"><span>Old Wires</span></div><p>Old Wires</p><small>3 seasons</small></div><div class="pos"><div class="art" style="--a:#2e4a8a;--b:#10142a"><span>Static</span></div><p>Static</p><small>3 seasons</small></div><div class="pos"><div class="art" style="--a:#8a5a2e;--b:#2a1a14"><span>Brass Hour</span></div><p>Brass Hour</p><small>3 seasons</small></div><div class="pos"><div class="art" style="--a:#2e8a7a;--b:#10242a"><span>Undertow</span></div><p>Undertow</p><small>3 seasons</small></div><div class="pos"><div class="art" style="--a:#7a2e8a;--b:#201030"><span>Lantern</span></div><p>Lantern</p><small>3 seasons</small></div><div class="pos"><div class="art" style="--a:#8a2e2e;--b:#241014"><span>Ashfall</span></div><p>Ashfall</p><small>3 seasons</small></div><div class="pos"><div class="art" style="--a:#5a8a2e;--b:#1a2410"><span>Meadow</span></div><p>Meadow</p><small>3 seasons</small></div></div></div></div></div></div>
+<div class="lbl">11 — Favorites.</div>
+<div class="win"><div class="tb"><b class="ic on">◧</b><b class="ic">‹</b><b class="ic">›</b><b class="ic">↻</b><div class="search">⌕ &nbsp;Search in Favorites<span class="kbd">/</span></div></div><div class="body"><div class="side"><div class="nav"><b>⌂</b>Home</div><div class="nav"><b>⌕</b>Search</div><div class="nav"><b>↺</b>Recents</div><div class="sec">Library</div><div class="nav"><b>▭</b>Movies</div><div class="nav"><b>▤</b>Shows</div><div class="nav on"><b>♡</b>Favorites</div><div class="sbot"><div class="nav"><b>⚙</b>Settings</div><div class="me"><div class="av">J</div><div>jelius<small>jellyfin.example.com</small></div></div></div></div><div class="panel" style="--w1:#8a2e4a;--w2:#6a2e8a;--w3:#2e4a8a"><div class="wash" style="height:300px"></div><div class="scroll"><div style="padding-top:34px;display:flex;align-items:baseline;gap:14px"><h1 style="font-size:36px">Favorites</h1><span class="m">18 items</span></div><div style="display:flex;gap:10px;margin:16px 0 22px;align-items:center"><span class="chips"><span class="chip on">All</span><span class="chip">Movies</span><span class="chip">Shows</span><span class="chip">Episodes</span></span><span class="chip" style="margin-left:auto;border:1px solid var(--s1)">Sort: Date added ▾</span></div><div class="grid" style="--c:6"><div class="pos"><div class="art" style="--a:#8a4a2e;--b:#2a1a30"><span>Cinder Road</span><i class="hb">♥</i></div><p>Cinder Road</p><small>2025</small></div><div class="pos"><div class="art" style="--a:#2e6a8a;--b:#14203a"><span>Low Tide</span><i class="hb">♥</i></div><p>Low Tide</p><small>2023</small></div><div class="pos"><div class="art" style="--a:#6a2e8a;--b:#1a1030"><span>Paper Moons</span><i class="hb">♥</i></div><p>Paper Moons</p><small>2026</small></div><div class="pos"><div class="art" style="--a:#4a8a5e;--b:#10242a"><span>Greenhouse</span><i class="hb">♥</i></div><p>Greenhouse</p><small>2024</small></div><div class="pos"><div class="art" style="--a:#8a2e4a;--b:#241020"><span>Redline</span><i class="hb">♥</i></div><p>Redline</p><small>2022</small></div><div class="pos"><div class="art" style="--a:#8a7a2e;--b:#2a2410"><span>Old Wires</span><i class="hb">♥</i></div><p>Old Wires</p><small>2021</small></div><div class="pos"><div class="art" style="--a:#2e4a8a;--b:#10142a"><span>Static</span><i class="hb">♥</i></div><p>Static</p><small>2020</small></div><div class="pos"><div class="art" style="--a:#8a5a2e;--b:#2a1a14"><span>Brass Hour</span><i class="hb">♥</i></div><p>Brass Hour</p><small>2019</small></div><div class="pos"><div class="art" style="--a:#2e8a7a;--b:#10242a"><span>Undertow</span><i class="hb">♥</i></div><p>Undertow</p><small>2018</small></div><div class="pos"><div class="art" style="--a:#7a2e8a;--b:#201030"><span>Lantern</span><i class="hb">♥</i></div><p>Lantern</p><small>2018</small></div></div></div></div></div></div>
+<div class="lbl">12 — Recents. Grouped by day, newest first; play button resumes.</div>
+<div class="win"><div class="tb"><b class="ic on">◧</b><b class="ic">‹</b><b class="ic">›</b><b class="ic">↻</b><div class="search">⌕ &nbsp;Search in Recents<span class="kbd">/</span></div></div><div class="body"><div class="side"><div class="nav"><b>⌂</b>Home</div><div class="nav"><b>⌕</b>Search</div><div class="nav on"><b>↺</b>Recents</div><div class="sec">Library</div><div class="nav"><b>▭</b>Movies</div><div class="nav"><b>▤</b>Shows</div><div class="nav"><b>♡</b>Favorites</div><div class="sbot"><div class="nav"><b>⚙</b>Settings</div><div class="me"><div class="av">J</div><div>jelius<small>jellyfin.example.com</small></div></div></div></div><div class="panel" style="--w1:#7a3b4f;--w2:#2c6b5f;--w3:#6b5a2c"><div class="wash" style="height:300px"></div><div class="scroll"><div style="padding-top:34px;display:flex;align-items:baseline;gap:14px"><h1 style="font-size:36px">Recents</h1><span class="m">Watched and started</span></div><h2>Today</h2><div class="rec"><div class="art" style="--a:#7a3b4f;--b:#1f2547"><div class="bar"><i style="width:62%"></i></div></div><div><b>Harbor Lights</b><p class="m">S2 · E4 · The Tide Table</p></div><div class="r"><span>18 min left</span><span class="btn rd" style="height:34px;width:34px;color:var(--text)">▶</span></div></div><div class="rec"><div class="art" style="--a:#3b2a63;--b:#16213f"><div class="bar"><i style="width:48%"></i></div></div><div><b>The Long Orbit</b><p class="m">Movie · 2024</p></div><div class="r"><span>1 h 12 m left</span><span class="btn rd" style="height:34px;width:34px;color:var(--text)">▶</span></div></div><h2>Yesterday</h2><div class="rec"><div class="art" style="--a:#6b5a2c;--b:#2b1f3d"></div><div><b>Quiet Machines</b><p class="m">S1 · E6 · Copper</p></div><div class="r"><span>Watched ✓</span><span class="btn rd" style="height:34px;width:34px;color:var(--text)">▶</span></div></div><div class="rec"><div class="art" style="--a:#2c6b5f;--b:#18243a"><div class="bar"><i style="width:28%"></i></div></div><div><b>Salt &amp; Ember</b><p class="m">Movie · 2023</p></div><div class="r"><span>1 h 40 m left</span><span class="btn rd" style="height:34px;width:34px;color:var(--text)">▶</span></div></div><div class="rec"><div class="art" style="--a:#2e6a8a;--b:#14203a"></div><div><b>Low Tide</b><p class="m">Movie · 2023</p></div><div class="r"><span>Watched ✓</span><span class="btn rd" style="height:34px;width:34px;color:var(--text)">▶</span></div></div></div></div></div></div>
+<div class="lbl">13 — Menus. Sort menu (opened from Sort) and a poster context menu (right click or the ⋯ key). Dropdowns elsewhere, like audio and subtitles, reuse this glass style.</div>
+<div class="win"><div class="tb"><b class="ic on">◧</b><b class="ic">‹</b><b class="ic">›</b><b class="ic">↻</b><div class="search">⌕ &nbsp;Search in Movies<span class="kbd">/</span></div></div><div class="body"><div class="side"><div class="nav"><b>⌂</b>Home</div><div class="nav"><b>⌕</b>Search</div><div class="nav"><b>↺</b>Recents</div><div class="sec">Library</div><div class="nav on"><b>▭</b>Movies</div><div class="nav"><b>▤</b>Shows</div><div class="nav"><b>♡</b>Favorites</div><div class="sbot"><div class="nav"><b>⚙</b>Settings</div><div class="me"><div class="av">J</div><div>jelius<small>jellyfin.example.com</small></div></div></div></div><div class="panel" style="--w1:#2e6a8a;--w2:#6a2e8a;--w3:#8a4a2e"><div class="wash" style="height:300px"></div><div class="scroll"><div style="padding-top:34px;display:flex;align-items:baseline;gap:14px"><h1 style="font-size:36px">Movies</h1><span class="m">248 titles</span></div><div style="display:flex;gap:10px;margin:16px 0 22px;align-items:center"><button class="btn pri" style="height:38px">▶ Play all</button><span class="chips"><span class="chip on">All</span><span class="chip">Unwatched</span><span class="chip">Favorites</span></span><span class="chip" style="margin-left:auto;border:1px solid var(--s1)">Sort: Date added ▾</span></div><div class="grid" style="--c:6"><div class="pos"><div class="art" style="--a:#8a4a2e;--b:#2a1a30"><span>Cinder Road</span></div><p>Cinder Road</p><small>2025</small></div><div class="pos focus"><div class="art" style="--a:#2e6a8a;--b:#14203a"><span>Low Tide</span></div><p>Low Tide</p><small>2023</small></div><div class="pos"><div class="art" style="--a:#6a2e8a;--b:#1a1030"><span>Paper Moons</span></div><p>Paper Moons</p><small>2026</small></div><div class="pos"><div class="art" style="--a:#4a8a5e;--b:#10242a"><span>Greenhouse</span></div><p>Greenhouse</p><small>2024</small></div><div class="pos"><div class="art" style="--a:#8a2e4a;--b:#241020"><span>Redline</span></div><p>Redline</p><small>2022</small></div><div class="pos"><div class="art" style="--a:#8a7a2e;--b:#2a2410"><span>Old Wires</span></div><p>Old Wires</p><small>2021</small></div><div class="pos"><div class="art" style="--a:#2e4a8a;--b:#10142a"><span>Static</span></div><p>Static</p><small>2020</small></div><div class="pos"><div class="art" style="--a:#8a5a2e;--b:#2a1a14"><span>Brass Hour</span></div><p>Brass Hour</p><small>2019</small></div><div class="pos"><div class="art" style="--a:#2e8a7a;--b:#10242a"><span>Undertow</span></div><p>Undertow</p><small>2018</small></div><div class="pos"><div class="art" style="--a:#7a2e8a;--b:#201030"><span>Lantern</span></div><p>Lantern</p><small>2018</small></div><div class="pos"><div class="art" style="--a:#8a2e2e;--b:#241014"><span>Ashfall</span></div><p>Ashfall</p><small>2017</small></div><div class="pos"><div class="art" style="--a:#5a8a2e;--b:#1a2410"><span>Meadow</span></div><p>Meadow</p><small>2016</small></div></div></div><div class="pop glass" style="top:134px;right:32px;width:230px"><p class="on">Date added <span>✓</span></p><p>Title</p><p>Year</p><p>Rating</p><p>Runtime</p><p>Date watched</p><hr><p class="on">Newest first <span>✓</span></p><p>Oldest first</p></div>
+<div class="pop glass" style="top:330px;left:238px;width:230px"><p class="on">▶ Play</p><p>Play from start</p><p>♡ Add to favorites</p><p>✓ Mark as watched</p><hr><p>Go to details</p><p>Copy link</p></div></div></div></div>
+<div class="lbl">14 — Settings. Sub-sections on the left; Playback, Subtitles, Keyboard and About follow the same row pattern.</div>
+<div class="win full"><div class="tb"><b class="ic on">◧</b><b class="ic">‹</b><b class="ic">›</b><b class="ic">↻</b></div><div class="body"><div class="side"><div class="nav"><b>⌂</b>Home</div><div class="nav"><b>⌕</b>Search</div><div class="nav"><b>↺</b>Recents</div><div class="sec">Library</div><div class="nav"><b>▭</b>Movies</div><div class="nav"><b>▤</b>Shows</div><div class="nav"><b>♡</b>Favorites</div><div class="sbot"><div class="nav on"><b>⚙</b>Settings</div><div class="me"><div class="av">J</div><div>jelius<small>jellyfin.example.com</small></div></div></div></div><div class="panel" style="--w1:#4a3a8a;--w2:#2e6a8a;--w3:#6a2e8a"><div class="wash" style="height:300px"></div><div class="scroll"><h1 style="padding-top:34px;font-size:36px">Settings</h1><div style="display:flex;gap:40px;margin-top:20px"><div class="sn"><div class="nav on"><b>◐</b>Appearance</div><div class="nav"><b>▶</b>Playback</div><div class="nav"><b>Aa</b>Subtitles</div><div class="nav"><b>⌨</b>Keyboard</div><div class="nav"><b>ⓘ</b>About</div></div><div style="flex:1;max-width:620px"><h2 style="margin-top:0">Appearance</h2><div class="set"><div>Theme<small>Dark uses Catppuccin Mocha, light uses Latte.</small></div><span class="seg"><span class="chip on">Dark</span><span class="chip">Light</span><span class="chip">System</span></span></div><div class="set"><div>Blurred artwork backgrounds<small>Tint page headers with the colors of the artwork.</small></div><span class="tg on"></span></div><div class="set"><div>Compensate compositor opacity<small>Keep text readable when Hyprland fades the window.</small></div><span class="tg on"></span></div><div class="set"><div>Reduce motion<small>Skip springs and transitions.</small></div><span class="tg"></span></div><h2>Playback</h2><div class="set"><div>Hardware decoding<small>Used by mpv when the GPU supports it.</small></div><div class="inp" style="width:200px;height:36px;justify-content:space-between">Auto<span style="color:var(--o0)">▾</span></div></div><div class="set"><div>Preferred audio language<small>Picked when a file has several tracks.</small></div><div class="inp" style="width:200px;height:36px;justify-content:space-between">English<span style="color:var(--o0)">▾</span></div></div><div class="set"><div>Play next episode automatically<small>Starts the next episode when one ends.</small></div><span class="tg on"></span></div><div class="set"><div>Maximum streaming quality<small>Above this, the server transcodes.</small></div><div class="inp" style="width:200px;height:36px;justify-content:space-between">Auto<span style="color:var(--o0)">▾</span></div></div></div></div></div></div></div></div>
+<div class="lbl">15 — Session management (opened from the account row in the sidebar).</div>
+<div class="win full"><div class="tb"><b class="ic on">◧</b><b class="ic">‹</b><b class="ic">›</b><b class="ic">↻</b></div><div class="body"><div class="side"><div class="nav"><b>⌂</b>Home</div><div class="nav"><b>⌕</b>Search</div><div class="nav"><b>↺</b>Recents</div><div class="sec">Library</div><div class="nav"><b>▭</b>Movies</div><div class="nav"><b>▤</b>Shows</div><div class="nav"><b>♡</b>Favorites</div><div class="sbot"><div class="nav"><b>⚙</b>Settings</div><div class="me on"><div class="av">J</div><div>jelius<small>jellyfin.example.com</small></div></div></div></div><div class="panel" style="--w1:#2e4a8a;--w2:#6a2e8a;--w3:#2c6b5f"><div class="wash" style="height:300px"></div><div class="scroll"><h1 style="padding-top:34px;font-size:36px">Account and sessions</h1>
+<div class="card" style="margin-top:22px;display:flex;align-items:center;gap:18px;max-width:780px"><div class="av" style="width:56px;height:56px;font-size:22px">J</div><div style="flex:1"><b style="font-size:17px">jelius</b><p class="m">jellyfin.example.com · Jellyfin 10.11</p><p class="m">Signed in on 12 Nov 2026</p></div><button class="btn">Switch server</button><button class="btn dng">Sign out</button></div>
+<h2>Devices signed in</h2><div class="card" style="padding:0;max-width:780px"><div class="dev"><div class="di">▭</div><div class="t">Jellium on arch-desktop<span class="tag">This device</span><small>Linux · active now</small></div></div><div class="dev"><div class="di">◫</div><div class="t">Jellyfin Web<small>Firefox · 2 hours ago</small></div><button class="btn" style="height:34px;padding:0 16px">Sign out</button></div><div class="dev"><div class="di">▯</div><div class="t">Jellyfin Android<small>Pixel 8 · 3 days ago</small></div><button class="btn" style="height:34px;padding:0 16px">Sign out</button></div></div>
+<p class="m" style="margin-top:14px;max-width:780px">Jellium keeps its session in a local database under your data folder. Signing out removes it from this device.</p></div></div></div></div>
+<div class="note"><b>Notes for the implementer.</b> Palette is Catppuccin Mocha (crust #11111b, mantle #181825, base #1e1e2e, surface0 #313244, surface1 #45475a, text #cdd6f4, subtext0 #a6adc8, overlay0 #6c7086); mauve #cba6f7 is the only accent (primary action, progress, selection, focus ring); red #f38ba8 only for errors. Layout: window background is mantle; content lives in an inset base-colored panel with 14px radius and 8px gutter; sidebar has no panel of its own. Top bar: ◧ sidebar toggle, back, forward, refresh on the left; a centered “Search in X” pill (440px). Pages without search (login, movie and show detail, search, settings, account) drop the bar entirely: the panel starts at the window top (8px gutter) and the nav buttons float over the sidebar area. Search opens a scoped command palette (640px glass, 84px from top, blurred scrim): result groups, ↑↓ ↵ Tab Esc. Sidebar bottom group: Settings above the account row, separated by a 1px surface0 rule. Blurred wash: three radial blobs from the item's artwork colors, blurred ~36px and masked to fade into base by ~340px; derive the blobs from the dominant colors of the poster. Glass surfaces (toast, track menu, player dock): mantle at ~73% alpha, backdrop blur 24px, 1px white-10% border. Poster art is placeholder gradients; glyphs stand in for Solar icons. Fonts are a stand-in.</div>
+</body></html>
