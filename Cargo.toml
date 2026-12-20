@@ -1,34 +1,77 @@
-[package]
-name = "jellium"
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 
-[dependencies]
+[workspace.dependencies]
 anyhow = "1"
-gpui = { git = "https://github.com/sonorahq/gpui", rev = "2fc3b6b0abb980665e3400bbafb0a678f15011a2", features = ["test-support"] }
+fastrand = "2"
+fast_image_resize = { version = "6.2", default-features = false, features = ["image"] }
+fluent-bundle = "0.16"
+futures = "0.3"
+gpui = { git = "https://github.com/sonorahq/gpui", rev = "2fc3b6b0abb980665e3400bbafb0a678f15011a2" }
 gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "2fc3b6b0abb980665e3400bbafb0a678f15011a2", features = ["font-kit", "wayland", "x11"] }
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls-no-provider", "http2", "gzip"] }
+image = { version = "0.25", default-features = false }
+log = "0.4"
+qrcodegen = "1"
+resvg = "0.49"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-percent-encoding = "2.3"
-fastrand = "2"
-gethostname = "1.1"
-rusqlite = { version = "0.44", features = ["bundled"] }
-dirs = "7"
-image = { version = "0.25", default-features = false }
-resvg = "0.49"
-usvg = "0.49"
-fast_image_resize = { version = "6.2", default-features = false, features = ["image"] }
-futures = "0.3"
-log = "0.4"
-qrcodegen = "1"
 unicode-bidi = "0.3"
 unicode-segmentation = "1.13"
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "background", "inhibit", "settings"] }
-fluent-bundle = "0.16"
+usvg = "0.49"
+
+ashpd = { version = "0.13", default-features = false, features = [
+    "async-io",
+    "background",
+    "inhibit",
+    "settings",
+] }
+dirs = "7"
+gethostname = "1.1"
+percent-encoding = "2.3"
+reqwest = { version = "0.13", default-features = false, features = [
+    "blocking",
+    "json",
+    "rustls-no-provider",
+    "http2",
+    "gzip",
+] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 unic-langid = { version = "0.9", features = ["macros"] }
+
+i18n = { path = "crates/i18n" }
+icons = { path = "crates/icons" }
+jellyfin = { path = "crates/jellyfin" }
+router = { path = "crates/router" }
+state = { path = "crates/state" }
+storage = { path = "crates/storage" }
+ui = { path = "crates/ui" }
+views = { path = "crates/views" }
+
+[package]
+name = "jellium"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+icons.workspace = true
+jellyfin.workspace = true
+router.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+state.workspace = true
+storage.workspace = true
+ui.workspace = true
+views.workspace = true
 
 [profile.dev.package.gpui]
 opt-level = 3

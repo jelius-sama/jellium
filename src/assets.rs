@@ -13,7 +13,7 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if let Some(bytes) = crate::icons::asset(path) {
+        if let Some(bytes) = icons::asset(path) {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
         return Ok(match path {
@@ -28,7 +28,7 @@ impl AssetSource for Assets {
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        return crate::icons::Assets.list(path);
+        return icons::Assets.list(path);
     }
 }
 

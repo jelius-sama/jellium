@@ -5,7 +5,7 @@
 
 use serde::Deserialize;
 
-use crate::ui::{Look, Rounding, RowSize, Theme, ThemeKind, ThemeOverrides};
+use ui::{Look, Rounding, RowSize, Theme, ThemeKind, ThemeOverrides};
 
 /// The version of the theme file format the app reads, which Sonora's files carry.
 const FORMAT_VERSION: u32 = 1;

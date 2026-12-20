@@ -2629,6 +2629,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "i18n"
+version = "0.1.0"
+dependencies = [
+ "fluent-bundle",
+ "gpui",
+ "log",
+ "unic-langid",
+]
+
+[[package]]
+name = "icons"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gpui",
+ "log",
+]
+
+[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2935,30 +2954,30 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 name = "jellium"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "ashpd 0.13.13",
- "dirs 7.0.0",
- "fast_image_resize",
- "fastrand",
- "fluent-bundle",
- "futures",
- "gethostname",
  "gpui",
  "gpui_platform",
- "image",
- "log",
+ "icons",
+ "jellyfin",
+ "router",
+ "serde",
+ "serde_json",
+ "state",
+ "storage",
+ "ui",
+ "views",
+]
+
+[[package]]
+name = "jellyfin"
+version = "0.1.0"
+dependencies = [
+ "fastrand",
+ "gethostname",
  "percent-encoding",
- "qrcodegen",
  "reqwest",
- "resvg",
- "rusqlite",
  "rustls",
  "serde",
  "serde_json",
- "unic-langid",
- "unicode-bidi",
- "unicode-segmentation",
- "usvg",
 ]
 
 [[package]]
@@ -4856,6 +4875,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "router"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+]
+
+[[package]]
 name = "roxmltree"
 version = "0.21.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5438,10 +5464,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
+name = "state"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "router",
+]
+
+[[package]]
 name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
+
+[[package]]
+name = "storage"
+version = "0.1.0"
+dependencies = [
+ "dirs 7.0.0",
+ "fastrand",
+ "jellyfin",
+ "rusqlite",
+]
 
 [[package]]
 name = "strict-num"
@@ -6010,6 +6054,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "ui"
+version = "0.1.0"
+dependencies = [
+ "ashpd 0.13.13",
+ "fast_image_resize",
+ "futures",
+ "gpui",
+ "gpui_platform",
+ "i18n",
+ "icons",
+ "image",
+ "log",
+ "qrcodegen",
+ "serde",
+ "serde_json",
+ "unicode-bidi",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "unarray"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6196,6 +6260,20 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "views"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "image",
+ "jellyfin",
+ "resvg",
+ "router",
+ "state",
+ "ui",
+ "usvg",
+]
 
 [[package]]
 name = "vswhom"

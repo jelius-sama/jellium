@@ -1,0 +1,15 @@
+[package]
+name = "views"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gpui.workspace = true
+image.workspace = true
+jellyfin.workspace = true
+resvg.workspace = true
+router.workspace = true
+state.workspace = true
+ui.workspace = true
+usvg.workspace = true

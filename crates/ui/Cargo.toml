@@ -1,0 +1,26 @@
+[package]
+name = "ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+fast_image_resize.workspace = true
+futures.workspace = true
+gpui.workspace = true
+i18n.workspace = true
+icons.workspace = true
+image.workspace = true
+log.workspace = true
+qrcodegen.workspace = true
+serde.workspace = true
+unicode-bidi.workspace = true
+unicode-segmentation.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+ashpd.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+gpui_platform.workspace = true
+serde_json.workspace = true

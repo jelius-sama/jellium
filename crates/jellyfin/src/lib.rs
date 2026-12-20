@@ -1,0 +1,64 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+ */
+
+// AGENTS.md requires an explicit `return` wherever a value is handed back, which clippy's
+// `needless_return` would otherwise flag on every function. It also forbids the `?`
+// operator for error propagation, which `question_mark` would keep asking for.
+#![allow(clippy::needless_return, clippy::question_mark)]
+
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+ */
+
+mod auth;
+mod client;
+mod wire;
+
+use std::fmt;
+
+pub use client::{Session, sign_in, verify_session};
+
+/// What can go wrong while talking to a Jellyfin server, as words the login page can show.
+#[derive(Debug)]
+pub enum JellyfinError {
+    /// The server address the user typed holds nothing.
+    EmptyAddress,
+    /// The server could not be reached at all: the address is wrong, the port is closed or
+    /// the server is down.
+    Unreachable(reqwest::Error),
+    /// The server refused the username or the password.
+    PasswordRejected,
+    /// The server answered a request with a status the client cannot use.
+    Status(reqwest::StatusCode),
+    /// The server answered with something other than the expected json.
+    InvalidAnswer(&'static str),
+}
+
+impl fmt::Display for JellyfinError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            JellyfinError::EmptyAddress => {
+                return write!(f, "the server address is empty");
+            }
+            JellyfinError::Unreachable(err) => {
+                return write!(f, "cannot reach the server: {}", err);
+            }
+            JellyfinError::PasswordRejected => {
+                return write!(f, "wrong username or password");
+            }
+            JellyfinError::Status(status) => {
+                return write!(f, "the server answered with {}", status);
+            }
+            JellyfinError::InvalidAnswer(what) => {
+                return write!(
+                    f,
+                    "the server answered with an unexpected {} response",
+                    what
+                );
+            }
+        }
+    }
+}
