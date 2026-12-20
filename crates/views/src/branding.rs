@@ -8,7 +8,7 @@ use std::sync::Arc;
 use gpui::{App, Global, RenderImage};
 use image::{Frame, RgbaImage};
 use resvg::tiny_skia::{Pixmap, Transform};
-use usvg::Tree;
+use usvg::{Options, Tree};
 
 /// The side length the brand icon is rasterized at, which leaves room for the sizes every
 /// view shows it at on a 2x display.
@@ -67,7 +67,12 @@ pub fn wordmark(cx: &App) -> Option<Arc<RenderImage>> {
 /// Renders the brand svg in its own colors at `side` wide, its height following the svg's
 /// own shape.
 fn rasterize(svg: &[u8], side: u32) -> Result<RenderImage, String> {
-    let tree = match Tree::from_data(svg, &usvg::Options::default()) {
+    // The wordmark writes the app's name in text, and usvg draws text only from the fonts
+    // it is handed, so the desktop's own fonts go into the options. A desktop without any
+    // draws the word blank rather than failing the mark.
+    let mut options = Options::default();
+    options.fontdb_mut().load_system_fonts();
+    let tree = match Tree::from_data(svg, &options) {
         Ok(tree) => tree,
         Err(err) => return Err(format!("the app mark is not valid svg: {err}")),
     };
@@ -94,4 +99,21 @@ fn rasterize(svg: &[u8], side: u32) -> Result<RenderImage, String> {
         None => return Err("the app mark rasterized to the wrong shape".to_owned()),
     };
     return Ok(RenderImage::new(vec![frame]));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_icon_and_the_wordmark_rasterize() {
+        match rasterize(include_bytes!("../../../assets/branding/icon.svg"), MARK_SIDE) {
+            Ok(_) => {}
+            Err(err) => panic!("the icon did not rasterize: {err}"),
+        }
+        match rasterize(include_bytes!("../../../assets/branding/brand.svg"), WORDMARK_SIDE) {
+            Ok(_) => {}
+            Err(err) => panic!("the wordmark did not rasterize: {err}"),
+        }
+    }
 }

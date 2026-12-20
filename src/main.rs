@@ -95,6 +95,7 @@ fn main() {
             themes::install(cx);
             ui::motion::apply(Stillness::System, Pace::Base, cx);
             icons::set("solar");
+            views::branding::install(cx);
             Toasts::install(cx);
             router::init(Destination::Login, cx);
 
