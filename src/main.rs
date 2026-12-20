@@ -9,6 +9,7 @@
 // from Sonora keeps its own form and leans on the same allowances.
 #![allow(clippy::needless_return, clippy::question_mark)]
 
+mod actions;
 mod assets;
 mod branding;
 mod config;
@@ -22,6 +23,7 @@ mod i18n;
 #[allow(dead_code)]
 mod icons;
 mod jellyfin;
+mod router;
 mod storage;
 mod themes;
 mod toasts;
@@ -44,8 +46,10 @@ use gpui::{
 };
 use gpui_platform::application;
 
+use crate::actions::{NavigateBack, NavigateForward, Quit};
 use crate::config::{TARGET_OPACITY, WINDOW_HEIGHT, WINDOW_WIDTH};
 use crate::jellyfin::{JellyfinError, Session};
+use crate::router::{Destination, Navigation, NavigationEvent};
 use crate::views::home::{HomeEvent, HomeView};
 use crate::views::login::{LoginEvent, LoginView};
 
@@ -57,25 +61,63 @@ enum Screen {
 }
 
 /// The root of the window: it paints the background the pages sit on and switches between
-/// them as the user signs in and out.
+/// them as the navigation moves, which the sign-in and the home page drive.
 struct RootView {
     screen: Screen,
     stack: Entity<toasts::ToastStack>,
+    session: Option<Session>,
     opacity: f32,
 }
 
 impl RootView {
     fn new(opacity: f32, cx: &mut Context<Self>) -> Self {
-        let login = Self::open_login(cx);
         let stack = cx.new(toasts::ToastStack::new);
-        let this = Self {
-            screen: Screen::Login(login),
+        let navigation = router::trail(cx);
+        cx.subscribe(&navigation, Self::on_navigation).detach();
+        let mut this = Self {
+            screen: Screen::Login(Self::open_login(cx)),
             stack,
+            session: None,
             opacity,
         };
+        this.show(&navigation.read(cx).current(), cx);
         this.watch_opacity(cx);
         this.restore_session(cx);
         return this;
+    }
+
+    /// Puts the page the navigation moved to on show. A page the trail already holds stays
+    /// as it is, so going back returns to the fields as they were left.
+    fn show(&mut self, destination: &Destination, cx: &mut Context<Self>) {
+        match destination {
+            Destination::Login => {
+                if !matches!(self.screen, Screen::Login(_)) {
+                    self.screen = Screen::Login(Self::open_login(cx));
+                }
+            }
+            Destination::Home => {
+                if !matches!(self.screen, Screen::Home(_)) {
+                    self.screen = match &self.session {
+                        Some(session) => Screen::Home(Self::open_home(session, cx)),
+                        None => Screen::Login(Self::open_login(cx)),
+                    };
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn on_navigation(
+        this: &mut Self,
+        _navigation: Entity<Navigation>,
+        event: &NavigationEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            NavigationEvent::Moved(destination) => {
+                this.show(destination, cx);
+            }
+        }
     }
 
     /// Builds the login page and signs the root up for its sign-ins.
@@ -109,8 +151,8 @@ impl RootView {
                         }
                     })
                     .detach();
-                this.screen = Screen::Home(Self::open_home(session, cx));
-                cx.notify();
+                this.session = Some(session.clone());
+                router::navigate(Destination::Home, cx);
             }
         }
     }
@@ -131,8 +173,8 @@ impl RootView {
                         }
                     })
                     .detach();
-                this.screen = Screen::Login(Self::open_login(cx));
-                cx.notify();
+                this.session = None;
+                router::navigate(Destination::Login, cx);
             }
         }
     }
@@ -163,7 +205,8 @@ impl RootView {
             let _ = this.update(cx, |this, cx| {
                 match verified {
                     Ok(()) => {
-                        this.screen = Screen::Home(Self::open_home(&session, cx));
+                        this.session = Some(session.clone());
+                        router::navigate(Destination::Home, cx);
                     }
                     Err(err) => {
                         if let JellyfinError::Status(status) = &err
@@ -258,11 +301,13 @@ fn with_opacity(color: Hsla, opacity: f32) -> Hsla {
     };
 }
 
-/// The keys the text fields answer, bound over the ui crate's input context. The actions
-/// come from the ui crate; the app owns which keys reach them.
-fn input_bindings() -> Vec<KeyBinding> {
+/// The keys the app answers: the text fields' editing keys over the ui crate's input
+/// context, and the app's own keys anywhere. The actions come from the ui crate and the
+/// app's own action list; the app owns which keys reach them.
+fn bindings() -> Vec<KeyBinding> {
     let input = Some(INPUT_CONTEXT);
-    return vec![
+    let anywhere: Option<&str> = None;
+    let keys = vec![
         KeyBinding::new("backspace", Backspace, input),
         KeyBinding::new("ctrl-backspace", BackspaceWord, input),
         KeyBinding::new("alt-backspace", BackspaceWord, input),
@@ -292,20 +337,38 @@ fn input_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-x", Cut, input),
         KeyBinding::new("space", Space, input),
         KeyBinding::new("escape", Dismiss, input),
+        KeyBinding::new("ctrl-q", Quit, anywhere),
+        KeyBinding::new("cmd-q", Quit, anywhere),
+        KeyBinding::new("alt-left", NavigateBack, anywhere),
+        KeyBinding::new("alt-right", NavigateForward, anywhere),
+        KeyBinding::new("back", NavigateBack, anywhere),
+        KeyBinding::new("forward", NavigateForward, anywhere),
     ];
+    return keys;
 }
 
 fn main() {
     application()
         .with_assets(assets::Assets)
         .run(|cx: &mut App| {
-            cx.bind_keys(input_bindings());
+            cx.bind_keys(bindings());
 
             themes::install(cx);
             ui::motion::apply(ui::Stillness::System, ui::Pace::Base, cx);
             icons::set("solar");
             toasts::Toasts::install(cx);
             branding::install(cx);
+            router::init(Destination::Login, cx);
+
+            cx.on_action(|_: &actions::Quit, cx| {
+                cx.quit();
+            });
+            cx.on_action(|_: &actions::NavigateBack, cx| {
+                router::back(cx);
+            });
+            cx.on_action(|_: &actions::NavigateForward, cx| {
+                router::forward(cx);
+            });
 
             let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
             let opacity = hyprland::compensated_app_alpha(TARGET_OPACITY);

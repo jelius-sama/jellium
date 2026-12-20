@@ -16,6 +16,7 @@ use gpui::{
     point, px,
 };
 
+use crate::router::Destination;
 use crate::ui::{ActiveTheme as _, Springs, Sprung, Toast as ToastCard};
 
 /// How long a toast stays before it goes away on its own.
@@ -67,6 +68,37 @@ pub enum Kind {
     Failed,
 }
 
+/// A button on a toast. Pressing it runs the handler, opens the destination when there is
+/// one, and then dismisses the toast.
+#[derive(Clone)]
+pub struct ToastAction {
+    pub label: SharedString,
+    /// The page the button opens after the handler has run.
+    pub target: Option<Destination>,
+    run: Rc<dyn Fn(&mut App)>,
+}
+
+impl ToastAction {
+    pub fn new(label: impl Into<SharedString>, run: impl Fn(&mut App) + 'static) -> Self {
+        return Self {
+            label: label.into(),
+            target: None,
+            run: Rc::new(run),
+        };
+    }
+
+    /// Opens the destination's page after the handler has run.
+    #[allow(dead_code)]
+    pub fn open(mut self, target: Destination) -> Self {
+        self.target = Some(target);
+        return self;
+    }
+
+    pub fn run(&self, cx: &mut App) {
+        (self.run)(cx);
+    }
+}
+
 /// One toast on screen.
 #[derive(Clone)]
 pub struct Toast {
@@ -75,6 +107,63 @@ pub struct Toast {
     message: SharedString,
     /// A quieter line of its own below the message, such as the error behind a failure.
     detail: Option<SharedString>,
+    /// The words the message stands out with, drawn bold inside it.
+    name: Option<SharedString>,
+    /// The emphasised button, such as Undo.
+    action: Option<ToastAction>,
+    /// The quiet button beside the action, such as Cancel.
+    cancel: Option<ToastAction>,
+}
+
+impl Toast {
+    /// Starts a toast that `Toasts::post` shows.
+    pub fn new(kind: Kind, message: impl Into<SharedString>) -> Self {
+        return Self {
+            id: 0,
+            kind,
+            message: message.into(),
+            detail: None,
+            name: None,
+            action: None,
+            cancel: None,
+        };
+    }
+
+    /// Fills the message's bold segment.
+    #[allow(dead_code)]
+    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = Some(name.into());
+        return self;
+    }
+
+    /// Adds a quieter line below the message.
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
+        return self;
+    }
+
+    /// Adds the emphasised button, which runs `run` and dismisses the toast. The views to
+    /// come reach for it first.
+    #[allow(dead_code)]
+    pub fn action(
+        mut self,
+        label: impl Into<SharedString>,
+        run: impl Fn(&mut App) + 'static,
+    ) -> Self {
+        self.action = Some(ToastAction::new(label, run));
+        return self;
+    }
+
+    /// Adds the quiet button before the action, which runs `run` and dismisses the toast.
+    #[allow(dead_code)]
+    pub fn cancel(
+        mut self,
+        label: impl Into<SharedString>,
+        run: impl Fn(&mut App) + 'static,
+    ) -> Self {
+        self.cancel = Some(ToastAction::new(label, run));
+        return self;
+    }
 }
 
 /// The toasts on screen, oldest first. Every toast carries its own clock, and a failure or
@@ -112,15 +201,7 @@ impl Toasts {
     /// Shows a toast with one message.
     #[allow(dead_code)]
     pub fn show(kind: Kind, message: impl Into<SharedString>, cx: &mut App) {
-        Self::post(
-            Toast {
-                id: 0,
-                kind,
-                message: message.into(),
-                detail: None,
-            },
-            cx,
-        );
+        Self::post(Toast::new(kind, message), cx);
     }
 
     /// Shows a toast with a message and a quieter line under it.
@@ -130,15 +211,21 @@ impl Toasts {
         detail: impl Into<SharedString>,
         cx: &mut App,
     ) {
-        Self::post(
-            Toast {
-                id: 0,
-                kind,
-                message: message.into(),
-                detail: Some(detail.into()),
-            },
-            cx,
-        );
+        Self::post(Toast::new(kind, message).detail(detail), cx);
+    }
+
+    /// Shows a toast, whatever it carries. Every call shows a new card, so the same toast
+    /// may pile up more than once.
+    pub fn post(mut toast: Toast, cx: &mut App) {
+        let toasts = Self::entity(cx);
+        toasts.update(cx, |this, cx| {
+            let id = this.next;
+            this.next += 1;
+            toast.id = id;
+            this.shown.push(toast);
+            this.arm(id, cx);
+            cx.notify();
+        });
     }
 
     /// Takes toast `id` away from outside the stack, which its close button and a swipe do.
@@ -151,30 +238,6 @@ impl Toasts {
         Self::install(cx);
         let Installed(toasts) = cx.global::<Installed>();
         return toasts.clone();
-    }
-
-    fn post(mut toast: Toast, cx: &mut App) {
-        let toasts = Self::entity(cx);
-        toasts.update(cx, |this, cx| {
-            let repeated = matches!(toast.kind, Kind::Failed | Kind::Warning);
-            if repeated
-                && let Some(at) = this.shown.iter().position(|shown| {
-                    shown.kind == toast.kind
-                        && shown.message == toast.message
-                        && shown.detail == toast.detail
-                })
-            {
-                let id = this.shown[at].id;
-                this.arm(id, cx);
-                return;
-            }
-            let id = this.next;
-            this.next += 1;
-            toast.id = id;
-            this.shown.push(toast);
-            this.arm(id, cx);
-            cx.notify();
-        });
     }
 
     /// Starts the clock that takes toast `id` away once its time runs out. Any earlier
@@ -554,6 +617,7 @@ impl ToastStack {
                 card.layer_translate(point(px(sway), px(drop)))
             })
             .when_some(toast.detail.clone(), ToastCard::detail)
+            .when_some(toast.name.clone(), ToastCard::strong)
             .icon(icon)
             .tint(tint)
             .on_measure({
@@ -573,10 +637,19 @@ impl ToastStack {
         // A leaving or covered toast keeps every button so its text does not reflow, but lets
         // every press through to the toast in front.
         if slot.leaving || !slot.active {
-            return card.inert().on_dismiss(|_, _, _| {});
+            return card
+                .inert()
+                .on_dismiss(|_, _, _| {})
+                .when_some(toast.cancel.clone(), |card, cancel| {
+                    card.cancel(cancel.label.clone(), |_, _, _| {})
+                })
+                .when_some(toast.action.clone(), |card, action| {
+                    card.action(action.label.clone(), |_, _, _| {})
+                });
         }
 
-        return card
+        let toasts = self.toasts.clone();
+        let card = card
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -585,6 +658,26 @@ impl ToastStack {
                 }),
             )
             .on_dismiss(move |_, _, cx| Toasts::discard(id, cx));
+        let card = match toast.cancel.clone() {
+            Some(cancel) => {
+                let toasts = toasts.clone();
+                card.cancel(cancel.label.clone(), move |_, _, cx| {
+                    cancel.run(cx);
+                    toasts.update(cx, |this, cx| this.dismiss(id, cx));
+                })
+            }
+            None => card,
+        };
+        return match toast.action.clone() {
+            Some(action) => card.action(action.label.clone(), move |_, _, cx| {
+                action.run(cx);
+                if let Some(target) = action.target.clone() {
+                    crate::router::navigate(target, cx);
+                }
+                toasts.update(cx, |this, cx| this.dismiss(id, cx));
+            }),
+            None => card,
+        };
     }
 
     /// Listens to the pointer across the whole window while a toast is held, so the drag keeps
