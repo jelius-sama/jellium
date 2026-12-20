@@ -246,6 +246,9 @@ impl Render for RootView {
             .size_full()
             .bg(with_opacity(theme.background, self.opacity))
             .text_color(theme.foreground)
+            // The design's face for the whole interface: the pages and the toasts under
+            // this view all inherit it.
+            .font_family("Inter")
             .justify_center()
             .items_center()
             .child(screen)
