@@ -1,0 +1,150 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+ */
+
+use gpui::accesskit::Role;
+use gpui::{
+    App, AppContext as _, Context, Div, Entity, EventEmitter, Global, Stateful, prelude::*,
+};
+
+/// Where the app can be. The map grows as the views do; today the app walks between the
+/// sign-in and the home page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Destination {
+    Login,
+    Home,
+}
+
+/// What the navigation tells the shell on show.
+pub enum NavigationEvent {
+    Moved(Destination),
+}
+
+/// The pages the app has shown, newest last, with a cursor that walks back and forward
+/// through them. The mechanism comes from Sonora's router; the destinations are this app's.
+pub struct Navigation {
+    trail: Vec<Destination>,
+    at: usize,
+}
+
+impl EventEmitter<NavigationEvent> for Navigation {}
+
+impl Navigation {
+    pub fn new(start: Destination) -> Self {
+        return Self {
+            trail: vec![start],
+            at: 0,
+        };
+    }
+
+    pub fn current(&self) -> Destination {
+        return self.trail[self.at].clone();
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        return self.at > 0;
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        return self.at + 1 < self.trail.len();
+    }
+
+    pub fn go(&mut self, destination: Destination, cx: &mut Context<Self>) {
+        if self.current() == destination {
+            return;
+        }
+        self.trail.truncate(self.at + 1);
+        self.trail.push(destination);
+        self.at = self.trail.len() - 1;
+        self.arrive(cx);
+    }
+
+    pub fn back(&mut self, cx: &mut Context<Self>) {
+        if !self.can_go_back() {
+            return;
+        }
+        self.at -= 1;
+        self.arrive(cx);
+    }
+
+    pub fn forward(&mut self, cx: &mut Context<Self>) {
+        if !self.can_go_forward() {
+            return;
+        }
+        self.at += 1;
+        self.arrive(cx);
+    }
+
+    /// Replaces the current destination without leaving the old one in the history, so Back
+    /// and Forward do not revisit a page that was only ever a stand-in. The sign-in flow has
+    /// no call for it yet; the mechanism keeps it for the drill-in pages to come.
+    #[allow(dead_code)]
+    pub fn replace(&mut self, destination: Destination, cx: &mut Context<Self>) {
+        if self.current() == destination {
+            return;
+        }
+        self.trail[self.at] = destination;
+        self.arrive(cx);
+    }
+
+    fn arrive(&mut self, cx: &mut Context<Self>) {
+        cx.emit(NavigationEvent::Moved(self.current()));
+        cx.notify();
+    }
+}
+
+#[derive(Clone)]
+struct Router(Entity<Navigation>);
+
+impl Global for Router {}
+
+/// Puts the navigation in place at `start`, which the app does once at startup.
+pub fn init(start: Destination, cx: &mut App) {
+    let navigation = cx.new(|_| return Navigation::new(start));
+    cx.set_global(Router(navigation));
+}
+
+/// The navigation every caller walks.
+pub fn trail(cx: &App) -> Entity<Navigation> {
+    let Router(navigation) = cx.global::<Router>();
+    return navigation.clone();
+}
+
+pub fn navigate(destination: Destination, cx: &mut App) {
+    trail(cx).update(cx, |navigation, cx| navigation.go(destination, cx));
+}
+
+/// Replaces the current destination so Back and Forward do not revisit it.
+#[allow(dead_code)]
+pub fn replace(destination: Destination, cx: &mut App) {
+    trail(cx).update(cx, |navigation, cx| navigation.replace(destination, cx));
+}
+
+pub fn back(cx: &mut App) {
+    trail(cx).update(cx, |navigation, cx| navigation.back(cx));
+}
+
+pub fn forward(cx: &mut App) {
+    trail(cx).update(cx, |navigation, cx| navigation.forward(cx));
+}
+
+/// Makes any stateful div a link to a destination. The role alone makes the link a node; its
+/// name stays with the caller, which owns the label the link wraps. The views to come reach
+/// for it first.
+#[allow(dead_code)]
+pub trait Link: Sized {
+    fn link(self, to: Destination) -> Self;
+}
+
+impl Link for Stateful<Div> {
+    fn link(self, to: Destination) -> Self {
+        return self
+            .role(Role::Link)
+            .cursor_pointer()
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                navigate(to.clone(), cx);
+            });
+    }
+}
