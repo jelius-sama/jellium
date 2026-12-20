@@ -28,9 +28,9 @@ use router::Destination;
 use state::toast::Toasts;
 use ui::{
     Backspace, BackspaceToStart, BackspaceWord, Copy, Cut, Delete, DeleteToEnd, DeleteWord,
-    Dismiss, End, Home, INPUT_CONTEXT, Left, Pace, Paste, Right, SelectAll, SelectEnd, SelectHome,
-    SelectLeft, SelectRight, SelectWordLeft, SelectWordRight, Space, Stillness, WordLeft,
-    WordRight,
+    Dismiss, End, Home, INPUT_CONTEXT, Left, Pace, Paste, Redo, Right, SelectAll, SelectEnd,
+    SelectHome, SelectLeft, SelectRight, SelectWordLeft, SelectWordRight, Space, Stillness, Undo,
+    WordLeft, WordRight,
 };
 
 /// The keys the app answers: the text fields' editing keys over the ui crate's input
@@ -60,13 +60,21 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-alt-left", SelectWordLeft, input),
         KeyBinding::new("shift-alt-right", SelectWordRight, input),
         KeyBinding::new("home", Home, input),
+        KeyBinding::new("ctrl-home", Home, input),
         KeyBinding::new("end", End, input),
+        KeyBinding::new("ctrl-end", End, input),
         KeyBinding::new("shift-home", SelectHome, input),
         KeyBinding::new("shift-end", SelectEnd, input),
+        KeyBinding::new("shift-ctrl-home", SelectHome, input),
+        KeyBinding::new("shift-ctrl-end", SelectEnd, input),
         KeyBinding::new("ctrl-a", SelectAll, input),
         KeyBinding::new("ctrl-v", Paste, input),
         KeyBinding::new("ctrl-c", Copy, input),
         KeyBinding::new("ctrl-x", Cut, input),
+        KeyBinding::new("ctrl-z", Undo, input),
+        KeyBinding::new("shift-ctrl-z", Redo, input),
+        KeyBinding::new("ctrl-y", Redo, input),
+        KeyBinding::new("ctrl-w", BackspaceWord, input),
         KeyBinding::new("space", Space, input),
         KeyBinding::new("escape", Dismiss, input),
         KeyBinding::new("ctrl-q", Quit, anywhere),

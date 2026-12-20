@@ -1,5 +1,6 @@
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use gpui::actions;
 use gpui::{
@@ -40,9 +41,27 @@ actions!(
         Cut,
         Copy,
         Space,
-        ShowCharacterPalette
+        ShowCharacterPalette,
+        Undo,
+        Redo
     ]
 );
+
+/// How long a run of typing keeps undoing as one step: an edit within this window of the one
+/// before it joins the step that run started with, so one undo lifts a word instead of a
+/// character.
+const COALESCE: Duration = Duration::from_millis(400);
+
+/// The field as it stood before one undo step, with the moment the step was taken so a run of
+/// typing can tell whether it joins the step before it.
+#[derive(Clone)]
+struct Snapshot {
+    content: SharedString,
+    selected: Range<usize>,
+    at: Instant,
+    /// Whether the edit that led here was typing rather than a paste, a deletion or a jump.
+    typing: bool,
+}
 
 pub const INPUT_CONTEXT: &str = "Input";
 
@@ -346,6 +365,10 @@ pub struct Input {
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
+    /// The edits undo steps back through, oldest first.
+    undo: Vec<Snapshot>,
+    /// The edits undo stepped over, newest last; redo steps them back in.
+    redo: Vec<Snapshot>,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     /// How far the text is scrolled left under the field, so the caret stays in sight when the
@@ -385,6 +408,8 @@ impl Input {
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
             last_layout: None,
             last_bounds: None,
             scroll: Pixels::ZERO,
@@ -541,6 +566,10 @@ impl Input {
         self.selected_range = self.content.len()..self.content.len();
         self.selection_reversed = false;
         self.marked_range = None;
+        // Text put in by the app, such as a kept sign-in, is not an edit the keyboard made,
+        // so the history starts fresh over it.
+        self.undo.clear();
+        self.redo.clear();
         cx.notify();
     }
 
@@ -994,6 +1023,65 @@ impl Input {
         self.content =
             (self.content[..range.start].to_owned() + text + &self.content[range.end..]).into();
     }
+
+    /// Notes the field as it stands before `text` is spliced in, as one undo step. A run of
+    /// typing inside [`COALESCE`] of the edit before it joins the step the run started with,
+    /// so one undo lifts a word; a paste, a deletion or a slower hand starts a fresh step.
+    fn record_undo(&mut self, text: &str) {
+        let typing = !text.is_empty() && text.chars().all(|character| !character.is_control());
+        let joins = match self.undo.last() {
+            Some(last) => typing && last.typing && last.at.elapsed() < COALESCE,
+            None => false,
+        };
+        if joins {
+            return;
+        }
+        self.undo.push(Snapshot {
+            content: self.content.clone(),
+            selected: self.selected_range.clone(),
+            at: Instant::now(),
+            typing,
+        });
+        self.redo.clear();
+    }
+
+    /// Steps the field back to before its last edit.
+    fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(step) = self.undo.pop() else {
+            return;
+        };
+        self.redo.push(Snapshot {
+            content: self.content.clone(),
+            selected: self.selected_range.clone(),
+            at: Instant::now(),
+            typing: false,
+        });
+        self.restore(step, cx);
+    }
+
+    /// Steps the field forward over an edit undo made.
+    fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(step) = self.redo.pop() else {
+            return;
+        };
+        self.undo.push(Snapshot {
+            content: self.content.clone(),
+            selected: self.selected_range.clone(),
+            at: Instant::now(),
+            typing: false,
+        });
+        self.restore(step, cx);
+    }
+
+    /// Puts the field back to a snapshot, clamping the selection it was left with to the
+    /// content the snapshot carries.
+    fn restore(&mut self, step: Snapshot, cx: &mut Context<Self>) {
+        self.content = step.content;
+        self.selected_range = clamp_range(&self.content, &step.selected);
+        self.selection_reversed = false;
+        self.marked_range = None;
+        cx.notify();
+    }
 }
 
 impl Focusable for Input {
@@ -1045,6 +1133,7 @@ impl EntityInputHandler for Input {
         cx: &mut Context<Self>,
     ) {
         let range = self.edited_range(range_utf16.as_ref());
+        self.record_undo(text);
         self.splice(&range, text);
 
         let caret = range.start + text.len();
