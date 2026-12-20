@@ -44,7 +44,7 @@ impl LoginView {
             return Input::new("jellyfin.example.com", cx).prefix("https://");
         });
         let username = cx.new(|cx| return Input::new("username", cx));
-        let password = cx.new(|cx| return Input::new("Password", cx).masked());
+        let password = cx.new(|cx| return Input::new("password", cx).masked());
         return Self {
             server,
             username,
