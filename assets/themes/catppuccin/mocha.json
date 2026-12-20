@@ -13,6 +13,7 @@
     "secondary": "#313244",
     "secondary_hover": "#45475a66",
     "secondary_active": "#585b7066",
+    "field": "#181825",
     "primary": "#cba6f7",
     "primary_foreground": "#11111b",
     "primary_hover": "#d8bcf9b3",

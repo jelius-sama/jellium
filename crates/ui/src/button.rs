@@ -645,7 +645,6 @@ impl RenderOnce for Button {
         }
 
         let selected_background = theme.secondary_active;
-        let radius = theme.radius;
         let interactive = !disabled;
         // a reason stands where the tooltip would, so both perch the same way
         let perch = tooltip.as_ref().map_or(Perch::Above, |(_, perch)| *perch);
@@ -682,6 +681,8 @@ impl RenderOnce for Button {
             (false, true) => (theme.metrics.field, LARGE_INSET, LARGE_GAP),
             (false, false) => (theme.metrics.control, INSET, GAP),
         };
+        // A button is a pill or a circle, its ends rounded out to half its height.
+        let radius = height / 2.;
         let weight = large.then_some(FontWeight::MEDIUM);
         let (hover, active) = match interactive {
             true => (palette.hover, palette.active),

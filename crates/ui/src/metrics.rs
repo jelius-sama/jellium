@@ -162,7 +162,7 @@ impl Metrics {
             inset: px(24.),
             control: roomy(32., 2.),
             control_small: roomy(26., 1.7),
-            field: roomy(36., 2.6),
+            field: roomy(42., 2.6),
             title_bar: roomy(36., 2.4),
             player_bar: roomy(76., 5.),
             list_row: roomy(52., 3.2),

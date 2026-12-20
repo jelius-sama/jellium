@@ -4,17 +4,17 @@
  */
 
 use gpui::{
-    Context, Entity, EventEmitter, Focusable as _, KeyDownEvent, Render, Task, Window, div,
-    prelude::*, px,
+    App, Context, Entity, EventEmitter, Focusable as _, FontWeight, KeyDownEvent, Render, Task,
+    Window, accesskit::Role, div, prelude::*, px, rgba,
 };
 
 use crate::branding;
 use jellyfin::Session;
 use state::toast::{Kind, Toasts};
-use ui::{ActiveTheme as _, Button, Input, Label};
+use ui::{ActiveTheme as _, Button, Input, Label, Text, Wash};
 
-/// The width of the sign-in card, in pixels.
-const CARD_WIDTH: f32 = 420.0;
+/// The width of the sign-in column, in pixels.
+const COLUMN_WIDTH: f32 = 380.0;
 
 /// What the login page tells the rest of the app.
 pub enum LoginEvent {
@@ -41,9 +41,9 @@ pub struct LoginView {
 impl LoginView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let server = cx.new(|cx| {
-            return Input::new("http://192.168.1.100:8096", cx);
+            return Input::new("jellyfin.example.com", cx).prefix("https://");
         });
-        let username = cx.new(|cx| return Input::new("Username", cx));
+        let username = cx.new(|cx| return Input::new("username", cx));
         let password = cx.new(|cx| return Input::new("Password", cx).masked());
         return Self {
             server,
@@ -138,13 +138,23 @@ impl LoginView {
         self.task = Some(task);
     }
 
-    /// One label above one field.
-    fn labeled_field(&self, label: &'static str, field: &Entity<Input>) -> impl IntoElement {
+    /// One label above one field, the label drawn in the page's muted secondary text.
+    fn labeled_field(
+        &self,
+        label: &'static str,
+        field: &Entity<Input>,
+        cx: &App,
+    ) -> impl IntoElement {
+        let theme = cx.theme();
         return div()
             .flex()
             .flex_col()
             .gap_1p5()
-            .child(Label::new(label).eyebrow())
+            .child(
+                Label::new(label)
+                    .text_size(theme.text(Text::Label))
+                    .text_color(theme.muted_foreground),
+            )
             .child(field.clone());
     }
 }
@@ -162,45 +172,59 @@ impl Render for LoginView {
         let connecting = self.task.is_some();
         return div()
             .size_full()
+            .relative()
             .flex()
             .justify_center()
             .items_center()
             .on_key_down(cx.listener(Self::on_key))
+            // The wash the sign-in lays over the window: two tints in the corners the design
+            // puts them in, each reaching half the window's width and three fifths of its
+            // height. It stays see-through, so the wallpaper behind a faded window reads on.
+            .child(
+                Wash::new()
+                    .blob(rgba(0x3b2a6355), [0.30, 0.20], [0.50, 0.60])
+                    .blob(rgba(0x1f254755), [0.80, 0.90], [0.50, 0.60]),
+            )
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_col()
-                    .gap_5()
-                    .w(px(CARD_WIDTH))
-                    .p(px(28.0))
-                    .bg(theme.popover)
-                    .rounded(theme.radius)
-                    .border_1()
-                    .border_color(theme.border)
-                    .shadow_lg()
+                    .gap_3p5()
+                    .w(px(COLUMN_WIDTH))
                     .child(
                         div()
                             .flex()
-                            .items_start()
-                            .gap_3()
-                            .when_some(branding::mark(cx), |this, mark| {
-                                return this.child(gpui::img(mark).size(px(36.0)).flex_none());
+                            .flex_col()
+                            .gap_1()
+                            // The wordmark stands in for the page's title, announced as one;
+                            // the text takes its place should the mark fail to rasterize.
+                            .map(|this| match branding::wordmark(cx) {
+                                Some(mark) => this.child(
+                                    div()
+                                        .id("sign-in-wordmark")
+                                        .role(Role::Heading)
+                                        .aria_level(1)
+                                        .aria_label("Jellium")
+                                        // brand.svg runs 360 by 96, so this keeps its shape.
+                                        .child(gpui::img(mark).w(px(135.)).h(px(36.))),
+                                ),
+                                None => this.child(
+                                    Label::new("Jellium")
+                                        .heading("sign-in-title", 1)
+                                        .text_size(theme.text(Text::Display))
+                                        .font_weight(FontWeight::BOLD),
+                                ),
                             })
                             .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .child(Label::new("Sign in").title())
-                                    .child(
-                                        Label::new("Connect to your Jellyfin server")
-                                            .text_color(theme.muted_foreground),
-                                    ),
+                                Label::new("Connect to your Jellyfin server.")
+                                    .text_size(theme.text(Text::Label))
+                                    .text_color(theme.muted_foreground),
                             ),
                     )
-                    .child(self.labeled_field("Server", &self.server))
-                    .child(self.labeled_field("Username", &self.username))
-                    .child(self.labeled_field("Password", &self.password))
+                    .child(self.labeled_field("Server address", &self.server, cx))
+                    .child(self.labeled_field("Username", &self.username, cx))
+                    .child(self.labeled_field("Password", &self.password, cx))
                     .child(
                         Button::new("sign-in-button")
                             .label(match connecting {
@@ -208,6 +232,7 @@ impl Render for LoginView {
                                 false => "Sign in",
                             })
                             .primary()
+                            .large()
                             .disabled(connecting)
                             .w_full()
                             .on_click(cx.listener(|this, _event, _window, cx| {

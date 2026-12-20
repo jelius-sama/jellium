@@ -70,6 +70,7 @@ mod veil;
 mod view;
 mod visualizer;
 mod wallpaper;
+mod wash;
 mod waves;
 
 pub use arrow_ring::ArrowRing;
@@ -102,9 +103,9 @@ pub use inline_links::{InlineLink, InlineLinks};
 pub use input::{
     Backspace, BackspaceToStart, BackspaceWord, Copy, Cut, Delete, DeleteToEnd, DeleteWord,
     Dismiss, End, FieldMarks, FocusAfterFrame, FocusFallback, Home, INPUT_CONTEXT, Input, Left,
-    Paste, Right, SelectAll, SelectEnd, SelectHome, SelectLeft, SelectRight, SelectWordLeft,
-    SelectWordRight, ShowCharacterPalette, Space, WordLeft, WordRight, refresh_primary_paste,
-    single_line,
+    Paste, Redo, Right, SelectAll, SelectEnd, SelectHome, SelectLeft, SelectRight, SelectWordLeft,
+    SelectWordRight, ShowCharacterPalette, Space, Undo, WordLeft, WordRight,
+    refresh_primary_paste, single_line,
 };
 pub use kbd::Kbd;
 pub use label::{Faint, Label, SpokenLabel, Tails};
@@ -176,4 +177,5 @@ pub use veil::{VeilEdge, VeilRamp, effects, veil};
 pub use view::Mode;
 pub use visualizer::{Levels, Visualizer, VisualizerStyle};
 pub use wallpaper::{Backed, WALLPAPER_TRANSPARENCY, wallpaper};
+pub use wash::Wash;
 pub use waves::Waves;
