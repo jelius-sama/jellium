@@ -21,7 +21,7 @@ use jellyfin::{JellyfinError, Session};
 use router::{Destination, Navigation, NavigationEvent};
 use ui::ActiveTheme as _;
 use views::chrome::toasts::ToastStack;
-use views::chrome::top_bar::{BAR_HEIGHT, TopBarEvent, TopBarView, search_scope};
+use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH, TopBarEvent, TopBarView, search_scope};
 use views::home::{HomeEvent, HomeView};
 use views::login::{LoginEvent, LoginView};
 use views::placeholder::PlaceholderView;
@@ -30,6 +30,9 @@ use views::splash::SplashView;
 
 /// The gutter the design leaves between the window's edges and the panel, in pixels.
 const PANEL_MARGIN: f32 = 8.0;
+
+/// The share of black the sheet's scrim lays over the walk while the sheet stands open.
+const SHEET_SCRIM: f32 = 0.4;
 
 /// The span the startup's handover dissolves the page in over, in milliseconds: the splash
 /// gives way and the page the session earned arrives under it. Long enough to be felt as a
@@ -83,6 +86,12 @@ pub struct RootView {
     top_bar: Entity<TopBarView>,
     sidebar: Option<Entity<SidebarView>>,
     sidebar_open: bool,
+    /// Whether the narrow window's sheet is open, and the spring carrying its scrim and
+    /// its panel together between closed and open.
+    sheet_open: bool,
+    sheet: Sprung,
+    /// Whether the window is narrow enough for the sidebar to ride as a sheet.
+    narrow: bool,
     stack: Entity<ToastStack>,
     session: Option<Session>,
     opacity: f32,
@@ -104,6 +113,9 @@ impl RootView {
             top_bar,
             sidebar: None,
             sidebar_open: true,
+            sheet_open: false,
+            sheet: Sprung::at(0.),
+            narrow: false,
             stack,
             session: None,
             opacity,
@@ -177,6 +189,9 @@ impl RootView {
                 destination,
                 direction,
             } => {
+                // The walk leaves the sheet behind, the way a drawer closes once its
+                // destination is chosen.
+                this.sheet_open = false;
                 this.show(destination, *direction, cx);
             }
         }
@@ -208,11 +223,21 @@ impl RootView {
         return sidebar;
     }
 
+    /// Whether the walk's sidebar is shown: the folded rail on the wide window, the open
+    /// sheet on the narrow one.
+    fn shown(&self) -> bool {
+        if self.narrow {
+            self.sheet_open
+        } else {
+            self.sidebar_open
+        }
+    }
+
     /// Builds the bar the window walks with, holding the pill shown if the page on show
     /// carries one, and signs the root up for its asks.
-    fn open_top_bar(sidebar_open: bool, cx: &mut Context<Self>) -> Entity<TopBarView> {
+    fn open_top_bar(shown: bool, cx: &mut Context<Self>) -> Entity<TopBarView> {
         let pill = search_scope(&router::trail(cx).read(cx).current()).is_some();
-        let top_bar = cx.new(|_| return TopBarView::new(sidebar_open, pill));
+        let top_bar = cx.new(|_| return TopBarView::new(shown, pill));
         cx.subscribe(&top_bar, Self::on_top_bar_event).detach();
         return top_bar;
     }
@@ -347,10 +372,14 @@ impl RootView {
     ) {
         match event {
             TopBarEvent::ToggleSidebar => {
-                this.sidebar_open = !this.sidebar_open;
-                // The fold's spring walks to the new end, and the bar wears the fold's own
-                // mark, so it is rebuilt with the state it now shows.
-                this.top_bar = Self::open_top_bar(this.sidebar_open, cx);
+                // The fold opens the sheet on the narrow window and folds the rail on the
+                // wide one; the bar wears the state it now shows, so it is rebuilt.
+                if this.narrow {
+                    this.sheet_open = !this.sheet_open;
+                } else {
+                    this.sidebar_open = !this.sidebar_open;
+                }
+                this.top_bar = Self::open_top_bar(this.shown(), cx);
                 cx.notify();
             }
             TopBarEvent::Refresh => {
@@ -519,17 +548,45 @@ impl Render for RootView {
         // and the panel's own where the margins and the sidebar's fold leave it less, the
         // gutter at the panel's left easing out with the fold itself.
         let width = f32::from(window.bounds().size.width);
+        // Below the narrow threshold the sidebar rides as a sheet over the walk instead of
+        // the walk's own column, and the bar wears the sheet's state, so crossing the
+        // threshold rebuilds it.
+        let narrow = width < NARROW_WIDTH;
+        if narrow != self.narrow {
+            self.narrow = narrow;
+            self.top_bar = Self::open_top_bar(self.shown(), cx);
+            cx.notify();
+        }
         // The fold springs the sidebar's width between the design's and nothing, the way
         // the walks spring, and a desktop that asks for stillness gets the fold at once.
-        let target = if self.sidebar_open { SIDEBAR_WIDTH } else { 0. };
+        // The narrow window has no rail to fold, so its width rests at nothing.
+        let target = if self.narrow || !self.sidebar_open {
+            0.
+        } else {
+            SIDEBAR_WIDTH
+        };
         let fold_width = if cx.reduce_motion() {
             self.fold.jump(target);
             target
         } else {
             self.fold.follow(target, Springs::RESPONSIVE, 0.5, window, cx)
         };
+        // The sheet rides the narrow window's overlay: one spring walks its scrim and its
+        // panel together between closed and open, and a desktop that asks for stillness
+        // gets the sheet at once.
+        let sheet_target = if self.narrow && self.sheet_open { 1. } else { 0. };
+        let sheet = if cx.reduce_motion() {
+            self.sheet.jump(sheet_target);
+            sheet_target
+        } else {
+            self.sheet.follow(sheet_target, Springs::FLIGHT, 0.001, window, cx)
+        };
         let panel_width = if full {
             width
+        } else if self.narrow {
+            // The narrow window has no sidebar column and no gutter beside it, so its
+            // panel wears all but the right margin, and the slide travels that.
+            width - PANEL_MARGIN
         } else {
             width
                 - PANEL_MARGIN
@@ -580,11 +637,13 @@ impl Render for RootView {
             // sidebar and run the panel up to the window's top, and a folded sidebar
             // leaves the panel the gutter's worth at its left edge.
             false => {
-                // The walk between the bar's modes eases: a spring walks the room the
-                // column leaves for the bar, and with it the panel's top gutter and the
-                // sidebar's head, so neither the page nor the sidebar cuts between the
-                // modes, and a desktop that asks for stillness gets the shift at once.
-                let floating = search_scope(&destination).is_none();
+                // The walk between the bar's modes eases on the wide window alone: a
+                // spring walks the room the column leaves for the bar, and with it the
+                // panel's top gutter and the sidebar's head, so neither the page nor the
+                // sidebar cuts between the modes. The narrow window shows no pill at all,
+                // so its bar floats over the walk everywhere and the distinction between
+                // the modes belongs to the wide window alone.
+                let floating = self.narrow || search_scope(&destination).is_none();
                 let target = f32::from(floating);
                 let shell = if cx.reduce_motion() {
                     self.shell.jump(target);
@@ -593,8 +652,10 @@ impl Render for RootView {
                     self.shell.follow(target, Springs::RESPONSIVE, 0.001, window, cx)
                 };
                 // The sidebar rides in a wrapper the fold's width wears and clips, so the
-                // fold narrows the walk away with the curve rather than cutting it.
+                // fold narrows the walk away with the curve rather than cutting it. On the
+                // narrow window the sidebar rides in the sheet instead of the column.
                 let sidebar = self.sidebar.as_ref().cloned();
+                let column = if self.narrow { None } else { sidebar.clone() };
                 div()
                     .relative()
                     .flex()
@@ -610,7 +671,7 @@ impl Render for RootView {
                             .flex()
                             .flex_1()
                             .min_h_0()
-                            .when_some(sidebar, |this, sidebar| {
+                            .when_some(column, |this, sidebar| {
                                 // The wrapper is a flex row so the sidebar stretches to
                                 // the height the fold's width wears, and with it the
                                 // settings and the account at its foot to the bottom; its
@@ -628,7 +689,11 @@ impl Render for RootView {
                                 div()
                                     .flex_1()
                                     .mt(px(PANEL_MARGIN * shell))
-                                    .ml(px(PANEL_MARGIN * (1. - fold_width / SIDEBAR_WIDTH)))
+                                    .ml(if self.narrow {
+                                        px(0.)
+                                    } else {
+                                        px(PANEL_MARGIN * (1. - fold_width / SIDEBAR_WIDTH))
+                                    })
                                     .mr(px(PANEL_MARGIN))
                                     .mb(px(PANEL_MARGIN))
                                     .rounded(theme.radius)
@@ -647,6 +712,49 @@ impl Render for RootView {
                             .right_0()
                             .child(self.top_bar.clone()),
                     )
+                    // The sheet stands over the walk on the narrow window: its scrim
+                    // fades and its panel slides in with one spring, pressed away by the
+                    // scrim or by the walk itself.
+                    .when(sheet > 0., |this| {
+                        return this
+                            .child(
+                                div()
+                                    .id("sheet-scrim")
+                                    .role(gpui::accesskit::Role::Button)
+                                    .aria_label("Close the sheet")
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left_0()
+                                    .right_0()
+                                    .bg(Hsla::black().opacity(SHEET_SCRIM * sheet))
+                                    .on_click(cx.listener(|this, _event, _window, cx| {
+                                        this.sheet_open = false;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("sheet-panel")
+                                    .role(gpui::accesskit::Role::Dialog)
+                                    .aria_label("Navigation")
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left(px((sheet - 1.) * SIDEBAR_WIDTH))
+                                    .w(px(SIDEBAR_WIDTH))
+                                    .bg(theme.background)
+                                    .rounded_r(theme.radius)
+                                    .overflow_hidden()
+                                    // A flex row so the sidebar stretches to the panel's
+                                    // height, and with it the settings and the account at
+                                    // its foot to the bottom.
+                                    .flex()
+                                    .when_some(sidebar.clone(), |this, sidebar| {
+                                        return this.child(sidebar);
+                                    }),
+                            );
+                    })
                     .child(self.stack.clone())
             }
         };
