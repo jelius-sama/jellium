@@ -21,7 +21,7 @@ use jellyfin::{JellyfinError, Session};
 use router::{Destination, Navigation, NavigationEvent};
 use ui::ActiveTheme as _;
 use views::chrome::toasts::ToastStack;
-use views::chrome::top_bar::{BAR_HEIGHT, TopBarEvent, TopBarView, search_scope};
+use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH, TopBarEvent, TopBarView, search_scope};
 use views::home::{HomeEvent, HomeView};
 use views::login::{LoginEvent, LoginView};
 use views::placeholder::PlaceholderView;
@@ -30,10 +30,6 @@ use views::splash::SplashView;
 
 /// The gutter the design leaves between the window's edges and the panel, in pixels.
 const PANEL_MARGIN: f32 = 8.0;
-
-/// The window width below which the sidebar rides as a sheet over the walk instead of the
-/// walk's own column, the Material drawer's boundary for a compact window.
-const NARROW_WIDTH: f32 = 600.0;
 
 /// The share of black the sheet's scrim lays over the walk while the sheet stands open.
 const SHEET_SCRIM: f32 = 0.4;
