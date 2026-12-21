@@ -18,12 +18,20 @@ use gpui::{
     App, AppContext as _, Context, Div, Entity, EventEmitter, Global, Stateful, prelude::*,
 };
 
-/// Where the app can be. The map grows as the views do; today the app walks between the
-/// sign-in and the home page.
+/// Where the app can be. The map grows as the views do: the sign-in, the home page, the
+/// walking lists and libraries of the sidebar, the settings, and the account the sidebar's
+/// foot opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Destination {
     Login,
     Home,
+    Search,
+    Recents,
+    Movies,
+    Shows,
+    Favorites,
+    Settings,
+    Account,
 }
 
 /// What the navigation tells the shell on show.
