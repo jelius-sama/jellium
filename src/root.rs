@@ -633,11 +633,13 @@ impl Render for RootView {
             // sidebar and run the panel up to the window's top, and a folded sidebar
             // leaves the panel the gutter's worth at its left edge.
             false => {
-                // The walk between the bar's modes eases: a spring walks the room the
-                // column leaves for the bar, and with it the panel's top gutter and the
-                // sidebar's head, so neither the page nor the sidebar cuts between the
-                // modes, and a desktop that asks for stillness gets the shift at once.
-                let floating = search_scope(&destination).is_none();
+                // The walk between the bar's modes eases on the wide window alone: a
+                // spring walks the room the column leaves for the bar, and with it the
+                // panel's top gutter and the sidebar's head, so neither the page nor the
+                // sidebar cuts between the modes. The narrow window shows no pill at all,
+                // so its bar floats over the walk everywhere and the distinction between
+                // the modes belongs to the wide window alone.
+                let floating = self.narrow || search_scope(&destination).is_none();
                 let target = f32::from(floating);
                 let shell = if cx.reduce_motion() {
                     self.shell.jump(target);
