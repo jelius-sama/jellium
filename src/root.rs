@@ -3,10 +3,13 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
+use std::time::{Duration, Instant};
+
 use gpui::{AnyElement, AnyView, Context, Entity, Hsla, Render, Window, div, prelude::*, px};
 
 use router::Direction;
-use ui::{Springs, Sprung};
+use ui::motion::cubic_bezier;
+use views::sidebar::SIDEBAR_WIDTH;
 
 use crate::config::TARGET_OPACITY;
 use crate::hyprland;
@@ -43,11 +46,30 @@ impl Screen {
 }
 
 /// One run of a page swap: the page leaving, which way the walk reads between them, and the
-/// spring carrying the slide.
+/// moment the slide started.
 struct Swap {
     outgoing: AnyView,
     forward: bool,
-    spring: Sprung,
+    started: Instant,
+}
+
+/// One run of the fold: the width the sidebar wore when the fold was pressed, the width it
+/// walks to, and the moment the walk started.
+struct Fold {
+    started: Instant,
+    from: f32,
+    to: f32,
+}
+
+/// The span a page slide and the fold walk take, in milliseconds: long enough to read as a
+/// walk, short enough to stay out of the way.
+const SLIDE_SPAN: Duration = Duration::from_millis(350);
+const FOLD_SPAN: Duration = Duration::from_millis(250);
+
+/// The curve the walks read with: a touch of lift into a long settle, so the page neither
+/// slips past its place nor arrives at a standstill.
+fn walk_ease(progress: f32) -> f32 {
+    cubic_bezier(progress, 0.17, 0.67, 0.55, 0.47)
 }
 
 /// The root of the window: it paints the background the pages sit on and switches between
@@ -55,6 +77,7 @@ struct Swap {
 pub struct RootView {
     screen: Screen,
     swap: Option<Swap>,
+    fold: Option<Fold>,
     top_bar: Entity<TopBarView>,
     sidebar: Option<Entity<SidebarView>>,
     sidebar_open: bool,
@@ -72,6 +95,7 @@ impl RootView {
         let mut this = Self {
             screen: Screen::Login(Self::open_login(cx)),
             swap: None,
+            fold: None,
             top_bar,
             sidebar: None,
             sidebar_open: true,
@@ -130,7 +154,7 @@ impl RootView {
             // An in-place swap reads as a walk forward: the arriving page takes the place of
             // the one it replaces, the way a push reads.
             forward: direction != Direction::Back,
-            spring: Sprung::at(0.),
+            started: Instant::now(),
         });
         cx.notify();
     }
@@ -196,6 +220,25 @@ impl RootView {
             .map(|session| Self::open_sidebar(session, cx));
     }
 
+    /// The width the sidebar wears right now, mid-fold or at rest.
+    fn fold_width(&self) -> f32 {
+        match &self.fold {
+            Some(fold) => {
+                let progress = walk_ease(
+                    (fold.started.elapsed().as_secs_f32() / FOLD_SPAN.as_secs_f32()).clamp(0., 1.),
+                );
+                fold.from + (fold.to - fold.from) * progress
+            }
+            None => {
+                if self.sidebar_open {
+                    SIDEBAR_WIDTH
+                } else {
+                    0.
+                }
+            }
+        }
+    }
+
     /// The page on show, or the run of a swap mid-slide: the leaving and the arriving page
     /// side by side in a row the shell slides, the outgoing one dimming as the incoming one
     /// takes the place. `width` is the panel's own, which the slide travels.
@@ -207,16 +250,21 @@ impl RootView {
                 Screen::Placeholder(placeholder) => placeholder.clone().into(),
             };
         };
-        let Some(swap) = self.swap.as_mut() else {
-            return arriving(&self.screen).into_any_element();
+        let (outgoing, forward, started) = match &self.swap {
+            Some(swap) => (swap.outgoing.clone(), swap.forward, swap.started),
+            None => return arriving(&self.screen).into_any_element(),
         };
-        let progress = swap.spring.follow(1., Springs::FLIGHT, 0.001, window, cx);
-        let forward = swap.forward;
-        let outgoing = swap.outgoing.clone();
-        if swap.spring.resting() && progress >= 1. {
+        // TODO: replace the slide with the new Android activity transition — the arriving
+        // page starting a little scaled down and scaling up as it animates in, the leaving
+        // one scaling down with it — instead of sliding edge to edge.
+        let elapsed = started.elapsed();
+        let progress = walk_ease((elapsed.as_secs_f32() / SLIDE_SPAN.as_secs_f32()).clamp(0., 1.));
+        if elapsed >= SLIDE_SPAN {
             // The slide has landed: the leaving page goes and the arriving one stands alone.
             self.swap = None;
             cx.notify();
+        } else {
+            window.request_animation_frame();
         }
         let slide = width * progress;
         let leaving = div()
@@ -304,13 +352,21 @@ impl RootView {
     ) {
         match event {
             TopBarEvent::ToggleSidebar => {
-                this.sidebar_open = !this.sidebar_open;
-                // The sidebar springs its width to the new fold, and the bar wears the
-                // fold's own mark, so it is rebuilt with the state it now shows.
-                if let Some(sidebar) = &this.sidebar {
-                    let open = this.sidebar_open;
-                    sidebar.update(cx, |sidebar, cx| sidebar.set_open(open, cx));
-                }
+                let open = !this.sidebar_open;
+                // The fold walks the width from wherever the sidebar wears now to the
+                // other end, at once on a desktop that asks for stillness; the bar wears
+                // the fold's own mark, so it is rebuilt with the state it now shows.
+                this.fold = if cx.reduce_motion() {
+                    None
+                } else {
+                    let from = this.fold_width();
+                    Some(Fold {
+                        started: Instant::now(),
+                        from,
+                        to: if open { SIDEBAR_WIDTH } else { 0. },
+                    })
+                };
+                this.sidebar_open = open;
                 this.top_bar = Self::open_top_bar(this.sidebar_open, cx);
                 cx.notify();
             }
@@ -441,13 +497,27 @@ impl Render for RootView {
         let destination = router::trail(cx).read(cx).current();
         let login = matches!(self.screen, Screen::Login(_));
         // A slide travels the width the page itself wears: the whole window on the sign-in,
-        // and the panel's own where the margins leave it less.
+        // and the panel's own where the margins and the sidebar's fold leave it less, the
+        // gutter at the panel's left easing out with the fold itself.
         let width = f32::from(window.bounds().size.width);
+        let fold_width = self.fold_width();
         let panel_width = if login {
             width
         } else {
-            width - PANEL_MARGIN - if self.sidebar_open { 0. } else { PANEL_MARGIN }
+            width
+                - PANEL_MARGIN
+                - fold_width
+                - PANEL_MARGIN * (1. - fold_width / SIDEBAR_WIDTH)
         };
+        // The fold walks its own span; while it runs the shell keeps drawing it.
+        if let Some(fold) = &self.fold {
+            if fold.started.elapsed() >= FOLD_SPAN {
+                self.fold = None;
+                cx.notify();
+            } else {
+                window.request_animation_frame();
+            }
+        }
         let page = self.page(window, cx, panel_width);
         return match login {
             // The sign-in wears the whole window, the way the design lays it out.
@@ -471,13 +541,9 @@ impl Render for RootView {
             // leaves the panel the gutter's worth at its left edge.
             false => {
                 let floating = search_scope(&destination).is_none();
-                // A folded sidebar leaves the walk entirely, the way the design hides it,
-                // and the panel takes the gutter at its left edge in its place.
-                let sidebar = self
-                    .sidebar
-                    .as_ref()
-                    .filter(|_| self.sidebar_open)
-                    .cloned();
+                // The sidebar rides in a wrapper the fold's width wears and clips, so the
+                // fold narrows the walk away with the curve rather than cutting it.
+                let sidebar = self.sidebar.as_ref().cloned();
                 div()
                     .relative()
                     .flex()
@@ -492,7 +558,14 @@ impl Render for RootView {
                             .flex()
                             .flex_1()
                             .min_h_0()
-                            .when_some(sidebar, |this, sidebar| this.child(sidebar))
+                            .when_some(sidebar, |this, sidebar| {
+                                return this.child(
+                                    div()
+                                        .w(px(fold_width))
+                                        .overflow_hidden()
+                                        .child(sidebar),
+                                );
+                            })
                             .child(
                                 div()
                                     .flex_1()
@@ -501,11 +574,7 @@ impl Render for RootView {
                                     } else {
                                         px(0.)
                                     })
-                                    .ml(if !self.sidebar_open {
-                                        px(PANEL_MARGIN)
-                                    } else {
-                                        px(0.)
-                                    })
+                                    .ml(px(PANEL_MARGIN * (1. - fold_width / SIDEBAR_WIDTH)))
                                     .mr(px(PANEL_MARGIN))
                                     .mb(px(PANEL_MARGIN))
                                     .rounded(theme.radius)

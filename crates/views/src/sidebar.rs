@@ -10,12 +10,13 @@ use gpui::{
 use crate::chrome::top_bar::search_scope;
 use jellyfin::Session;
 use router::Destination;
-use ui::{ActiveTheme as _, Button, Label, Sprung, Springs, Text};
+use ui::{ActiveTheme as _, Button, Label, Text};
 
 /// The geometry the design gives the sidebar, in pixels: its width and padding, the gap
 /// between its rows, the room an entry leaves around its icon and name, the room a section
-/// label leaves, and the side of the avatar in the account row.
-const SIDEBAR_WIDTH: f32 = 208.0;
+/// label leaves, and the side of the avatar in the account row. The width is public because
+/// the shell springs the fold between it and nothing.
+pub const SIDEBAR_WIDTH: f32 = 208.0;
 const SIDEBAR_PAD_TOP: f32 = 6.0;
 const SIDEBAR_PAD_SIDE: f32 = 10.0;
 const SIDEBAR_PAD_BOTTOM: f32 = 12.0;
@@ -94,26 +95,11 @@ const SETTINGS: Entry = Entry {
 /// draw time, and an entry's press walks the navigation itself.
 pub struct SidebarView {
     session: Session,
-    open: bool,
-    /// The width the fold springs between, resting at the design's width or at nothing.
-    width: Sprung,
 }
 
 impl SidebarView {
     pub fn new(session: Session) -> Self {
-        return Self {
-            session,
-            open: true,
-            width: Sprung::at(SIDEBAR_WIDTH),
-        };
-    }
-
-    /// Folds or unfolds the sidebar, the shell asking when the bar's fold entry is pressed.
-    pub fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        if self.open != open {
-            self.open = open;
-            cx.notify();
-        }
+        return Self { session };
     }
 
     /// One walking entry: its icon, its name, and the fill and colors of the page it marks
@@ -239,25 +225,14 @@ impl SidebarView {
 }
 
 impl Render for SidebarView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let current = router::trail(cx).read(cx).current();
         // The pages that carry no search pill float the bar over the sidebar, so the
         // sidebar reads the page on show to leave room above itself for it.
         let floating = search_scope(&current).is_none();
         let theme = cx.theme();
-        // The fold springs the width between the design's and nothing, so the walk narrows
-        // away with the springs rather than cutting; a desktop that asks for stillness gets
-        // the fold at once.
-        let target = if self.open { SIDEBAR_WIDTH } else { 0. };
-        let width = if cx.reduce_motion() {
-            self.width.jump(target);
-            target
-        } else {
-            self.width.follow(target, Springs::RESPONSIVE, 0.5, window, cx)
-        };
         return div()
-            .w(px(width))
-            .overflow_hidden()
+            .w(px(SIDEBAR_WIDTH))
             .flex()
             .flex_col()
             .gap(px(SIDEBAR_GAP))
