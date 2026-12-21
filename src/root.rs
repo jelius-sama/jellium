@@ -73,7 +73,16 @@ impl RootView {
                 }
             }
             _ if signed_in => {
-                if !matches!(self.screen, Screen::Placeholder(_)) {
+                // A stand-in already on show stands in for another page unless it is this
+                // one's, so walking between the pages without views swaps the view while
+                // walking back to the same page keeps it, the way the home page's does.
+                let stale = match &self.screen {
+                    Screen::Placeholder(placeholder) => {
+                        placeholder.read(cx).destination() != destination
+                    }
+                    _ => true,
+                };
+                if stale {
                     self.screen = Screen::Placeholder(Self::open_placeholder(destination, cx));
                 }
             }

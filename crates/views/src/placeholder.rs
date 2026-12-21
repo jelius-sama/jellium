@@ -12,12 +12,24 @@ use ui::{ActiveTheme as _, Label, Text};
 /// centered on the panel, so walking to the page and marking it open in the sidebar both
 /// work while the view waits.
 pub struct PlaceholderView {
-    title: &'static str,
+    destination: Destination,
 }
 
 impl PlaceholderView {
     pub fn new(destination: &Destination) -> Self {
-        let title = match destination {
+        return Self {
+            destination: destination.clone(),
+        };
+    }
+
+    /// The page the stand-in stands in for, which the shell compares against the destination
+    /// it walks to before keeping the view on show.
+    pub fn destination(&self) -> &Destination {
+        return &self.destination;
+    }
+
+    fn title(&self) -> &'static str {
+        match self.destination {
             Destination::Login => "Sign in",
             Destination::Home => "Home",
             Destination::Search => "Search",
@@ -27,8 +39,7 @@ impl PlaceholderView {
             Destination::Favorites => "Favorites",
             Destination::Settings => "Settings",
             Destination::Account => "Account",
-        };
-        return Self { title };
+        }
     }
 }
 
@@ -43,7 +54,7 @@ impl Render for PlaceholderView {
             .items_center()
             .gap_2()
             .child(
-                Label::new(self.title)
+                Label::new(self.title())
                     .text_size(theme.text(Text::Large))
                     .font_weight(FontWeight::SEMIBOLD),
             )
