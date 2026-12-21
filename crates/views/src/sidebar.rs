@@ -7,6 +7,7 @@ use gpui::{
     App, Context, FontWeight, Hsla, IntoElement, Render, Window, div, prelude::*, px, svg,
 };
 
+use crate::chrome::top_bar::search_scope;
 use jellyfin::Session;
 use router::Destination;
 use ui::{ActiveTheme as _, Button, Label, Text};
@@ -29,6 +30,9 @@ const AVATAR_SIDE: f32 = 30.0;
 /// The height an entry stands at, the room the design's padding leaves around its row, and
 /// the height the account row's avatar and two lines stand in.
 const ENTRY_HEIGHT: f32 = 38.0;
+/// The room the sidebar leaves above itself for the bar floating over it on the pages that
+/// float it, the design's own padding-top for them.
+const BAR_FLOAT_TOP: f32 = 54.0;
 const ACCOUNT_HEIGHT: f32 = 53.0;
 /// The gap an entry leaves between its icon and its name, and the side padding the
 /// design's entries wear.
@@ -222,13 +226,20 @@ impl SidebarView {
 impl Render for SidebarView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let current = router::trail(cx).read(cx).current();
+        // The pages that carry no search pill float the bar over the sidebar, so the
+        // sidebar reads the page on show to leave room above itself for it.
+        let floating = search_scope(&current).is_none();
         let theme = cx.theme();
         return div()
             .w(px(SIDEBAR_WIDTH))
             .flex()
             .flex_col()
             .gap(px(SIDEBAR_GAP))
-            .pt(px(SIDEBAR_PAD_TOP))
+            .pt(if floating {
+                px(BAR_FLOAT_TOP)
+            } else {
+                px(SIDEBAR_PAD_TOP)
+            })
             .px(px(SIDEBAR_PAD_SIDE))
             .pb(px(SIDEBAR_PAD_BOTTOM))
             .flex_none()

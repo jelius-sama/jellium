@@ -1,0 +1,179 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+ */
+
+use gpui::{
+    App, ClickEvent, Context, EventEmitter, Hsla, IntoElement, Render, Window, div, prelude::*,
+    px, svg,
+};
+
+use router::{Destination, trail};
+use ui::{ActiveTheme as _, Button, Kbd};
+
+/// The height the design gives the bar, the side of its square buttons, and the room the
+/// buttons leave between them.
+const BAR_HEIGHT: f32 = 48.0;
+const BAR_BUTTON: f32 = 34.0;
+const BAR_GAP: f32 = 6.0;
+const BAR_SIDE: f32 = 14.0;
+/// The search pill's width and height, centered in the bar on the pages that carry one.
+const PILL_WIDTH: f32 = 440.0;
+const PILL_HEIGHT: f32 = 34.0;
+
+/// What the top bar asks of the shell: the sidebar's fold, and a fresh look at the page.
+pub enum TopBarEvent {
+    /// The bar's panel-left entry, asking to fold or unfold the sidebar.
+    ToggleSidebar,
+    /// The bar's refresh entry, asking the shell to rebuild the page on show.
+    Refresh,
+}
+
+impl EventEmitter<TopBarEvent> for TopBarView {}
+
+/// The library the search pill searches in, per page, and `None` for the pages without a
+/// pill: the sign-in, the pages that are themselves a search, the settings and the account.
+pub fn search_scope(destination: &Destination) -> Option<&'static str> {
+    match destination {
+        Destination::Home => Some("all libraries"),
+        Destination::Movies => Some("Movies"),
+        Destination::Shows => Some("Shows"),
+        Destination::Favorites => Some("Favorites"),
+        Destination::Recents => Some("Recents"),
+        _ => None,
+    }
+}
+
+/// The bar the window walks with: the sidebar's fold, the trail's back and forward, the
+/// page's refresh, and the search pill of the page on show, which the pages without one
+/// leave out entirely. The fold and the refresh ask the shell, the trail walks itself, and
+/// the pill walks the navigation to the page that searches.
+pub struct TopBarView {
+    sidebar_open: bool,
+}
+
+impl TopBarView {
+    pub fn new(sidebar_open: bool) -> Self {
+        return Self { sidebar_open };
+    }
+
+    /// One of the bar's square buttons: the icon, the name screen readers hear, the color,
+    /// and what the press does.
+    fn icon_button(
+        id: &'static str,
+        icon: &'static str,
+        name: &'static str,
+        tint: Hsla,
+        disabled: bool,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Button {
+        return Button::new(id)
+            .ghost()
+            .h(px(BAR_BUTTON))
+            .w(px(BAR_BUTTON))
+            .rounded(px(8.))
+            .icon(icon)
+            .name(name)
+            .tint(tint)
+            .disabled(disabled)
+            .on_click(on_click);
+    }
+}
+
+impl Render for TopBarView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let navigation = trail(cx);
+        let current = navigation.read(cx).current();
+        let can_back = navigation.read(cx).can_go_back();
+        let can_forward = navigation.read(cx).can_go_forward();
+        return div()
+            .relative()
+            .h(px(BAR_HEIGHT))
+            .flex()
+            .items_center()
+            .gap(px(BAR_GAP))
+            .px(px(BAR_SIDE))
+            .flex_none()
+            .child(Self::icon_button(
+                "top-bar-fold",
+                match self.sidebar_open {
+                    true => "icons/panel-left-close.svg",
+                    false => "icons/panel-left-open.svg",
+                },
+                "Toggle sidebar",
+                match self.sidebar_open {
+                    true => theme.primary,
+                    false => theme.muted_foreground,
+                },
+                false,
+                cx.listener(|_this, _event, _window, cx| {
+                    cx.emit(TopBarEvent::ToggleSidebar);
+                }),
+            ))
+            .child(Self::icon_button(
+                "top-bar-back",
+                "icons/chevron-left.svg",
+                "Back",
+                theme.muted_foreground,
+                !can_back,
+                |_, _, cx| {
+                    router::back(cx);
+                },
+            ))
+            .child(Self::icon_button(
+                "top-bar-forward",
+                "icons/chevron-right.svg",
+                "Forward",
+                theme.muted_foreground,
+                !can_forward,
+                |_, _, cx| {
+                    router::forward(cx);
+                },
+            ))
+            .child(Self::icon_button(
+                "top-bar-refresh",
+                "icons/refresh-cw.svg",
+                "Refresh",
+                theme.muted_foreground,
+                false,
+                cx.listener(|_this, _event, _window, cx| {
+                    cx.emit(TopBarEvent::Refresh);
+                }),
+            ))
+            .when_some(search_scope(&current), |this, scope| {
+                this.child(
+                    // The pill sits centered in the bar whatever the buttons beside it
+                    // weigh, so it rides an overlay row of its own; the row itself takes no
+                    // presses and passes the ones on it to the pill.
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Button::new("top-bar-search")
+                                .outline()
+                                .h(px(PILL_HEIGHT))
+                                .w(px(PILL_WIDTH))
+                                .tint(theme.muted_foreground)
+                                .leading(
+                                    svg()
+                                        .path(icons::path("icons/search.svg"))
+                                        .size(px(16.))
+                                        .flex_none(),
+                                )
+                                .label(format!("Search in {scope}"))
+                                .aside(Kbd::new("/"))
+                                .on_click(|_, _, cx| {
+                                    router::navigate(Destination::Search, cx);
+                                }),
+                        ),
+                )
+            });
+    }
+}

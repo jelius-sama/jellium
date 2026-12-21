@@ -11,6 +11,7 @@ use jellyfin::{JellyfinError, Session};
 use router::{Destination, Navigation, NavigationEvent};
 use ui::ActiveTheme as _;
 use views::chrome::toasts::ToastStack;
+use views::chrome::top_bar::{TopBarEvent, TopBarView, search_scope};
 use views::home::{HomeEvent, HomeView};
 use views::login::{LoginEvent, LoginView};
 use views::placeholder::PlaceholderView;
@@ -31,7 +32,9 @@ enum Screen {
 /// them as the navigation moves, which the sign-in and the home page drive.
 pub struct RootView {
     screen: Screen,
+    top_bar: Entity<TopBarView>,
     sidebar: Option<Entity<SidebarView>>,
+    sidebar_open: bool,
     stack: Entity<ToastStack>,
     session: Option<Session>,
     opacity: f32,
@@ -42,9 +45,12 @@ impl RootView {
         let stack = cx.new(ToastStack::new);
         let navigation = router::trail(cx);
         cx.subscribe(&navigation, Self::on_navigation).detach();
+        let top_bar = Self::open_top_bar(true, cx);
         let mut this = Self {
             screen: Screen::Login(Self::open_login(cx)),
+            top_bar,
             sidebar: None,
+            sidebar_open: true,
             stack,
             session: None,
             opacity,
@@ -128,6 +134,13 @@ impl RootView {
         return sidebar;
     }
 
+    /// Builds the bar the window walks with, and signs the root up for its asks.
+    fn open_top_bar(sidebar_open: bool, cx: &mut Context<Self>) -> Entity<TopBarView> {
+        let top_bar = cx.new(|_| return TopBarView::new(sidebar_open));
+        cx.subscribe(&top_bar, Self::on_top_bar_event).detach();
+        return top_bar;
+    }
+
     /// Builds the stand-in for a page whose view is not built yet.
     fn open_placeholder(
         destination: &Destination,
@@ -144,6 +157,26 @@ impl RootView {
             .session
             .as_ref()
             .map(|session| Self::open_sidebar(session, cx));
+    }
+
+    /// Rebuilds the page on show, the way the bar's refresh entry asks.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let destination = router::trail(cx).read(cx).current();
+        match destination {
+            Destination::Login => {
+                self.screen = Screen::Login(Self::open_login(cx));
+            }
+            Destination::Home => {
+                if let Some(session) = &self.session {
+                    self.screen = Screen::Home(Self::open_home(session, cx));
+                }
+            }
+            _ if self.session.is_some() => {
+                self.screen = Screen::Placeholder(Self::open_placeholder(&destination, cx));
+            }
+            _ => {}
+        }
+        cx.notify();
     }
 
     fn on_login_event(
@@ -164,7 +197,27 @@ impl RootView {
                     })
                     .detach();
                 this.set_session(Some(session.clone()), cx);
-                router::navigate(Destination::Home, cx);
+                router::replace(Destination::Home, cx);
+            }
+        }
+    }
+
+    fn on_top_bar_event(
+        this: &mut Self,
+        _top_bar: Entity<TopBarView>,
+        event: &TopBarEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            TopBarEvent::ToggleSidebar => {
+                this.sidebar_open = !this.sidebar_open;
+                // The bar wears the fold's own mark, so it is rebuilt with the state it
+                // now shows, the way the sidebar is rebuilt with the session it walks for.
+                this.top_bar = Self::open_top_bar(this.sidebar_open, cx);
+                cx.notify();
+            }
+            TopBarEvent::Refresh => {
+                this.refresh(cx);
             }
         }
     }
@@ -218,7 +271,7 @@ impl RootView {
                 match verified {
                     Ok(()) => {
                         this.set_session(Some(session.clone()), cx);
-                        router::navigate(Destination::Home, cx);
+                        router::replace(Destination::Home, cx);
                     }
                     Err(err) => {
                         if let JellyfinError::Status(status) = &err
@@ -287,6 +340,7 @@ impl RootView {
 impl Render for RootView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
+        let destination = router::trail(cx).read(cx).current();
         let screen: AnyView = match &self.screen {
             Screen::Login(login) => login.clone().into(),
             Screen::Home(home) => home.clone().into(),
@@ -307,29 +361,67 @@ impl Render for RootView {
                 .items_center()
                 .child(screen)
                 .child(self.stack.clone()),
-            // The rest walk in a shell: the sidebar on the window's mantle, and the page
-            // in an inset panel of the base color.
-            _ => div()
-                .relative()
-                .flex()
-                .size_full()
-                .bg(with_opacity(theme.sidebar, self.opacity))
-                .text_color(theme.foreground)
-                .font_family("Inter")
-                .when_some(self.sidebar.clone(), |this, sidebar| {
-                    let view: AnyView = sidebar.into();
-                    return this.child(view);
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .m(px(PANEL_MARGIN))
-                        .rounded(theme.radius)
-                        .bg(theme.background)
-                        .overflow_hidden()
-                        .child(screen),
-                )
-                .child(self.stack.clone()),
+            // The rest walk in a shell: the bar over the body on the pages that carry a
+            // search pill, the sidebar on the window's mantle, and the page in an inset
+            // panel of the base color. The pages without a pill float the bar over the
+            // sidebar and run the panel up to the window's top, and a folded sidebar
+            // leaves the panel the gutter's worth at its left edge.
+            _ => {
+                let floating = search_scope(&destination).is_none();
+                // A folded sidebar leaves the walk entirely, the way the design hides it,
+                // and the panel takes the gutter at its left edge in its place.
+                let sidebar = self
+                    .sidebar
+                    .as_ref()
+                    .filter(|_| self.sidebar_open)
+                    .cloned();
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .bg(with_opacity(theme.sidebar, self.opacity))
+                    .text_color(theme.foreground)
+                    .font_family("Inter")
+                    .when(!floating, |this| this.child(self.top_bar.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_h_0()
+                            .when_some(sidebar, |this, sidebar| this.child(sidebar))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .mt(if floating {
+                                        px(PANEL_MARGIN)
+                                    } else {
+                                        px(0.)
+                                    })
+                                    .ml(if !self.sidebar_open {
+                                        px(PANEL_MARGIN)
+                                    } else {
+                                        px(0.)
+                                    })
+                                    .mr(px(PANEL_MARGIN))
+                                    .mb(px(PANEL_MARGIN))
+                                    .rounded(theme.radius)
+                                    .bg(theme.background)
+                                    .overflow_hidden()
+                                    .child(screen),
+                            ),
+                    )
+                    .when(floating, |this| {
+                        return this.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .child(self.top_bar.clone()),
+                        );
+                    })
+                    .child(self.stack.clone())
+            }
         };
     }
 }
