@@ -322,11 +322,7 @@ pub fn smoothstep(progress: f32) -> f32 {
     progress * progress * (3. - 2. * progress)
 }
 
-/// The easing of a cubic bezier the way CSS spells it: `progress`, a share of the time,
-/// mapped to the share of the distance travelled along the curve from (0, 0) to (1, 1) whose
-/// middle control points are the four that follow. The curve's x is solved for the time by
-/// Newton's steps, and the y travels.
-pub fn cubic_bezier(progress: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+fn cubic_bezier(progress: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
     if progress == 0. || progress == 1. {
         return progress;
     }
@@ -1118,15 +1114,6 @@ mod tests {
         assert_eq!(Stillness::System.still(), None);
         assert_eq!(Stillness::Always.still(), Some(true));
         assert_eq!(Stillness::Never.still(), Some(false));
-    }
-
-    #[test]
-    fn cubic_bezier_runs_end_to_end() {
-        assert_eq!(cubic_bezier(0., 0.17, 0.67, 0.55, 0.47), 0.);
-        assert_eq!(cubic_bezier(1., 0.17, 0.67, 0.55, 0.47), 1.);
-        // The middle of the time travels a share between the ends, never past them.
-        let mid = cubic_bezier(0.5, 0.17, 0.67, 0.55, 0.47);
-        assert!(mid > 0. && mid < 1., "the middle travels {mid}");
     }
 
     #[test]
