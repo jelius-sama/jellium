@@ -14,3 +14,5 @@ pub mod branding;
 pub mod chrome;
 pub mod home;
 pub mod login;
+pub mod placeholder;
+pub mod sidebar;
