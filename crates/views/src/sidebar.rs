@@ -22,11 +22,18 @@ const SIDEBAR_GAP: f32 = 2.0;
 const ENTRY_ICON: f32 = 18.0;
 const SECTION_TOP: f32 = 18.0;
 const SECTION_BOTTOM: f32 = 6.0;
+/// The room the rule over the foot group leaves below itself.
 const ACCOUNT_PAD_Y: f32 = 8.0;
 const ACCOUNT_GAP: f32 = 10.0;
 const AVATAR_SIDE: f32 = 30.0;
-/// The height an entry stands at, the room the design's padding leaves around its row.
+/// The height an entry stands at, the room the design's padding leaves around its row, and
+/// the height the account row's avatar and two lines stand in.
 const ENTRY_HEIGHT: f32 = 38.0;
+const ACCOUNT_HEIGHT: f32 = 53.0;
+/// The gap an entry leaves between its icon and its name, and the side padding the
+/// design's entries wear.
+const ENTRY_GAP: f32 = 12.0;
+const ENTRY_PAD_X: f32 = 10.0;
 
 /// One entry in the sidebar's walking lists: where it leads, the icon drawn before its name,
 /// and the name.
@@ -107,6 +114,9 @@ impl SidebarView {
                 theme.secondary_hover,
             )
             .w_full()
+            .justify_start()
+            .gap(px(ENTRY_GAP))
+            .px(px(ENTRY_PAD_X))
             .h(px(ENTRY_HEIGHT))
             .tint(match on {
                 true => theme.foreground,
@@ -165,6 +175,8 @@ impl SidebarView {
                 theme.secondary_hover,
             )
             .w_full()
+            .justify_start()
+            .h(px(ACCOUNT_HEIGHT))
             .on_click(|_, _, cx| {
                 router::navigate(Destination::Account, cx);
             })
@@ -173,7 +185,6 @@ impl SidebarView {
                     .flex()
                     .items_center()
                     .gap(px(ACCOUNT_GAP))
-                    .py(px(ACCOUNT_PAD_Y))
                     .child(
                         div()
                             .size(px(AVATAR_SIDE))
