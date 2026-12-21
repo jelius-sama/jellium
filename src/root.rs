@@ -583,6 +583,10 @@ impl Render for RootView {
         };
         let panel_width = if full {
             width
+        } else if self.narrow {
+            // The narrow window has no sidebar column and no gutter beside it, so its
+            // panel wears all but the right margin, and the slide travels that.
+            width - PANEL_MARGIN
         } else {
             width
                 - PANEL_MARGIN
