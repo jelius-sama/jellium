@@ -740,6 +740,10 @@ impl Render for RootView {
                                     .bg(theme.background)
                                     .rounded_r(theme.radius)
                                     .overflow_hidden()
+                                    // A flex row so the sidebar stretches to the panel's
+                                    // height, and with it the settings and the account at
+                                    // its foot to the bottom.
+                                    .flex()
                                     .when_some(sidebar.clone(), |this, sidebar| {
                                         return this.child(sidebar);
                                     }),
