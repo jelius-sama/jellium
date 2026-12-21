@@ -9,11 +9,12 @@ use gpui::{
 };
 
 use router::{Destination, trail};
-use ui::{ActiveTheme as _, Button, Kbd};
+use ui::{ActiveTheme as _, Button, Kbd, Sprung};
 
 /// The height the design gives the bar, the side of its square buttons, and the room the
-/// buttons leave between them.
-const BAR_HEIGHT: f32 = 48.0;
+/// buttons leave between them. The shell leaves this much room for the bar while it rides
+/// the column, so it is public.
+pub const BAR_HEIGHT: f32 = 48.0;
 const BAR_BUTTON: f32 = 34.0;
 const BAR_GAP: f32 = 6.0;
 const BAR_SIDE: f32 = 14.0;
@@ -50,11 +51,21 @@ pub fn search_scope(destination: &Destination) -> Option<&'static str> {
 /// the pill walks the navigation to the page that searches.
 pub struct TopBarView {
     sidebar_open: bool,
+    /// The library the pill searches in, held for the fade out while the walk leaves a page
+    /// that carries one.
+    label: Option<&'static str>,
+    /// The share the pill shows, springing between held and gone as the walk enters and
+    /// leaves the pages that carry one.
+    pill: Sprung,
 }
 
 impl TopBarView {
-    pub fn new(sidebar_open: bool) -> Self {
-        return Self { sidebar_open };
+    pub fn new(sidebar_open: bool, pill: bool) -> Self {
+        return Self {
+            sidebar_open,
+            label: None,
+            pill: Sprung::at(f32::from(pill)),
+        };
     }
 
     /// One of the bar's square buttons: the icon, the name screen readers hear, the color,
@@ -81,12 +92,25 @@ impl TopBarView {
 }
 
 impl Render for TopBarView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let navigation = trail(cx);
         let current = navigation.read(cx).current();
         let can_back = navigation.read(cx).can_go_back();
         let can_forward = navigation.read(cx).can_go_forward();
+        // The pill fades with its own spring as the walk enters and leaves the pages that
+        // carry one; the library it names is held while it fades out.
+        let scope = search_scope(&current);
+        if let Some(scope) = scope {
+            self.label = Some(scope);
+        }
+        let target = f32::from(scope.is_some());
+        let pill = if cx.reduce_motion() {
+            self.pill.jump(target);
+            target
+        } else {
+            self.pill.follow(target, ui::Springs::RESPONSIVE, 0.001, window, cx)
+        };
         return div()
             .relative()
             .h(px(BAR_HEIGHT))
@@ -141,7 +165,7 @@ impl Render for TopBarView {
                     cx.emit(TopBarEvent::Refresh);
                 }),
             ))
-            .when_some(search_scope(&current), |this, scope| {
+            .when_some(self.label, |this, scope| {
                 this.child(
                     // The pill sits centered in the bar whatever the buttons beside it
                     // weigh, so it rides an overlay row of its own; the row itself takes no
@@ -161,6 +185,8 @@ impl Render for TopBarView {
                                 .h(px(PILL_HEIGHT))
                                 .w(px(PILL_WIDTH))
                                 .tint(theme.muted_foreground)
+                                .opacity(pill)
+                                .when(pill < 0.01, |this| this.invisible())
                                 .leading(
                                     svg()
                                         .path(icons::path("icons/search.svg"))

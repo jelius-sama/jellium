@@ -15,7 +15,7 @@ use jellyfin::{JellyfinError, Session};
 use router::{Destination, Navigation, NavigationEvent};
 use ui::ActiveTheme as _;
 use views::chrome::toasts::ToastStack;
-use views::chrome::top_bar::{TopBarEvent, TopBarView, search_scope};
+use views::chrome::top_bar::{BAR_HEIGHT, TopBarEvent, TopBarView, search_scope};
 use views::home::{HomeEvent, HomeView};
 use views::login::{LoginEvent, LoginView};
 use views::placeholder::PlaceholderView;
@@ -59,6 +59,9 @@ pub struct RootView {
     /// The width the sidebar's fold springs between, resting at the design's width or at
     /// nothing.
     fold: Sprung,
+    /// The share of the walk the bar's modes are: 0 with the body run under the bar, 1 with
+    /// the body run up to the window's top, sprung between the two as the walk crosses.
+    shell: Sprung,
     top_bar: Entity<TopBarView>,
     sidebar: Option<Entity<SidebarView>>,
     sidebar_open: bool,
@@ -77,6 +80,7 @@ impl RootView {
             screen: Screen::Login(Self::open_login(cx)),
             swap: None,
             fold: Sprung::at(SIDEBAR_WIDTH),
+            shell: Sprung::at(0.),
             top_bar,
             sidebar: None,
             sidebar_open: true,
@@ -176,9 +180,11 @@ impl RootView {
         return sidebar;
     }
 
-    /// Builds the bar the window walks with, and signs the root up for its asks.
+    /// Builds the bar the window walks with, holding the pill shown if the page on show
+    /// carries one, and signs the root up for its asks.
     fn open_top_bar(sidebar_open: bool, cx: &mut Context<Self>) -> Entity<TopBarView> {
-        let top_bar = cx.new(|_| return TopBarView::new(sidebar_open));
+        let pill = search_scope(&router::trail(cx).read(cx).current()).is_some();
+        let top_bar = cx.new(|_| return TopBarView::new(sidebar_open, pill));
         cx.subscribe(&top_bar, Self::on_top_bar_event).detach();
         return top_bar;
     }
@@ -487,7 +493,18 @@ impl Render for RootView {
             // sidebar and run the panel up to the window's top, and a folded sidebar
             // leaves the panel the gutter's worth at its left edge.
             false => {
+                // The walk between the bar's modes eases: a spring walks the room the
+                // column leaves for the bar, and with it the panel's top gutter and the
+                // sidebar's head, so neither the page nor the sidebar cuts between the
+                // modes, and a desktop that asks for stillness gets the shift at once.
                 let floating = search_scope(&destination).is_none();
+                let target = f32::from(floating);
+                let shell = if cx.reduce_motion() {
+                    self.shell.jump(target);
+                    target
+                } else {
+                    self.shell.follow(target, Springs::RESPONSIVE, 0.001, window, cx)
+                };
                 // The sidebar rides in a wrapper the fold's width wears and clips, so the
                 // fold narrows the walk away with the curve rather than cutting it.
                 let sidebar = self.sidebar.as_ref().cloned();
@@ -499,7 +516,8 @@ impl Render for RootView {
                     .bg(with_opacity(theme.sidebar, self.opacity))
                     .text_color(theme.foreground)
                     .font_family("Inter")
-                    .when(!floating, |this| this.child(self.top_bar.clone()))
+                    // The room the column leaves for the bar while the body runs under it.
+                    .child(div().h(px(BAR_HEIGHT * (1. - shell))))
                     .child(
                         div()
                             .flex()
@@ -508,11 +526,13 @@ impl Render for RootView {
                             .when_some(sidebar, |this, sidebar| {
                                 // The wrapper is a flex row so the sidebar stretches to
                                 // the height the fold's width wears, and with it the
-                                // settings and the account at its foot to the bottom.
+                                // settings and the account at its foot to the bottom; its
+                                // head leaves the bar room as the walk leaves the modes.
                                 return this.child(
                                     div()
                                         .flex()
                                         .w(px(fold_width))
+                                        .pt(px(BAR_HEIGHT * shell))
                                         .overflow_hidden()
                                         .child(sidebar),
                                 );
@@ -520,11 +540,7 @@ impl Render for RootView {
                             .child(
                                 div()
                                     .flex_1()
-                                    .mt(if floating {
-                                        px(PANEL_MARGIN)
-                                    } else {
-                                        px(0.)
-                                    })
+                                    .mt(px(PANEL_MARGIN * shell))
                                     .ml(px(PANEL_MARGIN * (1. - fold_width / SIDEBAR_WIDTH)))
                                     .mr(px(PANEL_MARGIN))
                                     .mb(px(PANEL_MARGIN))
@@ -534,15 +550,16 @@ impl Render for RootView {
                                     .child(page),
                             ),
                     )
-                    .when(floating, |this| {
-                        return this.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .child(self.top_bar.clone()),
-                        );
-                    })
+                    // The bar rides the window's top in both modes, so it never jumps
+                    // between them; the pill it carries fades on the walk.
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .child(self.top_bar.clone()),
+                    )
                     .child(self.stack.clone())
             }
         };
