@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 gpui.workspace = true
+icons.workspace = true
 image.workspace = true
 jellyfin.workspace = true
 resvg.workspace = true

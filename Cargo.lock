@@ -6266,6 +6266,7 @@ name = "views"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "icons",
  "image",
  "jellyfin",
  "resvg",
