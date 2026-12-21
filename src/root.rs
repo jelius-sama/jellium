@@ -3,7 +3,11 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
-use gpui::{AnyView, Context, Entity, Hsla, Render, Window, div, prelude::*, px};
+use gpui::{AnyElement, AnyView, Context, Entity, Hsla, Render, Window, div, prelude::*, px};
+
+use router::Direction;
+use ui::{Springs, Sprung};
+use views::sidebar::SIDEBAR_WIDTH;
 
 use crate::config::TARGET_OPACITY;
 use crate::hyprland;
@@ -11,7 +15,7 @@ use jellyfin::{JellyfinError, Session};
 use router::{Destination, Navigation, NavigationEvent};
 use ui::ActiveTheme as _;
 use views::chrome::toasts::ToastStack;
-use views::chrome::top_bar::{TopBarEvent, TopBarView, search_scope};
+use views::chrome::top_bar::{BAR_HEIGHT, TopBarEvent, TopBarView, search_scope};
 use views::home::{HomeEvent, HomeView};
 use views::login::{LoginEvent, LoginView};
 use views::placeholder::PlaceholderView;
@@ -28,10 +32,36 @@ enum Screen {
     Placeholder(Entity<PlaceholderView>),
 }
 
+impl Screen {
+    /// The page as an element, for the shell to place and a swap to carry out.
+    fn view(self) -> AnyView {
+        match self {
+            Screen::Login(login) => login.into(),
+            Screen::Home(home) => home.into(),
+            Screen::Placeholder(placeholder) => placeholder.into(),
+        }
+    }
+}
+
+/// One run of a page swap: the page leaving, which way the walk reads between them, and the
+/// spring carrying the slide.
+struct Swap {
+    outgoing: AnyView,
+    forward: bool,
+    spring: Sprung,
+}
+
 /// The root of the window: it paints the background the pages sit on and switches between
 /// them as the navigation moves, which the sign-in and the home page drive.
 pub struct RootView {
     screen: Screen,
+    swap: Option<Swap>,
+    /// The width the sidebar's fold springs between, resting at the design's width or at
+    /// nothing.
+    fold: Sprung,
+    /// The share of the walk the bar's modes are: 0 with the body run under the bar, 1 with
+    /// the body run up to the window's top, sprung between the two as the walk crosses.
+    shell: Sprung,
     top_bar: Entity<TopBarView>,
     sidebar: Option<Entity<SidebarView>>,
     sidebar_open: bool,
@@ -48,6 +78,9 @@ impl RootView {
         let top_bar = Self::open_top_bar(true, cx);
         let mut this = Self {
             screen: Screen::Login(Self::open_login(cx)),
+            swap: None,
+            fold: Sprung::at(SIDEBAR_WIDTH),
+            shell: Sprung::at(0.),
             top_bar,
             sidebar: None,
             sidebar_open: true,
@@ -55,49 +88,59 @@ impl RootView {
             session: None,
             opacity,
         };
-        this.show(&navigation.read(cx).current(), cx);
+        this.show(&navigation.read(cx).current(), Direction::InPlace, cx);
         this.watch_opacity(cx);
         this.restore_session(cx);
         return this;
     }
 
-    /// Puts the page the navigation moved to on show. A page the trail already holds stays
-    /// as it is, so going back returns to the fields as they were left.
-    fn show(&mut self, destination: &Destination, cx: &mut Context<Self>) {
+    /// Puts the page the navigation moved to on show, sliding the old one out the way the
+    /// walk reads. A page the trail already holds stays as it is, so going back returns to
+    /// the fields as they were left.
+    fn show(&mut self, destination: &Destination, direction: Direction, cx: &mut Context<Self>) {
         let signed_in = self.session.is_some();
-        match destination {
-            Destination::Login => {
-                if !matches!(self.screen, Screen::Login(_)) {
-                    self.screen = Screen::Login(Self::open_login(cx));
-                }
-            }
-            Destination::Home if signed_in => {
-                if !matches!(self.screen, Screen::Home(_))
-                    && let Some(session) = &self.session
-                {
-                    self.screen = Screen::Home(Self::open_home(session, cx));
-                }
-            }
+        let incoming = match destination {
+            Destination::Login if matches!(self.screen, Screen::Login(_)) => None,
+            Destination::Home if matches!(self.screen, Screen::Home(_)) => None,
+            Destination::Login => Some(Screen::Login(Self::open_login(cx))),
+            Destination::Home => Some(match &self.session {
+                Some(session) => Screen::Home(Self::open_home(session, cx)),
+                None => Screen::Login(Self::open_login(cx)),
+            }),
             _ if signed_in => {
                 // A stand-in already on show stands in for another page unless it is this
                 // one's, so walking between the pages without views swaps the view while
                 // walking back to the same page keeps it, the way the home page's does.
-                let stale = match &self.screen {
+                let keep = match &self.screen {
                     Screen::Placeholder(placeholder) => {
-                        placeholder.read(cx).destination() != destination
+                        placeholder.read(cx).destination() == destination
                     }
-                    _ => true,
+                    _ => false,
                 };
-                if stale {
-                    self.screen = Screen::Placeholder(Self::open_placeholder(destination, cx));
+                if keep {
+                    None
+                } else {
+                    Some(Screen::Placeholder(Self::open_placeholder(destination, cx)))
                 }
             }
-            _ => {
-                if !matches!(self.screen, Screen::Login(_)) {
-                    self.screen = Screen::Login(Self::open_login(cx));
-                }
-            }
+            _ => Some(Screen::Login(Self::open_login(cx))),
+        };
+        let Some(incoming) = incoming else {
+            return;
+        };
+        if cx.reduce_motion() {
+            self.screen = incoming;
+            cx.notify();
+            return;
         }
+        let outgoing = std::mem::replace(&mut self.screen, incoming);
+        self.swap = Some(Swap {
+            outgoing: outgoing.view(),
+            // An in-place swap reads as a walk forward: the arriving page takes the place of
+            // the one it replaces, the way a push reads.
+            forward: direction != Direction::Back,
+            spring: Sprung::at(0.),
+        });
         cx.notify();
     }
 
@@ -108,8 +151,11 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         match event {
-            NavigationEvent::Moved(destination) => {
-                this.show(destination, cx);
+            NavigationEvent::Moved {
+                destination,
+                direction,
+            } => {
+                this.show(destination, *direction, cx);
             }
         }
     }
@@ -134,9 +180,11 @@ impl RootView {
         return sidebar;
     }
 
-    /// Builds the bar the window walks with, and signs the root up for its asks.
+    /// Builds the bar the window walks with, holding the pill shown if the page on show
+    /// carries one, and signs the root up for its asks.
     fn open_top_bar(sidebar_open: bool, cx: &mut Context<Self>) -> Entity<TopBarView> {
-        let top_bar = cx.new(|_| return TopBarView::new(sidebar_open));
+        let pill = search_scope(&router::trail(cx).read(cx).current()).is_some();
+        let top_bar = cx.new(|_| return TopBarView::new(sidebar_open, pill));
         cx.subscribe(&top_bar, Self::on_top_bar_event).detach();
         return top_bar;
     }
@@ -157,6 +205,66 @@ impl RootView {
             .session
             .as_ref()
             .map(|session| Self::open_sidebar(session, cx));
+    }
+
+    /// The page on show, or the run of a swap mid-slide: the leaving and the arriving page
+    /// side by side in a row the shell slides, the outgoing one dimming as the incoming one
+    /// takes the place. `width` is the panel's own, which the slide travels.
+    fn page(&mut self, window: &mut Window, cx: &mut Context<Self>, width: f32) -> AnyElement {
+        let arriving = |screen: &Screen| -> AnyView {
+            return match screen {
+                Screen::Login(login) => login.clone().into(),
+                Screen::Home(home) => home.clone().into(),
+                Screen::Placeholder(placeholder) => placeholder.clone().into(),
+            };
+        };
+        let Some(swap) = self.swap.as_mut() else {
+            return arriving(&self.screen).into_any_element();
+        };
+        let progress = swap.spring.follow(1., Springs::FLIGHT, 0.001, window, cx);
+        let forward = swap.forward;
+        let outgoing = swap.outgoing.clone();
+        // TODO: replace the slide with the new Android activity transition — the arriving
+        // page starting a little scaled down and scaling up as it animates in, the leaving
+        // one scaling down with it — instead of sliding edge to edge.
+        if swap.spring.resting() && progress >= 1. {
+            // The slide has landed: the leaving page goes and the arriving one stands alone.
+            self.swap = None;
+            cx.notify();
+        }
+        let slide = width * progress;
+        let leaving = div()
+            .w(px(width))
+            .h_full()
+            .flex_none()
+            .overflow_hidden()
+            .opacity(1. - 0.2 * progress)
+            .child(outgoing)
+            .into_any_element();
+        let arriving_page = div()
+            .w(px(width))
+            .h_full()
+            .flex_none()
+            .overflow_hidden()
+            .child(arriving(&self.screen))
+            .into_any_element();
+        return div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .h_full()
+                    .ml(px(if forward { -slide } else { slide - width }))
+                    // The outgoing page rides first on a push and second on a back, so the
+                    // row leaves whichever edge the walk comes from.
+                    .children(match forward {
+                        true => vec![leaving, arriving_page],
+                        false => vec![arriving_page, leaving],
+                    }),
+            )
+            .into_any_element();
     }
 
     /// Rebuilds the page on show, the way the bar's refresh entry asks.
@@ -211,8 +319,8 @@ impl RootView {
         match event {
             TopBarEvent::ToggleSidebar => {
                 this.sidebar_open = !this.sidebar_open;
-                // The bar wears the fold's own mark, so it is rebuilt with the state it
-                // now shows, the way the sidebar is rebuilt with the session it walks for.
+                // The fold's spring walks to the new end, and the bar wears the fold's own
+                // mark, so it is rebuilt with the state it now shows.
                 this.top_bar = Self::open_top_bar(this.sidebar_open, cx);
                 cx.notify();
             }
@@ -338,17 +446,35 @@ impl RootView {
 }
 
 impl Render for RootView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
         let destination = router::trail(cx).read(cx).current();
-        let screen: AnyView = match &self.screen {
-            Screen::Login(login) => login.clone().into(),
-            Screen::Home(home) => home.clone().into(),
-            Screen::Placeholder(placeholder) => placeholder.clone().into(),
+        let login = matches!(self.screen, Screen::Login(_));
+        // A slide travels the width the page itself wears: the whole window on the sign-in,
+        // and the panel's own where the margins and the sidebar's fold leave it less, the
+        // gutter at the panel's left easing out with the fold itself.
+        let width = f32::from(window.bounds().size.width);
+        // The fold springs the sidebar's width between the design's and nothing, the way
+        // the walks spring, and a desktop that asks for stillness gets the fold at once.
+        let target = if self.sidebar_open { SIDEBAR_WIDTH } else { 0. };
+        let fold_width = if cx.reduce_motion() {
+            self.fold.jump(target);
+            target
+        } else {
+            self.fold.follow(target, Springs::RESPONSIVE, 0.5, window, cx)
         };
-        return match &self.screen {
+        let panel_width = if login {
+            width
+        } else {
+            width
+                - PANEL_MARGIN
+                - fold_width
+                - PANEL_MARGIN * (1. - fold_width / SIDEBAR_WIDTH)
+        };
+        let page = self.page(window, cx, panel_width);
+        return match login {
             // The sign-in wears the whole window, the way the design lays it out.
-            Screen::Login(_) => div()
+            true => div()
                 .relative()
                 .flex()
                 .size_full()
@@ -359,22 +485,29 @@ impl Render for RootView {
                 .font_family("Inter")
                 .justify_center()
                 .items_center()
-                .child(screen)
+                .child(page)
                 .child(self.stack.clone()),
             // The rest walk in a shell: the bar over the body on the pages that carry a
             // search pill, the sidebar on the window's mantle, and the page in an inset
             // panel of the base color. The pages without a pill float the bar over the
             // sidebar and run the panel up to the window's top, and a folded sidebar
             // leaves the panel the gutter's worth at its left edge.
-            _ => {
+            false => {
+                // The walk between the bar's modes eases: a spring walks the room the
+                // column leaves for the bar, and with it the panel's top gutter and the
+                // sidebar's head, so neither the page nor the sidebar cuts between the
+                // modes, and a desktop that asks for stillness gets the shift at once.
                 let floating = search_scope(&destination).is_none();
-                // A folded sidebar leaves the walk entirely, the way the design hides it,
-                // and the panel takes the gutter at its left edge in its place.
-                let sidebar = self
-                    .sidebar
-                    .as_ref()
-                    .filter(|_| self.sidebar_open)
-                    .cloned();
+                let target = f32::from(floating);
+                let shell = if cx.reduce_motion() {
+                    self.shell.jump(target);
+                    target
+                } else {
+                    self.shell.follow(target, Springs::RESPONSIVE, 0.001, window, cx)
+                };
+                // The sidebar rides in a wrapper the fold's width wears and clips, so the
+                // fold narrows the walk away with the curve rather than cutting it.
+                let sidebar = self.sidebar.as_ref().cloned();
                 div()
                     .relative()
                     .flex()
@@ -383,43 +516,50 @@ impl Render for RootView {
                     .bg(with_opacity(theme.sidebar, self.opacity))
                     .text_color(theme.foreground)
                     .font_family("Inter")
-                    .when(!floating, |this| this.child(self.top_bar.clone()))
+                    // The room the column leaves for the bar while the body runs under it.
+                    .child(div().h(px(BAR_HEIGHT * (1. - shell))))
                     .child(
                         div()
                             .flex()
                             .flex_1()
                             .min_h_0()
-                            .when_some(sidebar, |this, sidebar| this.child(sidebar))
+                            .when_some(sidebar, |this, sidebar| {
+                                // The wrapper is a flex row so the sidebar stretches to
+                                // the height the fold's width wears, and with it the
+                                // settings and the account at its foot to the bottom; its
+                                // head leaves the bar room as the walk leaves the modes.
+                                return this.child(
+                                    div()
+                                        .flex()
+                                        .w(px(fold_width))
+                                        .pt(px(BAR_HEIGHT * shell))
+                                        .overflow_hidden()
+                                        .child(sidebar),
+                                );
+                            })
                             .child(
                                 div()
                                     .flex_1()
-                                    .mt(if floating {
-                                        px(PANEL_MARGIN)
-                                    } else {
-                                        px(0.)
-                                    })
-                                    .ml(if !self.sidebar_open {
-                                        px(PANEL_MARGIN)
-                                    } else {
-                                        px(0.)
-                                    })
+                                    .mt(px(PANEL_MARGIN * shell))
+                                    .ml(px(PANEL_MARGIN * (1. - fold_width / SIDEBAR_WIDTH)))
                                     .mr(px(PANEL_MARGIN))
                                     .mb(px(PANEL_MARGIN))
                                     .rounded(theme.radius)
                                     .bg(theme.background)
                                     .overflow_hidden()
-                                    .child(screen),
+                                    .child(page),
                             ),
                     )
-                    .when(floating, |this| {
-                        return this.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .child(self.top_bar.clone()),
-                        );
-                    })
+                    // The bar rides the window's top in both modes, so it never jumps
+                    // between them; the pill it carries fades on the walk.
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .child(self.top_bar.clone()),
+                    )
                     .child(self.stack.clone())
             }
         };
