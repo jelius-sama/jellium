@@ -155,6 +155,7 @@ impl SidebarView {
             .map(|character| character.to_uppercase().to_string())
             .unwrap_or_default();
         return Button::new("sidebar-account")
+            .name(format!("{} at {}", self.session.username, self.session.server))
             .ghost()
             .fill(
                 match on {
