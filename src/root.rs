@@ -3,13 +3,16 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use gpui::{AnyElement, AnyView, Context, Entity, Hsla, Render, Window, div, prelude::*, px};
+use gpui::{
+    Animation, AnimationExt as _, AnyElement, AnyView, Context, Entity, Hsla, Render, Window, div,
+    prelude::*, px,
+};
 
 use router::Direction;
 use state::toast::{Kind, Toast, Toasts};
-use ui::{Springs, Sprung, ease_out_expo};
+use ui::{Springs, Sprung, css_ease};
 use views::sidebar::SIDEBAR_WIDTH;
 
 use crate::config::TARGET_OPACITY;
@@ -28,9 +31,10 @@ use views::splash::SplashView;
 /// The gutter the design leaves between the window's edges and the panel, in pixels.
 const PANEL_MARGIN: f32 = 8.0;
 
-/// The span the startup's handover fades the page in over, in milliseconds: the splash
-/// gives way and the page the session earned arrives under it.
-const FADE_SPAN: Duration = Duration::from_millis(250);
+/// The span the startup's handover dissolves the page in over, in milliseconds: the splash
+/// gives way and the page the session earned arrives under it. Long enough to be felt as a
+/// dissolve rather than read as a pop.
+const FADE_SPAN: Duration = Duration::from_millis(350);
 
 /// Which page the window shows. The navigation owns which one exists; the root holds the
 /// session the pages hand over and follows the trail.
@@ -72,8 +76,8 @@ pub struct RootView {
     /// The share of the walk the bar's modes are: 0 with the body run under the bar, 1 with
     /// the body run up to the window's top, sprung between the two as the walk crosses.
     shell: Sprung,
-    /// The startup's handover fading in, or at rest with no fade running.
-    fade: Option<Instant>,
+    /// Whether the startup's handover dissolves the page in, set when the check answers.
+    faded: bool,
     /// The loading toast the startup's check raises, taken away when the check answers.
     loading: Option<usize>,
     top_bar: Entity<TopBarView>,
@@ -92,7 +96,7 @@ impl RootView {
         let top_bar = Self::open_top_bar(true, cx);
         let this = Self {
             screen: Screen::Splash(Self::open_splash(cx)),
-            fade: None,
+            faded: false,
             loading: None,
             swap: None,
             fold: Sprung::at(SIDEBAR_WIDTH),
@@ -449,7 +453,7 @@ impl RootView {
             Toasts::discard(loading, cx);
         }
         if !cx.reduce_motion() {
-            self.fade = Some(Instant::now());
+            self.faded = true;
         }
         match accepted {
             Some(session) => {
@@ -532,26 +536,24 @@ impl Render for RootView {
                 - fold_width
                 - PANEL_MARGIN * (1. - fold_width / SIDEBAR_WIDTH)
         };
-        // The startup's handover fades the page in as the splash gives way; the walks
-        // between pages slide, and this fade is only for that handover.
-        if let Some(started) = &self.fade
-            && started.elapsed() >= FADE_SPAN
-        {
-            self.fade = None;
-            cx.notify();
-        }
         let page = self.page(window, cx, panel_width);
-        let page = match &self.fade {
-            Some(started) => {
-                let elapsed = started.elapsed();
-                if elapsed < FADE_SPAN {
-                    window.request_animation_frame();
-                }
-                let progress =
-                    ease_out_expo((elapsed.as_secs_f32() / FADE_SPAN.as_secs_f32()).clamp(0., 1.));
-                div().opacity(progress).child(page).into_any_element()
-            }
-            None => page,
+        // The startup's handover dissolves the page in as the splash gives way, on gpui's
+        // own animation clock so the dissolve is felt rather than guessed at; the walks
+        // between pages slide, and this fade is only for that handover.
+        let page = if self.faded {
+            page.with_animation(
+                "startup-fade",
+                Animation::new(FADE_SPAN).with_easing(css_ease),
+                |page, delta| {
+                    return div()
+                        .opacity(delta.clamp(0., 1.))
+                        .child(page)
+                        .into_any_element();
+                },
+            )
+            .into_any_element()
+        } else {
+            page
         };
         return match full {
             // The sign-in and the splash wear the whole window, the way the design lays
