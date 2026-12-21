@@ -546,6 +546,9 @@ impl Render for RootView {
                 Animation::new(FADE_SPAN).with_easing(css_ease),
                 |page, delta| {
                     return div()
+                        // The wrapper wears the whole of its host, or the page's own
+                        // full size would resolve against a box shrunk to its content.
+                        .size_full()
                         .opacity(delta.clamp(0., 1.))
                         .child(page)
                         .into_any_element();
