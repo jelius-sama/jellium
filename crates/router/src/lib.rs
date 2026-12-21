@@ -95,9 +95,8 @@ impl Navigation {
     }
 
     /// Replaces the current destination without leaving the old one in the history, so Back
-    /// and Forward do not revisit a page that was only ever a stand-in. The sign-in flow has
-    /// no call for it yet; the mechanism keeps it for the drill-in pages to come.
-    #[allow(dead_code)]
+    /// and Forward do not revisit a page that was only ever a stand-in. The sign-in flow
+    /// takes it, so a sign-in the app has outgrown never sits in the trail to walk back to.
     pub fn replace(&mut self, destination: Destination, cx: &mut Context<Self>) {
         if self.current() == destination {
             return;
@@ -134,7 +133,6 @@ pub fn navigate(destination: Destination, cx: &mut App) {
 }
 
 /// Replaces the current destination so Back and Forward do not revisit it.
-#[allow(dead_code)]
 pub fn replace(destination: Destination, cx: &mut App) {
     trail(cx).update(cx, |navigation, cx| navigation.replace(destination, cx));
 }

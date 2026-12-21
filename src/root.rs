@@ -197,7 +197,7 @@ impl RootView {
                     })
                     .detach();
                 this.set_session(Some(session.clone()), cx);
-                router::navigate(Destination::Home, cx);
+                router::replace(Destination::Home, cx);
             }
         }
     }
@@ -271,7 +271,7 @@ impl RootView {
                 match verified {
                     Ok(()) => {
                         this.set_session(Some(session.clone()), cx);
-                        router::navigate(Destination::Home, cx);
+                        router::replace(Destination::Home, cx);
                     }
                     Err(err) => {
                         if let JellyfinError::Status(status) = &err
