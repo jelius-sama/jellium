@@ -50,7 +50,9 @@ pub fn search_scope(destination: &Destination) -> Option<&'static str> {
 /// leave out entirely. The fold and the refresh ask the shell, the trail walks itself, and
 /// the pill walks the navigation to the page that searches.
 pub struct TopBarView {
-    sidebar_open: bool,
+    /// Whether the walk's sidebar is shown: the folded rail on the wide window, the open
+    /// sheet on the narrow one, which the fold entry marks.
+    shown: bool,
     /// The library the pill searches in, held for the fade out while the walk leaves a page
     /// that carries one.
     label: Option<&'static str>,
@@ -60,9 +62,9 @@ pub struct TopBarView {
 }
 
 impl TopBarView {
-    pub fn new(sidebar_open: bool, pill: bool) -> Self {
+    pub fn new(shown: bool, pill: bool) -> Self {
         return Self {
-            sidebar_open,
+            shown,
             label: None,
             pill: Sprung::at(f32::from(pill)),
         };
@@ -121,12 +123,12 @@ impl Render for TopBarView {
             .flex_none()
             .child(Self::icon_button(
                 "top-bar-fold",
-                match self.sidebar_open {
+                match self.shown {
                     true => "icons/panel-left-close.svg",
                     false => "icons/panel-left-open.svg",
                 },
                 "Toggle sidebar",
-                match self.sidebar_open {
+                match self.shown {
                     true => theme.primary,
                     false => theme.muted_foreground,
                 },
