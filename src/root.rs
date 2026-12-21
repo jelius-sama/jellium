@@ -104,7 +104,9 @@ impl RootView {
             session: None,
             opacity,
         };
-        this.show(&navigation.read(cx).current(), Direction::InPlace, cx);
+        // The trail opens on the sign-in, but putting its page on show at birth would walk
+        // the splash out over a frame: the splash wears until the startup's check answers,
+        // and the fade carries the page the session earned from there.
         this.watch_opacity(cx);
         this.restore_session(cx);
         return this;
