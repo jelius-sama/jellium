@@ -19,9 +19,6 @@ use views::sidebar::SidebarView;
 
 /// The gutter the design leaves between the window's edges and the panel, in pixels.
 const PANEL_MARGIN: f32 = 8.0;
-/// The room a page without a search pill leaves above the sidebar for the bar floating
-/// over it, in pixels: the bar's own height.
-const BAR_FLOAT_OFFSET: f32 = 48.0;
 
 /// Which page the window shows. The navigation owns which one exists; the root holds the
 /// session the pages hand over and follows the trail.
@@ -371,12 +368,13 @@ impl Render for RootView {
             // leaves the panel the gutter's worth at its left edge.
             _ => {
                 let floating = search_scope(&destination).is_none();
-                let folded = !self.sidebar_open;
-                let sidebar = self.sidebar.as_ref().map(|sidebar| {
-                    div()
-                        .when(floating, |this| this.pt(px(BAR_FLOAT_OFFSET)))
-                        .child(sidebar.clone())
-                });
+                // A folded sidebar leaves the walk entirely, the way the design hides it,
+                // and the panel takes the gutter at its left edge in its place.
+                let sidebar = self
+                    .sidebar
+                    .as_ref()
+                    .filter(|_| self.sidebar_open)
+                    .cloned();
                 div()
                     .relative()
                     .flex()
@@ -400,7 +398,7 @@ impl Render for RootView {
                                     } else {
                                         px(0.)
                                     })
-                                    .ml(if folded {
+                                    .ml(if !self.sidebar_open {
                                         px(PANEL_MARGIN)
                                     } else {
                                         px(0.)
