@@ -10,7 +10,7 @@ use gpui::{
 use crate::chrome::top_bar::search_scope;
 use jellyfin::Session;
 use router::Destination;
-use ui::{ActiveTheme as _, Button, Label, Text};
+use ui::{ActiveTheme as _, Button, Label, Sprung, Springs, Text};
 
 /// The geometry the design gives the sidebar, in pixels: its width and padding, the gap
 /// between its rows, the room an entry leaves around its icon and name, the room a section
@@ -94,11 +94,26 @@ const SETTINGS: Entry = Entry {
 /// draw time, and an entry's press walks the navigation itself.
 pub struct SidebarView {
     session: Session,
+    open: bool,
+    /// The width the fold springs between, resting at the design's width or at nothing.
+    width: Sprung,
 }
 
 impl SidebarView {
     pub fn new(session: Session) -> Self {
-        return Self { session };
+        return Self {
+            session,
+            open: true,
+            width: Sprung::at(SIDEBAR_WIDTH),
+        };
+    }
+
+    /// Folds or unfolds the sidebar, the shell asking when the bar's fold entry is pressed.
+    pub fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.open != open {
+            self.open = open;
+            cx.notify();
+        }
     }
 
     /// One walking entry: its icon, its name, and the fill and colors of the page it marks
@@ -224,14 +239,25 @@ impl SidebarView {
 }
 
 impl Render for SidebarView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let current = router::trail(cx).read(cx).current();
         // The pages that carry no search pill float the bar over the sidebar, so the
         // sidebar reads the page on show to leave room above itself for it.
         let floating = search_scope(&current).is_none();
         let theme = cx.theme();
+        // The fold springs the width between the design's and nothing, so the walk narrows
+        // away with the springs rather than cutting; a desktop that asks for stillness gets
+        // the fold at once.
+        let target = if self.open { SIDEBAR_WIDTH } else { 0. };
+        let width = if cx.reduce_motion() {
+            self.width.jump(target);
+            target
+        } else {
+            self.width.follow(target, Springs::RESPONSIVE, 0.5, window, cx)
+        };
         return div()
-            .w(px(SIDEBAR_WIDTH))
+            .w(px(width))
+            .overflow_hidden()
             .flex()
             .flex_col()
             .gap(px(SIDEBAR_GAP))
