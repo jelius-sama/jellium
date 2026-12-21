@@ -4,12 +4,12 @@
  */
 
 use gpui::{
-    App, Context, FontWeight, IntoElement, Render, Window, div, prelude::*, px, svg,
+    App, Context, FontWeight, Hsla, IntoElement, Render, Window, div, prelude::*, px, svg,
 };
 
 use jellyfin::Session;
-use router::{Destination, Link};
-use ui::{ActiveTheme as _, Label, Text};
+use router::Destination;
+use ui::{ActiveTheme as _, Button, Label, Text};
 
 /// The geometry the design gives the sidebar, in pixels: its width and padding, the gap
 /// between its rows, the room an entry leaves around its icon and name, the room a section
@@ -19,15 +19,14 @@ const SIDEBAR_PAD_TOP: f32 = 6.0;
 const SIDEBAR_PAD_SIDE: f32 = 10.0;
 const SIDEBAR_PAD_BOTTOM: f32 = 12.0;
 const SIDEBAR_GAP: f32 = 2.0;
-const ENTRY_PAD_X: f32 = 10.0;
-const ENTRY_PAD_Y: f32 = 9.0;
-const ENTRY_GAP: f32 = 12.0;
 const ENTRY_ICON: f32 = 18.0;
 const SECTION_TOP: f32 = 18.0;
 const SECTION_BOTTOM: f32 = 6.0;
 const ACCOUNT_PAD_Y: f32 = 8.0;
 const ACCOUNT_GAP: f32 = 10.0;
 const AVATAR_SIDE: f32 = 30.0;
+/// The height an entry stands at, the room the design's padding leaves around its row.
+const ENTRY_HEIGHT: f32 = 38.0;
 
 /// One entry in the sidebar's walking lists: where it leads, the icon drawn before its name,
 /// and the name.
@@ -92,21 +91,34 @@ impl SidebarView {
     }
 
     /// One walking entry: its icon, its name, and the fill and colors of the page it marks
-    /// as open.
+    /// as open. The entry is a button of the design system, so it wears the hover and press
+    /// springs every other button in the app wears; the icon carries the open page's color
+    /// as its leading slot, and the name takes the tint.
     fn entry(&self, entry: &Entry, current: &Destination, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let on = entry.destination == *current;
-        return div()
-            .id(format!("sidebar-entry-{}", entry.label))
-            .link(entry.destination.clone())
-            .flex()
-            .items_center()
-            .gap(px(ENTRY_GAP))
-            .px(px(ENTRY_PAD_X))
-            .py(px(ENTRY_PAD_Y))
-            .rounded(theme.radius)
-            .when(on, |this| this.bg(theme.secondary))
-            .child(
+        return Button::new(format!("sidebar-entry-{}", entry.label))
+            .ghost()
+            .fill(
+                match on {
+                    true => theme.secondary,
+                    false => Hsla::transparent_black(),
+                },
+                theme.secondary_hover,
+            )
+            .w_full()
+            .h(px(ENTRY_HEIGHT))
+            .tint(match on {
+                true => theme.foreground,
+                false => theme.muted_foreground,
+            })
+            .on_click({
+                let destination = entry.destination.clone();
+                move |_, _, cx| {
+                    router::navigate(destination.clone(), cx);
+                }
+            })
+            .leading(
                 svg()
                     .path(icons::path(entry.icon))
                     .size(px(ENTRY_ICON))
@@ -116,12 +128,7 @@ impl SidebarView {
                         false => theme.muted_foreground,
                     }),
             )
-            .child(
-                Label::new(entry.label).text_color(match on {
-                    true => theme.foreground,
-                    false => theme.muted_foreground,
-                }),
-            );
+            .label(entry.label);
     }
 
     /// The label of a section, muted and small above its entries.
@@ -135,9 +142,11 @@ impl SidebarView {
             .pb(px(SECTION_BOTTOM));
     }
 
-    /// The account row at the foot: the avatar, the name, and the server under it.
+    /// The account row at the foot, a button like the entries above: the avatar, the name
+    /// and the server under it ride in its leading slot, the whole row's stack.
     fn account(&self, current: &Destination, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
+        let on = *current == Destination::Account;
         let initial = self
             .session
             .username
@@ -145,38 +154,54 @@ impl SidebarView {
             .next()
             .map(|character| character.to_uppercase().to_string())
             .unwrap_or_default();
-        return div()
-            .id("sidebar-account")
-            .link(Destination::Account)
-            .flex()
-            .items_center()
-            .gap(px(ACCOUNT_GAP))
-            .px(px(ENTRY_PAD_X))
-            .py(px(ACCOUNT_PAD_Y))
-            .rounded(theme.radius)
-            .when(*current == Destination::Account, |this| this.bg(theme.secondary))
-            .child(
+        return Button::new("sidebar-account")
+            .ghost()
+            .fill(
+                match on {
+                    true => theme.secondary,
+                    false => Hsla::transparent_black(),
+                },
+                theme.secondary_hover,
+            )
+            .w_full()
+            .on_click(|_, _, cx| {
+                router::navigate(Destination::Account, cx);
+            })
+            .leading(
                 div()
-                    .size(px(AVATAR_SIDE))
-                    .rounded(px(AVATAR_SIDE / 2.))
-                    .bg(theme.primary)
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(theme.primary_foreground)
-                    .child(initial),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .child(Label::new(self.session.username.clone()).text_color(theme.foreground))
+                    .gap(px(ACCOUNT_GAP))
+                    .py(px(ACCOUNT_PAD_Y))
                     .child(
-                        Label::new(self.session.server.clone())
-                            .text_size(theme.text(Text::Small))
-                            .text_color(theme.muted_foreground),
+                        div()
+                            .size(px(AVATAR_SIDE))
+                            .rounded(px(AVATAR_SIDE / 2.))
+                            .bg(theme.primary)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.primary_foreground)
+                            .child(initial),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .child(
+                                Label::new(self.session.username.clone())
+                                    .text_color(match on {
+                                        true => theme.foreground,
+                                        false => theme.muted_foreground,
+                                    }),
+                            )
+                            .child(
+                                Label::new(self.session.server.clone())
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            ),
                     ),
             );
     }
