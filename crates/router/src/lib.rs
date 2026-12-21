@@ -34,9 +34,23 @@ pub enum Destination {
     Account,
 }
 
+/// Which way the trail walked to reach a page: pushing a new one on, returning to one the
+/// trail holds, or replacing the one the cursor rests on in place. The shell slides the
+/// pages the way the walk reads, so it asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Forward,
+    Back,
+    InPlace,
+}
+
 /// What the navigation tells the shell on show.
 pub enum NavigationEvent {
-    Moved(Destination),
+    /// The navigation moved to a page, and which way it walked.
+    Moved {
+        destination: Destination,
+        direction: Direction,
+    },
 }
 
 /// The pages the app has shown, newest last, with a cursor that walks back and forward
@@ -73,9 +87,10 @@ impl Navigation {
             return;
         }
         self.trail.truncate(self.at + 1);
-        self.trail.push(destination);
+        self.trail.push(destination.clone());
         self.at = self.trail.len() - 1;
-        self.arrive(cx);
+        // Walking to a new page pushes it on, the way a walk forward reads.
+        self.arrive(destination, Direction::Forward, cx);
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
@@ -83,7 +98,7 @@ impl Navigation {
             return;
         }
         self.at -= 1;
-        self.arrive(cx);
+        self.arrive(self.trail[self.at].clone(), Direction::Back, cx);
     }
 
     pub fn forward(&mut self, cx: &mut Context<Self>) {
@@ -91,7 +106,7 @@ impl Navigation {
             return;
         }
         self.at += 1;
-        self.arrive(cx);
+        self.arrive(self.trail[self.at].clone(), Direction::Forward, cx);
     }
 
     /// Replaces the current destination without leaving the old one in the history, so Back
@@ -101,12 +116,15 @@ impl Navigation {
         if self.current() == destination {
             return;
         }
-        self.trail[self.at] = destination;
-        self.arrive(cx);
+        self.trail[self.at] = destination.clone();
+        self.arrive(destination, Direction::InPlace, cx);
     }
 
-    fn arrive(&mut self, cx: &mut Context<Self>) {
-        cx.emit(NavigationEvent::Moved(self.current()));
+    fn arrive(&mut self, destination: Destination, direction: Direction, cx: &mut Context<Self>) {
+        cx.emit(NavigationEvent::Moved {
+            destination,
+            direction,
+        });
         cx.notify();
     }
 }
