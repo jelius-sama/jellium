@@ -90,7 +90,7 @@ impl RootView {
         let navigation = router::trail(cx);
         cx.subscribe(&navigation, Self::on_navigation).detach();
         let top_bar = Self::open_top_bar(true, cx);
-        let mut this = Self {
+        let this = Self {
             screen: Screen::Splash(Self::open_splash(cx)),
             fade: None,
             loading: None,
