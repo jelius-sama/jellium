@@ -70,6 +70,9 @@ pub struct Toast {
     pub action: Option<ToastAction>,
     /// The quiet button beside the action, such as Cancel.
     pub cancel: Option<ToastAction>,
+    /// Whether the toast stands until it is discarded rather than carrying the clock that
+    /// takes it away, for a toast whose own work ends it.
+    pub persist: bool,
 }
 
 impl Toast {
@@ -83,7 +86,15 @@ impl Toast {
             name: None,
             action: None,
             cancel: None,
+            persist: false,
         };
+    }
+
+    /// Keeps the toast standing until it is discarded, without the clock that takes the
+    /// others away, for a toast whose own work ends it.
+    pub fn persist(mut self) -> Self {
+        self.persist = true;
+        return self;
     }
 
     /// Fills the message's bold segment.
@@ -171,18 +182,25 @@ impl Toasts {
         Self::post(Toast::new(kind, message).detail(detail), cx);
     }
 
-    /// Shows a toast, whatever it carries. Every call shows a new card, so the same toast
-    /// may pile up more than once.
-    pub fn post(mut toast: Toast, cx: &mut App) {
+    /// Shows a toast, whatever it carries, and hands back the id it stands under so the
+    /// poster can take it away again. Every call shows a new card, so the same toast may
+    /// pile up more than once.
+    pub fn post(mut toast: Toast, cx: &mut App) -> usize {
         let toasts = Self::entity(cx);
-        toasts.update(cx, |this, cx| {
+        let id = toasts.update(cx, |this, cx| {
             let id = this.next;
             this.next += 1;
             toast.id = id;
+            let persist = toast.persist;
             this.shown.push(toast);
-            this.arm(id, cx);
+            // A persisting toast stands until discarded; the others carry the clock.
+            if !persist {
+                this.arm(id, cx);
+            }
             cx.notify();
+            return id;
         });
+        return id;
     }
 
     /// Takes toast `id` away from outside the stack, which its close button and a swipe do.
@@ -222,7 +240,12 @@ impl Toasts {
         match paused {
             true => self.clocks.clear(),
             false => {
-                let ids: Vec<usize> = self.shown.iter().map(|toast| toast.id).collect();
+                let ids: Vec<usize> = self
+                    .shown
+                    .iter()
+                    .filter(|toast| !toast.persist)
+                    .map(|toast| toast.id)
+                    .collect();
                 for id in ids {
                     self.arm(id, cx);
                 }

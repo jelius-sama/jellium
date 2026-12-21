@@ -3,10 +3,16 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
-use gpui::{AnyElement, AnyView, Context, Entity, Hsla, Render, Window, div, prelude::*, px};
+use std::time::Duration;
+
+use gpui::{
+    Animation, AnimationExt as _, AnyElement, AnyView, Context, Entity, Hsla, Render, Window, div,
+    prelude::*, px,
+};
 
 use router::Direction;
-use ui::{Springs, Sprung};
+use state::toast::{Kind, Toast, Toasts};
+use ui::{Springs, Sprung, css_ease};
 use views::sidebar::SIDEBAR_WIDTH;
 
 use crate::config::TARGET_OPACITY;
@@ -20,13 +26,20 @@ use views::home::{HomeEvent, HomeView};
 use views::login::{LoginEvent, LoginView};
 use views::placeholder::PlaceholderView;
 use views::sidebar::SidebarView;
+use views::splash::SplashView;
 
 /// The gutter the design leaves between the window's edges and the panel, in pixels.
 const PANEL_MARGIN: f32 = 8.0;
 
+/// The span the startup's handover dissolves the page in over, in milliseconds: the splash
+/// gives way and the page the session earned arrives under it. Long enough to be felt as a
+/// dissolve rather than read as a pop.
+const FADE_SPAN: Duration = Duration::from_millis(350);
+
 /// Which page the window shows. The navigation owns which one exists; the root holds the
 /// session the pages hand over and follows the trail.
 enum Screen {
+    Splash(Entity<SplashView>),
     Login(Entity<LoginView>),
     Home(Entity<HomeView>),
     Placeholder(Entity<PlaceholderView>),
@@ -36,6 +49,7 @@ impl Screen {
     /// The page as an element, for the shell to place and a swap to carry out.
     fn view(self) -> AnyView {
         match self {
+            Screen::Splash(splash) => splash.into(),
             Screen::Login(login) => login.into(),
             Screen::Home(home) => home.into(),
             Screen::Placeholder(placeholder) => placeholder.into(),
@@ -62,6 +76,10 @@ pub struct RootView {
     /// The share of the walk the bar's modes are: 0 with the body run under the bar, 1 with
     /// the body run up to the window's top, sprung between the two as the walk crosses.
     shell: Sprung,
+    /// Whether the startup's handover dissolves the page in, set when the check answers.
+    faded: bool,
+    /// The loading toast the startup's check raises, taken away when the check answers.
+    loading: Option<usize>,
     top_bar: Entity<TopBarView>,
     sidebar: Option<Entity<SidebarView>>,
     sidebar_open: bool,
@@ -76,8 +94,10 @@ impl RootView {
         let navigation = router::trail(cx);
         cx.subscribe(&navigation, Self::on_navigation).detach();
         let top_bar = Self::open_top_bar(true, cx);
-        let mut this = Self {
-            screen: Screen::Login(Self::open_login(cx)),
+        let this = Self {
+            screen: Screen::Splash(Self::open_splash(cx)),
+            faded: false,
+            loading: None,
             swap: None,
             fold: Sprung::at(SIDEBAR_WIDTH),
             shell: Sprung::at(0.),
@@ -88,7 +108,9 @@ impl RootView {
             session: None,
             opacity,
         };
-        this.show(&navigation.read(cx).current(), Direction::InPlace, cx);
+        // The trail opens on the sign-in, but putting its page on show at birth would walk
+        // the splash out over a frame: the splash wears until the startup's check answers,
+        // and the fade carries the page the session earned from there.
         this.watch_opacity(cx);
         this.restore_session(cx);
         return this;
@@ -160,6 +182,12 @@ impl RootView {
         }
     }
 
+    /// Builds the splash the startup wears while its check runs.
+    fn open_splash(cx: &mut Context<Self>) -> Entity<SplashView> {
+        let splash = cx.new(|_| return SplashView::new());
+        return splash;
+    }
+
     /// Builds the login page and signs the root up for its sign-ins.
     fn open_login(cx: &mut Context<Self>) -> Entity<LoginView> {
         let login = cx.new(|cx| return LoginView::new(cx));
@@ -213,6 +241,7 @@ impl RootView {
     fn page(&mut self, window: &mut Window, cx: &mut Context<Self>, width: f32) -> AnyElement {
         let arriving = |screen: &Screen| -> AnyView {
             return match screen {
+                Screen::Splash(splash) => splash.clone().into(),
                 Screen::Login(login) => login.clone().into(),
                 Screen::Home(home) => home.clone().into(),
                 Screen::Placeholder(placeholder) => placeholder.clone().into(),
@@ -366,8 +395,19 @@ impl RootView {
                 .await;
             let session = match kept {
                 Some(session) => session,
-                None => return,
+                None => {
+                    let _ = this.update(cx, |this, cx| this.finish_restore(None, None, cx));
+                    return;
+                }
             };
+            // The check runs on its own task, and the loading toast stands up while it
+            // runs and goes away when it answers.
+            let _ = this.update(cx, |this, cx| {
+                this.loading = Some(Toasts::post(
+                    Toast::new(Kind::Info, "Checking your session").persist(),
+                    cx,
+                ));
+            });
             let check = session.clone();
             let verified = cx
                 .background_executor()
@@ -377,10 +417,7 @@ impl RootView {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 match verified {
-                    Ok(()) => {
-                        this.set_session(Some(session.clone()), cx);
-                        router::replace(Destination::Home, cx);
-                    }
+                    Ok(()) => this.finish_restore(Some(session), None, cx),
                     Err(err) => {
                         if let JellyfinError::Status(status) = &err
                             && matches!(status.as_u16(), 401 | 403)
@@ -394,20 +431,47 @@ impl RootView {
                                 })
                                 .detach();
                         }
-                        match &this.screen {
-                            Screen::Login(login) => {
-                                login.update(cx, |login, cx| {
-                                    login.prefill(&session.server, &session.username, cx);
-                                });
-                            }
-                            Screen::Home(_) | Screen::Placeholder(_) => {}
-                        }
+                        this.finish_restore(None, Some(session), cx);
                     }
                 }
-                cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Ends the startup's check: the loading toast, if one ran, goes with the splash, and
+    /// the page the session earned comes in under a fade rather than a walk — a walk there
+    /// would read as a navigation rather than a startup. The trail follows the session, so
+    /// Back never leads to a sign-in the app has outgrown.
+    fn finish_restore(
+        &mut self,
+        accepted: Option<Session>,
+        kept: Option<Session>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(loading) = self.loading.take() {
+            Toasts::discard(loading, cx);
+        }
+        if !cx.reduce_motion() {
+            self.faded = true;
+        }
+        match accepted {
+            Some(session) => {
+                self.screen = Screen::Home(Self::open_home(&session, cx));
+                self.set_session(Some(session), cx);
+                router::replace(Destination::Home, cx);
+            }
+            None => {
+                let login = Self::open_login(cx);
+                if let Some(kept) = &kept {
+                    login.update(cx, |login, cx| {
+                        login.prefill(&kept.server, &kept.username, cx);
+                    });
+                }
+                self.screen = Screen::Login(login);
+            }
+        }
+        cx.notify();
     }
 
     /// Keeps the window background in step with Hyprland's own window opacity, which the
@@ -449,7 +513,8 @@ impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
         let destination = router::trail(cx).read(cx).current();
-        let login = matches!(self.screen, Screen::Login(_));
+        // The sign-in and the splash wear the whole window; the rest walk in the shell.
+        let full = matches!(self.screen, Screen::Login(_) | Screen::Splash(_));
         // A slide travels the width the page itself wears: the whole window on the sign-in,
         // and the panel's own where the margins and the sidebar's fold leave it less, the
         // gutter at the panel's left easing out with the fold itself.
@@ -463,7 +528,7 @@ impl Render for RootView {
         } else {
             self.fold.follow(target, Springs::RESPONSIVE, 0.5, window, cx)
         };
-        let panel_width = if login {
+        let panel_width = if full {
             width
         } else {
             width
@@ -472,8 +537,30 @@ impl Render for RootView {
                 - PANEL_MARGIN * (1. - fold_width / SIDEBAR_WIDTH)
         };
         let page = self.page(window, cx, panel_width);
-        return match login {
-            // The sign-in wears the whole window, the way the design lays it out.
+        // The startup's handover dissolves the page in as the splash gives way, on gpui's
+        // own animation clock so the dissolve is felt rather than guessed at; the walks
+        // between pages slide, and this fade is only for that handover.
+        let page = if self.faded {
+            page.with_animation(
+                "startup-fade",
+                Animation::new(FADE_SPAN).with_easing(css_ease),
+                |page, delta| {
+                    return div()
+                        // The wrapper wears the whole of its host, or the page's own
+                        // full size would resolve against a box shrunk to its content.
+                        .size_full()
+                        .opacity(delta.clamp(0., 1.))
+                        .child(page)
+                        .into_any_element();
+                },
+            )
+            .into_any_element()
+        } else {
+            page
+        };
+        return match full {
+            // The sign-in and the splash wear the whole window, the way the design lays
+            // the sign-in out.
             true => div()
                 .relative()
                 .flex()
