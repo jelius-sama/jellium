@@ -1,3 +1,8 @@
+<!--
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+-->
+
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 96" width="360" height="96">
   <defs>
     <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
@@ -13,13 +18,11 @@
     <path id="play-shape" d="M 196 182 Q 196 154 220 168 L 344 242 Q 368 256 344 270 L 220 344 Q 196 358 196 330 Z" />
   </defs>
 
-  
   <g transform="translate(0, 12) scale(0.140625)">
     <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#bg)" />
     <use href="#play-shape" transform="translate(-36, 0)" fill="#cba6f7" fill-opacity="0.22" />
     <use href="#play-shape" transform="translate(18, 0)" fill="url(#mauve)" />
   </g>
 
-  
-  <text x="92" y="73" fill="#cdd6f4" font-family="Inter, &#39;SF Pro Display&#39;, &#39;Segoe UI&#39;, system-ui, sans-serif" font-size="72" font-weight="700" letter-spacing="-2">Jellium</text>
+  <text x="92" y="73" fill="#cdd6f4" font-family="Inter" font-size="72" font-weight="700" letter-spacing="-2">Jellium</text>
 </svg>

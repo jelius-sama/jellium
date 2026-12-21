@@ -92,3 +92,5 @@ version — the full text is in [LICENSE](LICENSE).
 The icons in `assets/icons` come from the
 [Solar icon set](https://github.com/480-Design/Solar-Icon-Set) by
 480 Design (CC BY 4.0).
+
+Project logos and names are trademarks of Jelius Basumatary <personal@jelius.dev>; see [`TRADEMARKS.md`](./TRADEMARKS.md) for usage rules in forks and derivative works.
