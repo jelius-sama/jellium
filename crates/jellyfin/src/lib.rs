@@ -15,11 +15,13 @@
 
 mod auth;
 mod client;
+mod library;
 mod wire;
 
 use std::fmt;
 
 pub use client::{Session, sign_in, verify_session};
+pub use library::{Item, Kind, cover, recent, resume};
 
 /// What can go wrong while talking to a Jellyfin server, as words the login page can show.
 #[derive(Debug)]

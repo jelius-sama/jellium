@@ -1,0 +1,380 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+ */
+
+use std::time::Duration;
+
+use reqwest::header::AUTHORIZATION;
+use serde::Deserialize;
+
+use crate::JellyfinError;
+use crate::auth;
+use crate::client::{self, Session};
+
+/// How long a whole library read may take, so a slow server cannot hold a page open forever.
+const LIBRARY_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// What a library item is, as far as the views care: the home page names its rows by it and
+/// captions its cards by it, and nothing yet needs the server's whole list of types.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Movie,
+    Series,
+    Episode,
+    /// Anything else the server answers with, which the views draw without a special case.
+    Other,
+}
+
+/// One library item as the home page reads it: the name and kind its cards carry, the year
+/// and genres its hero names beside it, the run and the stopped position its progress bars
+/// measure, and the cover tag its picture is asked by.
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub id: String,
+    pub name: String,
+    pub kind: Kind,
+    pub year: Option<u32>,
+    pub genres: Vec<String>,
+    pub runtime: Option<Duration>,
+    /// Where playback stopped, for an item started and not finished.
+    pub position: Option<Duration>,
+    /// The series an episode belongs to, and the numbers that place it in it.
+    pub series: Option<String>,
+    pub season: Option<u32>,
+    pub episode: Option<u32>,
+    /// How many children a series carries, which for a series are its seasons.
+    pub children: u32,
+    /// The tag of the item's primary picture, when the server carries one.
+    pub cover: Option<String>,
+}
+
+impl Item {
+    /// How far into the item playback has gone, as a share of its run, or none when either
+    /// the run or the stopped position is unknown.
+    pub fn progress(&self) -> Option<f32> {
+        let total = self.runtime?.as_nanos();
+        if total == 0 {
+            return None;
+        }
+        let played = self.position?.as_nanos();
+        return Some((played as f64 / total as f64).clamp(0., 1.) as f32);
+    }
+
+    /// How much of the item is left to watch, or none when the run or the stopped position
+    /// is unknown.
+    pub fn remaining(&self) -> Option<Duration> {
+        let runtime = self.runtime?;
+        let position = self.position?;
+        return Some(runtime.saturating_sub(position));
+    }
+}
+
+/// The items playback has stopped inside of, newest first: the row the home page calls
+/// Continue watching, hero and cards alike.
+pub fn resume(session: &Session, limit: usize) -> Result<Vec<Item>, JellyfinError> {
+    let limit = limit.to_string();
+    return query_items(
+        session,
+        &[
+            ("Recursive", "true"),
+            ("IncludeItemTypes", "Movie,Episode"),
+            ("Filters", "IsResumable"),
+            ("SortBy", "DatePlayed"),
+            ("SortOrder", "Descending"),
+            ("Fields", "Genres"),
+            ("Limit", limit.as_str()),
+        ],
+    );
+}
+
+/// The newest items the library carries, movies and series together, newest first: the row
+/// the home page calls Recently added.
+pub fn recent(session: &Session, limit: usize) -> Result<Vec<Item>, JellyfinError> {
+    let limit = limit.to_string();
+    return query_items(
+        session,
+        &[
+            ("Recursive", "true"),
+            ("IncludeItemTypes", "Movie,Series"),
+            ("SortBy", "DateCreated"),
+            ("SortOrder", "Descending"),
+            ("Fields", "Genres"),
+            ("Limit", limit.as_str()),
+        ],
+    );
+}
+
+/// The url of an item's primary picture, scaled down to `edge` on its longer side when an
+/// edge is given. Jellyfin serves item pictures without a token, so the url carries nothing
+/// secret and stays the same across launches, which lets every image cache keep it.
+pub fn cover(session: &Session, item: &Item, edge: u32) -> Option<String> {
+    let tag = item.cover.as_ref()?;
+    let mut url = format!(
+        "{}/Items/{}/Images/Primary?tag={}",
+        session.server,
+        auth::escape(&item.id),
+        auth::escape(tag),
+    );
+    if edge > 0 {
+        url.push_str(&format!("&maxWidth={edge}&maxHeight={edge}"));
+    }
+    return Some(url);
+}
+
+/// One round of queries against `/Users/{user}/Items`, answered as the items the query
+/// asked for.
+fn query_items(session: &Session, query: &[(&str, &str)]) -> Result<Vec<Item>, JellyfinError> {
+    let client = match client::http_client(LIBRARY_TIMEOUT) {
+        Ok(client) => client,
+        Err(err) => return Err(err),
+    };
+    let response = client
+        .get(format!(
+            "{}/Users/{}/Items?{}",
+            session.server,
+            session.user_id,
+            query
+                .iter()
+                .map(|(name, value)| format!("{name}={value}"))
+                .collect::<Vec<String>>()
+                .join("&"),
+        ))
+        .header(AUTHORIZATION, client::authorization(session))
+        .send();
+    let response = match response {
+        Ok(response) => response,
+        Err(err) => return Err(JellyfinError::Unreachable(err)),
+    };
+    let status = response.status();
+    if !status.is_success() {
+        return Err(JellyfinError::Status(status));
+    }
+    let answer: ItemsAnswer = match response.json() {
+        Ok(answer) => answer,
+        Err(_) => return Err(JellyfinError::InvalidAnswer("library items")),
+    };
+    return Ok(answer.items.into_iter().filter_map(WireItem::into_item).collect());
+}
+
+/// What `GET /Users/{user}/Items` answers with for a query the server accepts.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct ItemsAnswer {
+    items: Vec<WireItem>,
+}
+
+/// One entry of an Items answer, held as the server words it before [`Item`] is made of it.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct WireItem {
+    id: Option<String>,
+    name: Option<String>,
+    #[serde(rename = "Type")]
+    kind: Option<String>,
+    production_year: Option<i32>,
+    run_time_ticks: Option<u64>,
+    genres: Option<Vec<String>>,
+    series_name: Option<String>,
+    parent_index_number: Option<i32>,
+    index_number: Option<i32>,
+    child_count: Option<i32>,
+    image_tags: Option<WireImageTags>,
+    user_data: Option<WireUserData>,
+}
+
+/// The pictures an item carries by tag, of which only the primary is read so far.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct WireImageTags {
+    primary: Option<String>,
+}
+
+/// What the signed-in user has done with an item: whether it is played and where playback
+/// stopped inside it.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct WireUserData {
+    played: bool,
+    playback_position_ticks: u64,
+}
+
+impl WireItem {
+    /// The item as the views read it, or none when the server left out the name or the id a
+    /// card cannot stand without.
+    fn into_item(item: Self) -> Option<Item> {
+        let id = item.id?;
+        let name = item.name?;
+        if id.is_empty() || name.is_empty() {
+            return None;
+        }
+        let ticks = item
+            .user_data
+            .map(|data| from_ticks(data.playback_position_ticks));
+        return Some(Item {
+            kind: match item.kind.as_deref() {
+                Some("Movie") => Kind::Movie,
+                Some("Series") => Kind::Series,
+                Some("Episode") => Kind::Episode,
+                _ => Kind::Other,
+            },
+            year: item.production_year.filter(|year| *year > 0).map(|year| year as u32),
+            genres: item
+                .genres
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|genre| !genre.trim().is_empty())
+                .collect(),
+            runtime: item.run_time_ticks.map(from_ticks),
+            position: ticks,
+            series: item.series_name.filter(|name| !name.is_empty()),
+            season: item
+                .parent_index_number
+                .filter(|season| *season > 0)
+                .map(|season| season as u32),
+            episode: item
+                .index_number
+                .filter(|episode| *episode > 0)
+                .map(|episode| episode as u32),
+            children: item.child_count.filter(|count| *count > 0).map_or(0, |count| count as u32),
+            cover: item.image_tags.and_then(|tags| tags.primary),
+            id,
+            name,
+        });
+    }
+}
+
+/// Jellyfin counts time in ten-millionth of a second ticks, so a count becomes a duration
+/// by taking its hundredth in nanoseconds.
+fn from_ticks(ticks: u64) -> Duration {
+    return Duration::from_nanos(ticks.saturating_mul(100));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An Items answer as the server words it: a stopped episode and a series with its
+    /// seasons counted.
+    const ANSWER: &str = r#"{
+        "Items": [
+            {
+                "Id": "ep1",
+                "Name": "The Tide Table",
+                "Type": "Episode",
+                "SeriesName": "Harbor Lights",
+                "ParentIndexNumber": 2,
+                "IndexNumber": 4,
+                "RunTimeTicks": 27600000000,
+                "Genres": ["Drama", ""],
+                "ImageTags": { "Primary": "t1" },
+                "UserData": { "Played": false, "PlaybackPositionTicks": 17172000000 }
+            },
+            {
+                "Id": "se1",
+                "Name": "Harbor Lights",
+                "Type": "Series",
+                "ProductionYear": 2024,
+                "ChildCount": 3
+            },
+            { "Id": "", "Name": "nameless" },
+            { "Id": "noName" }
+        ],
+        "TotalRecordCount": 4
+    }"#;
+
+    #[test]
+    fn an_answer_becomes_the_items_the_views_read() {
+        let answer: ItemsAnswer = serde_json::from_str(ANSWER).expect("the sample parses");
+        let items: Vec<Item> = answer.items.into_iter().filter_map(WireItem::into_item).collect();
+        assert_eq!(items.len(), 2, "the nameless entries are dropped");
+
+        let episode = &items[0];
+        assert_eq!(episode.kind, Kind::Episode);
+        assert_eq!(episode.series.as_deref(), Some("Harbor Lights"));
+        assert_eq!((episode.season, episode.episode), (Some(2), Some(4)));
+        assert_eq!(episode.genres, vec!["Drama".to_string()]);
+        assert_eq!(episode.cover.as_deref(), Some("t1"));
+        assert_eq!(episode.runtime, Some(Duration::from_secs(2760)));
+        assert_eq!(
+            episode.position,
+            Some(Duration::from_nanos(1_717_200_000_000))
+        );
+        assert_eq!(
+            episode.remaining(),
+            Some(Duration::from_nanos(1_042_800_000_000))
+        );
+
+        let series = &items[1];
+        assert_eq!(series.kind, Kind::Series);
+        assert_eq!(series.year, Some(2024));
+        assert_eq!(series.children, 3);
+        assert_eq!(series.cover, None);
+        assert_eq!(series.progress(), None);
+    }
+
+    #[test]
+    fn progress_is_the_share_played_and_clamped() {
+        let item = Item {
+            id: "a".into(),
+            name: "A".into(),
+            kind: Kind::Movie,
+            year: None,
+            genres: vec![],
+            runtime: Some(Duration::from_secs(100)),
+            position: Some(Duration::from_secs(25)),
+            series: None,
+            season: None,
+            episode: None,
+            children: 0,
+            cover: None,
+        };
+        assert_eq!(item.progress(), Some(0.25));
+
+        let past = Item {
+            position: Some(Duration::from_secs(150)),
+            ..item.clone()
+        };
+        assert_eq!(past.progress(), Some(1.));
+        assert_eq!(past.remaining(), Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn a_cover_url_carries_the_tag_and_the_edge() {
+        let session = Session {
+            server: "https://jf.example.org".into(),
+            server_name: None,
+            user_id: "u1".into(),
+            username: "jelius".into(),
+            token: "t".into(),
+            device_id: "d".into(),
+        };
+        let item = Item {
+            id: "a b".into(),
+            name: "A".into(),
+            kind: Kind::Movie,
+            year: None,
+            genres: vec![],
+            runtime: None,
+            position: None,
+            series: None,
+            season: None,
+            episode: None,
+            children: 0,
+            cover: Some("t 1".into()),
+        };
+        assert_eq!(
+            cover(&session, &item, 320).as_deref(),
+            Some("https://jf.example.org/Items/a%20b/Images/Primary?tag=t%201&maxWidth=320&maxHeight=320"),
+        );
+        assert_eq!(
+            cover(&session, &item, 0).as_deref(),
+            Some("https://jf.example.org/Items/a%20b/Images/Primary?tag=t%201"),
+        );
+        let bare = Item {
+            cover: None,
+            ..item.clone()
+        };
+        assert_eq!(cover(&session, &bare, 320), None);
+    }
+}
