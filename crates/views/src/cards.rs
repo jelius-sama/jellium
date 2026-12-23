@@ -4,14 +4,18 @@
  */
 
 use gpui::{
-    Context, ElementId, EventEmitter, FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent,
-    Point, Pixels, Render, Window, div, prelude::*, px,
+    App, ClickEvent, Context, ElementId, EventEmitter, FontWeight, Hsla, IntoElement, MouseButton,
+    MouseDownEvent, Point, Pixels, Render, Window, div, prelude::*, px,
 };
 
 use jellyfin::{Item, Kind};
+use router::Destination;
+use state::toast::Toasts;
 use ui::{
     ActiveTheme as _, Artwork, Label, Menu, MenuItem, Pressing as _, PRESS_SCALE_CARD, Text,
 };
+
+use crate::pick;
 
 /// The width of the wide card the design gives the Continue watching rows, and of the poster
 /// of the rows under it; the wide card keeps its sixteen to nine and the poster its two to
@@ -32,6 +36,9 @@ const POSTER_EDGE: u32 = 320;
 
 /// What a card tells the screen holding it.
 pub enum CardEvent {
+    /// The card's left button went down on it, asking the screen to walk to the page the
+    /// item belongs in.
+    Press,
     /// The card's right button went down at this place, asking for its menu there.
     ContextMenu { position: Point<Pixels> },
 }
@@ -46,16 +53,39 @@ pub struct CardView {
     item: Item,
     cover: Option<String>,
     wide: bool,
+    /// The page the card's press walks to: the watch page for what playback left behind, the
+    /// detail page for the newest items.
+    to: Destination,
 }
 
 impl CardView {
-    pub fn new(item: Item, cover: Option<String>, wide: bool) -> Self {
-        return Self { item, cover, wide };
+    pub fn new(item: Item, cover: Option<String>, wide: bool, to: Destination) -> Self {
+        return Self {
+            item,
+            cover,
+            wide,
+            to,
+        };
     }
 
     /// The item the card draws, which the screen reads to build its menu.
     pub fn item(&self) -> &Item {
         return &self.item;
+    }
+
+    /// The page the card's press walks to.
+    pub fn destination(&self) -> &Destination {
+        return &self.to;
+    }
+
+    /// The key the card stands under: the page it walks to and the item, so an item in two
+    /// rows keeps two cards apart.
+    fn key(&self) -> String {
+        let page = match self.to {
+            Destination::Watch => "watch",
+            _ => "detail",
+        };
+        return format!("card-{page}-{}", self.item.id);
     }
 
     fn width(&self) -> f32 {
@@ -113,6 +143,7 @@ impl Render for CardView {
         let width = self.width();
         let height = self.height();
         let card = div()
+            .id(self.key())
             .flex()
             .flex_col()
             .gap_2()
@@ -181,10 +212,13 @@ impl Render for CardView {
                 cx.emit(CardEvent::ContextMenu {
                     position: event.position,
                 });
+            }))
+            .on_click(cx.listener(|_this, _event, _window, cx| {
+                cx.emit(CardEvent::Press);
             }));
         // The press the buttons wear, at the shallower depth the design gives a card.
         return card.pressing(
-            &ElementId::Name(item.id.clone().into()),
+            &ElementId::Name(self.key().into()),
             PRESS_SCALE_CARD,
             window,
             cx,
@@ -193,8 +227,18 @@ impl Render for CardView {
 }
 
 /// Builds the card for an item at its kind's edge, for the screens that lay cards out.
-pub fn card(session: &jellyfin::Session, item: &Item, wide: bool) -> CardView {
-    return CardView::new(item.clone(), jellyfin::cover(session, item, edge_of(wide)), wide);
+pub fn card(
+    session: &jellyfin::Session,
+    item: &Item,
+    wide: bool,
+    to: Destination,
+) -> CardView {
+    return CardView::new(
+        item.clone(),
+        jellyfin::cover(session, item, edge_of(wide)),
+        wide,
+        to,
+    );
 }
 
 /// The edge a card of the kind is asked at.
@@ -205,28 +249,61 @@ fn edge_of(wide: bool) -> u32 {
     };
 }
 
-/// The menu a card's right button opens: the acts the design gives a poster, each waiting on
-/// the feature behind it — playback, favorites, the metadata refresh and the collections — so
-/// for now the menu stands as the design lays it out and its items do nothing.
-// TODO: wire the items to playback, favorites, the metadata refresh and the collections as
-// those reads and views arrive.
-pub fn menu(item: &Item) -> Menu {
+/// The menu a card's right button opens: the acts the design gives a poster. The acts that
+/// walk — play, play from start — stand in with the watch or the detail page for the item;
+/// the acts that ask the server for something say so plainly until the read behind them
+/// exists, and the toast they carry is the one the real act will carry once it is hooked.
+// TODO: hook the favorite, watched, metadata and collection acts to their reads as those
+// arrive; the toast they show is the notice the real act owes the user.
+pub fn menu(item: &Item, to: Destination) -> Menu {
+    let walk = item.clone();
+    let walk_to = to.clone();
+    let playback = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+        pick::set(walk_to.clone(), walk.clone(), cx);
+        router::navigate(walk_to.clone(), cx);
+    };
     let watched = match item.played {
         true => "Mark as unwatched",
         false => "Mark as watched",
     };
     return Menu::new("card-menu")
-        .item(MenuItem::new("card-play", "Play").icon("icons/play.svg"))
-        .item(MenuItem::new("card-play-start", "Play from start").icon("icons/play.svg"))
         .item(
-            MenuItem::new("card-favorite", "Add to favorites").icon("icons/heart.svg"),
+            MenuItem::new("card-play", "Play")
+                .icon("icons/play.svg")
+                .on_click(playback.clone()),
         )
-        .item(MenuItem::new("card-watched", watched).icon("icons/circle-check.svg"))
+        .item(
+            MenuItem::new("card-play-start", "Play from start")
+                .icon("icons/play.svg")
+                .on_click(playback),
+        )
+        .item(
+            MenuItem::new("card-favorite", "Add to favorites")
+                .icon("icons/heart.svg")
+                .on_click(unhooked("Adding to favorites is not hooked yet.")),
+        )
+        .item(
+            MenuItem::new("card-watched", watched)
+                .icon("icons/circle-check.svg")
+                .on_click(unhooked("Marking an item as watched is not hooked yet.")),
+        )
         .item(MenuItem::separator("card-separator"))
         .item(
-            MenuItem::new("card-refresh", "Refresh metadata").icon("icons/refresh-cw.svg"),
+            MenuItem::new("card-refresh", "Refresh metadata")
+                .icon("icons/refresh-cw.svg")
+                .on_click(unhooked("Refreshing metadata is not hooked yet.")),
         )
         .item(
-            MenuItem::new("card-collection", "Add to collection").icon("icons/list-plus.svg"),
+            MenuItem::new("card-collection", "Add to collection")
+                .icon("icons/list-plus.svg")
+                .on_click(unhooked("Adding to a collection is not hooked yet.")),
         );
+}
+
+/// One of the menu's handlers for an act whose read does not exist yet: it says so, in the
+/// words the real act will carry once it is hooked.
+fn unhooked(what: &'static str) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+        Toasts::show(state::toast::Kind::Info, what, cx);
+    }
 }

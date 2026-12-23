@@ -4,20 +4,22 @@
  */
 
 use gpui::{
-    AnyElement, Context, ElementId, FontWeight, Hsla, IntoElement, Pixels, Point, Render, Window,
-    div, prelude::*, px,
+    AnyElement, Context, FontWeight, Hsla, IntoElement, Pixels, Point, Render, Window, div,
+    prelude::*, px, svg,
 };
 
 use jellyfin::{Item, Session};
+use router::Destination;
 use ui::{
-    ActiveTheme as _, Button, CoverPalette, Label, Menu, Popup, RailScroll, Scroller, Scrollbar,
-    Skeleton, Text,
+    ActiveTheme as _, Button, CoverPalette, Label, Menu, Popup, Scroller, Scrollbar, Skeleton,
+    Text,
 };
 
 use crate::cards::{
     self, POSTER_HEIGHT, POSTER_WIDTH, WIDE_HEIGHT, WIDE_WIDTH, CardEvent, CardView,
 };
 use crate::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
+use crate::pick;
 
 /// The room the design leaves around the page's columns, in pixels.
 const PANEL_PAD: f32 = 32.0;
@@ -117,11 +119,15 @@ impl HomeView {
                 let session = &this.session;
                 this.resume_cards = resume
                     .iter()
-                    .map(|item| Self::open_card(session, item, false, cx))
+                    .map(|item| {
+                        Self::open_card(session, item, true, Destination::Watch, cx)
+                    })
                     .collect();
                 this.recent_cards = recent
                     .iter()
-                    .map(|item| Self::open_card(session, item, true, cx))
+                    .map(|item| {
+                        Self::open_card(session, item, false, Destination::Detail, cx)
+                    })
                     .collect();
                 this.sample_tint(cx);
                 this.load = Load::Ready { resume, recent };
@@ -131,15 +137,16 @@ impl HomeView {
         .detach();
     }
 
-    /// Builds one card of a row and signs the page up for the menu its right button asks
-    /// for.
+    /// Builds one card of a row and signs the page up for the menu and the walk its right
+    /// button and press ask for.
     fn open_card(
         session: &Session,
         item: &Item,
         wide: bool,
+        to: Destination,
         cx: &mut Context<Self>,
     ) -> gpui::Entity<CardView> {
-        let card = cx.new(|_| return cards::card(session, item, wide));
+        let card = cx.new(|_| return cards::card(session, item, wide, to));
         cx.subscribe(&card, Self::on_card_event).detach();
         return card;
     }
@@ -151,9 +158,16 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) {
         match event {
-            CardEvent::ContextMenu { position } => {
+            CardEvent::Press => {
                 let item = card.read(cx).item().clone();
-                this.menu = Some((cards::menu(&item), *position));
+                let to = card.read(cx).destination().clone();
+                pick::set(to.clone(), item, cx);
+                router::navigate(to, cx);
+            }
+            CardEvent::ContextMenu { position } => {
+                let to = card.read(cx).destination().clone();
+                let item = card.read(cx).item().clone();
+                this.menu = Some((cards::menu(&item, to), *position));
                 cx.notify();
             }
         }
@@ -216,7 +230,12 @@ impl HomeView {
     /// wait on playback and favorites; for now they stand as the design lays them out and do
     /// nothing.
     // TODO: wire the hero's press to playback and favorites once those views exist.
-    fn hero(&self, item: &Item, theme: &ui::Theme) -> impl IntoElement {
+    fn hero(
+        &self,
+        item: &Item,
+        theme: &ui::Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let head = match item.remaining() {
             Some(left) => format!("Continue watching · {} left", ui::runtime(left)),
             None => "Continue watching".to_owned(),
@@ -262,8 +281,26 @@ impl HomeView {
                     .child(
                         Button::new("home-hero-resume")
                             .primary()
-                            .icon("icons/play.svg")
-                            .label("Resume"),
+                            .leading(
+                                svg()
+                                    .path(icons::path("icons/play.svg"))
+                                    .size(px(16.))
+                                    .flex_none()
+                                    .text_color(theme.primary_foreground),
+                            )
+                            .label("Resume")
+                            .on_click(cx.listener(|this, _event, _window, cx| {
+                                let hero = match &this.load {
+                                    Load::Ready { resume, .. } => resume.first(),
+                                    _ => None,
+                                };
+                                let Some(hero) = hero else {
+                                    return;
+                                };
+                                let hero = hero.clone();
+                                pick::set(Destination::Watch, hero, cx);
+                                router::navigate(Destination::Watch, cx);
+                            })),
                     )
                     .child(Self::round("home-hero-favorite", "icons/heart.svg", "Add to favorites"))
                     .child(Self::round("home-hero-menu", "icons/ellipsis.svg", "More actions")),
@@ -303,18 +340,15 @@ impl HomeView {
             .child(row);
     }
 
-    /// One row of cards: the cards laid out sideways, tracked by a rail of its own so a
-    /// trackpad's sideways motion moves it and a vertical motion passes through to the page.
-    fn row(
-        &self,
-        id: &'static str,
-        cards: &[gpui::Entity<CardView>],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let rail = RailScroll::open((ElementId::from(id), "rail"), window, cx);
-        return rail
-            .surface(div(), id, px(0.))
+    /// One row of cards: the cards laid out sideways in a region that scrolls sideways. The
+    /// vertical motion of a gesture passes through to the page, and the horizontal motion
+    /// only moves the row the gesture started over.
+    fn row(&self, id: &'static str, cards: &[gpui::Entity<CardView>]) -> impl IntoElement {
+        return div()
+            .id(id)
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .pb(px(4.))
             .flex()
             .gap(px(ROW_GAP))
             .children(
@@ -402,20 +436,19 @@ impl HomeView {
         &self,
         resume: &[Item],
         recent: &[Item],
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = *cx.theme();
         let mut column = div().flex().flex_col().gap(px(SECTION_GAP));
         if let Some(hero) = resume.first() {
-            column = column.child(self.hero(hero, &theme));
+            column = column.child(self.hero(hero, &theme, cx));
         }
         if !resume.is_empty() {
             column = column.child(
                 self.section(
                     "Continue watching",
                     "home-continue",
-                    self.row("home-resume-row", &self.resume_cards, window, cx),
+                    self.row("home-resume-row", &self.resume_cards),
                     &theme,
                 ),
             );
@@ -425,7 +458,7 @@ impl HomeView {
                 self.section(
                     "Recently added",
                     "home-recent",
-                    self.row("home-recent-row", &self.recent_cards, window, cx),
+                    self.row("home-recent-row", &self.recent_cards),
                     &theme,
                 ),
             );
@@ -449,7 +482,7 @@ impl Render for HomeView {
         let body = match &self.load {
             Load::Loading => self.skeleton().into_any_element(),
             Load::Failed(err) => self.failed(err, cx).into_any_element(),
-            Load::Ready { resume, recent } => self.ready(resume, recent, window, cx),
+            Load::Ready { resume, recent } => self.ready(resume, recent, cx),
         };
         let menu = self.menu.take();
         return div()
