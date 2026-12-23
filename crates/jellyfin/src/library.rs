@@ -213,6 +213,7 @@ impl WireItem {
         let ticks = item
             .user_data
             .as_ref()
+            .filter(|data| data.playback_position_ticks > 0)
             .map(|data| from_ticks(data.playback_position_ticks));
         let played = item.user_data.as_ref().is_some_and(|data| data.played);
         return Some(Item {
