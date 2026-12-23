@@ -17,13 +17,13 @@ use router::Destination;
 use state::toast::{Kind, Toasts};
 use ui::{ActiveTheme as _, Button, CoverPalette, Label, Scrollbar, Scroller, Skeleton, Text};
 
-use crate::cards::{
+use views::cards::{
     self, Act, CARD_FOCUS_INSET, CardEvent, CardView, POSTER_HEIGHT, POSTER_WIDTH, WIDE_HEIGHT,
     WIDE_WIDTH,
 };
-use crate::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
-use crate::dropdown::DropdownView;
-use crate::pick;
+use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
+use views::dropdown::DropdownView;
+use views::pick;
 
 const PANEL_PAD: f32 = 32.0;
 const SECTION_GAP: f32 = 26.0;

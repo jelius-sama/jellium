@@ -8,7 +8,7 @@ use gpui::{Context, FontWeight, IntoElement, Render, Window, div, prelude::*};
 use router::Destination;
 use ui::{ActiveTheme as _, Label, Text};
 
-use crate::pick;
+use views::pick;
 
 /// A stand-in for a page whose view is not built yet: the page's name over one muted line,
 /// centered on the panel, so walking to the page and marking it open in the sidebar both

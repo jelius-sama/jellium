@@ -8,16 +8,11 @@
 // operator for error propagation, which `question_mark` would keep asking for.
 #![allow(clippy::needless_return, clippy::question_mark)]
 
-//! The pages and chrome the window shows.
+//! Reusable UI components, chrome, and helpers shared across screens.
 
-pub mod account;
 pub mod branding;
 pub mod cards;
 pub mod chrome;
 pub mod dropdown;
-pub mod home;
-pub mod login;
-pub mod placeholder;
 pub mod pick;
 pub mod sidebar;
-pub mod splash;

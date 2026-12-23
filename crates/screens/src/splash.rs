@@ -5,7 +5,7 @@
 
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px};
 
-use crate::branding;
+use views::branding;
 use ui::{ActiveTheme as _, Label, Text};
 
 /// The side the splash's icon stands at, in pixels: the mark alone at the centre of the

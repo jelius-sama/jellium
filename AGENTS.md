@@ -22,15 +22,17 @@ crates/
   jellyfin/     server API protocol: auth, token header, session check (no GPUI)
   storage/      SQLite database under XDG data dir for persisted session
   state/        GPUI entities for app state, e.g. toast stack state (no views)
-  views/        pages and chrome: sign-in, splash, home, placeholders, sidebar,
-                top bar/search pill, toast stack, dropdown menu, branding, fonts
+  views/        reusable UI components, chrome, and helpers: branding, cards,
+                top bar/search pill, toast stack, dropdown menu, pick, sidebar
+  screens/      top-level pages: sign-in, splash, home, account, placeholders
 ```
 
 Dependency direction is one-way:
-- `views` → `state`, `router`, `jellyfin`, `storage`, `ui`, `icons` (`i18n` in existing code; see temporary string rule below)
+- `screens` → `views`, `state`, `router`, `jellyfin`, `ui` (may also use `storage`, `icons`, `i18n` as needed)
+- `views` → `state`, `router`, `jellyfin`, `ui`, `icons` (`views` must not depend on `screens`; `i18n` per temporary string rule below)
 - `state` → `router`
 - `ui`, `i18n`, `icons` → `gpui`
-- `src/` may depend on any crate. No crate may depend on `src/` or undeclared sibling crates. Move code rather than breaking the dependency graph.
+- `src/` may depend on any crate (including both `screens` and `views`). No crate may depend on `src/` or undeclared sibling crates. Move code rather than breaking the dependency graph.
 
 `crates/ui`, `crates/i18n`, and `crates/icons` are copied from Sonora and retain Sonora's style (`?`, implicit returns); see `README.md` for icon, font, and crate licensing.
 
@@ -106,10 +108,11 @@ Applies to all crates except Sonora-derived `crates/ui`, `crates/i18n`, and `cra
 3. **Separation of concerns:** Place code in the crate matching its responsibility and declare exact deps in `Cargo.toml`:
    - `crates/jellyfin` — HTTP/API protocol, typed errors, no GPUI
    - `crates/state` — GPUI app-state entities, no views
-   - `crates/views` — pages, chrome, and events (`root.rs` subscribes and bridges views to state)
+   - `crates/views` — reusable UI components, chrome, and helpers
+   - `crates/screens` — top-level pages and events (`root.rs` subscribes and bridges screens to state)
    - `src/` — binary bootstrap, root shell, actions, assets, themes, config constants, Hyprland IPC
 4. **Pragmatic dependencies:** Favor well-maintained crates (`reqwest`, `serde`, `serde_json`, `tokio`, `image`, `libmpv` bindings, etc.) over boilerplate. Pin versions in root `[workspace.dependencies]` and consume with `.workspace = true`.
-5. **Hardcoded English strings (temporary):** Until multi-language support is prioritized, write user-facing strings in `crates/views` as English literals rather than adding new `crates/i18n` Fluent keys. Migration is tracked as a separate issue.
+5. **Hardcoded English strings (temporary):** Until multi-language support is prioritized, write user-facing strings in `crates/views` and `crates/screens` as English literals rather than adding new `crates/i18n` Fluent keys. Migration is tracked as a separate issue.
 
 ---
 
