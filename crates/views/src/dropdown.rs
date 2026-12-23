@@ -69,10 +69,12 @@ pub struct DropdownView {
     item: String,
     /// The name a new collection takes, read when the row runs.
     filter: Entity<Input>,
-    /// Whether the collections stand beside the menu.
+    /// Whether the collections stand beside the menu, stood up by the pointer resting on
+    /// the entry and taken away by a click away or the escape key.
     open: bool,
-    /// The collections the server holds, fetched once the panel stands.
-    playlists: Vec<jellyfin::Playlist>,
+    /// The collections the server holds, and whether the item rests in each of them,
+    /// fetched once the panel stands.
+    members: Vec<(jellyfin::Playlist, bool)>,
     fetched: bool,
 }
 
@@ -92,7 +94,7 @@ impl DropdownView {
             item,
             filter,
             open: false,
-            playlists: Vec::new(),
+            members: Vec::new(),
             fetched: false,
         };
     }
@@ -109,8 +111,9 @@ impl DropdownView {
         return point(px(left), px(top));
     }
 
-    /// Adds the item to a collection and closes the menu over the notice.
-    fn add(&mut self, playlist: &jellyfin::Playlist, cx: &mut Context<Self>) {
+    /// Adds the item to a collection or takes it out, the way the row's state reads, and
+    /// closes the menu over the notice.
+    fn toggle(&mut self, playlist: &jellyfin::Playlist, held: bool, cx: &mut Context<Self>) {
         let session = self.session.clone();
         let item = self.item.clone();
         let playlist = playlist.clone();
@@ -121,7 +124,12 @@ impl DropdownView {
                     let session = session.clone();
                     let playlist = playlist.clone();
                     async move {
-                        return jellyfin::add_to_playlist(&session, &playlist.id, &item);
+                        return match held {
+                            true => {
+                                jellyfin::remove_from_playlist(&session, &playlist.id, &item)
+                            }
+                            false => jellyfin::add_to_playlist(&session, &playlist.id, &item),
+                        };
                     }
                 })
                 .await;
@@ -129,12 +137,18 @@ impl DropdownView {
                 match answer {
                     Ok(_) => Toasts::show(
                         Kind::Success,
-                        format!("Added to {}", playlist.name),
+                        match held {
+                            true => format!("Removed from {}", playlist.name),
+                            false => format!("Added to {}", playlist.name),
+                        },
                         cx,
                     ),
                     Err(err) => Toasts::with_detail(
                         Kind::Failed,
-                        "The collection did not take the item",
+                        match held {
+                            true => "The collection did not let the item go",
+                            false => "The collection did not take the item",
+                        },
                         err.to_string(),
                         cx,
                     ),
@@ -198,13 +212,33 @@ impl Render for DropdownView {
         if !self.fetched {
             self.fetched = true;
             let session = self.session.clone();
+            let item = self.item.clone();
             cx.spawn(async move |this, cx| {
                 let answer = cx
                     .background_executor()
-                    .spawn(async move { return jellyfin::playlists(&session); })
+                    .spawn({
+                        let session = session.clone();
+                        async move {
+                            let mut members = Vec::new();
+                            let held_item = item.clone();
+                            if let Ok(playlists) = jellyfin::playlists(&session) {
+                                for playlist in playlists {
+                                    let held =
+                                        match jellyfin::playlist_entries(&session, &playlist.id) {
+                                            Ok(entries) => {
+                                                entries.iter().any(|entry| entry.id == held_item)
+                                            }
+                                            Err(_) => false,
+                                        };
+                                    members.push((playlist, held));
+                                }
+                            }
+                            return members;
+                        }
+                    })
                     .await;
                 let _ = this.update(cx, |this, cx| {
-                    this.playlists = answer.unwrap_or_default();
+                    this.members = answer;
                     cx.notify();
                 });
             })
@@ -246,20 +280,23 @@ impl Render for DropdownView {
                     .bg(Hsla::white().opacity(0.1))
                     .into_any_element(),
                 Row::Collection => {
-                    let mut button = Button::new("dropdown-collections")
+                    let button = Button::new("dropdown-collections")
                         .ghost()
                         .justify_start()
                         .label("Add to collection")
                         .icon("icons/list-plus.svg")
                         .font_weight(FontWeight::NORMAL);
-                    if self.open {
-                        button = button.selected(true);
-                    }
-                    return button
-                        .on_click(cx.listener(|this, _event, _window, cx| {
-                            this.open = !this.open;
-                            cx.notify();
+                    // The pointer resting on the entry stands the collections up, the way
+                    // a menu's submenu stands, and they need no click to be asked for.
+                    return div()
+                        .id("dropdown-collections-hover")
+                        .on_hover(cx.listener(|this, hovered, _window, cx| {
+                            if *hovered && !this.open {
+                                this.open = true;
+                                cx.notify();
+                            }
                         }))
+                        .child(button)
                         .into_any_element();
                 }
                 Row::Act { label, icon, run } => {
@@ -336,14 +373,22 @@ impl Render for DropdownView {
                             this.create(name, cx);
                         })),
                 )
-                .children(self.playlists.iter().map(|playlist| {
+                .children(self.members.iter().map(|(playlist, held)| {
                     let playlist = playlist.clone();
+                    let held = *held;
                     return Button::new(format!("dropdown-playlist-{}", playlist.id))
                         .ghost()
                         .justify_start()
-                        .label(playlist.name.clone())
+                        .label(match held {
+                            true => format!("Remove from {}", playlist.name),
+                            false => format!("Add to {}", playlist.name),
+                        })
+                        .icon(match held {
+                            true => "icons/x.svg",
+                            false => "icons/list-plus.svg",
+                        })
                         .on_click(cx.listener(move |this, _event, _window, cx| {
-                            this.add(&playlist, cx);
+                            this.toggle(&playlist, held, cx);
                         }));
                 }))
                 .popover_surface(cx)

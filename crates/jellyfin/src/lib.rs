@@ -22,8 +22,8 @@ mod wire;
 use std::fmt;
 
 pub use acts::{
-    ItemState, Playlist, add_to_playlist, create_playlist, favorite, item, played, playlists,
-    refresh,
+    ItemState, Playlist, add_to_playlist, create_playlist, favorite, item, played, playlist_entries,
+    playlists, refresh, remove_from_playlist,
 };
 pub use client::{Session, sign_in, verify_session};
 pub use library::{Item, Kind, cover, recent, resume};

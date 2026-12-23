@@ -135,15 +135,42 @@ pub fn add_to_playlist(
     playlist: &str,
     item: &str,
 ) -> Result<(), JellyfinError> {
-    return match request(session, Method::POST, add_path(playlist), &[("Ids", item)]) {
+    return match request(session, Method::POST, add_path(playlist), &[("ids", item)]) {
+        Ok(_) => Ok(()),
+        Err(err) => Err(err),
+    };
+}
+
+/// Takes the item out of the collection, by the entry the playlist holds it under.
+pub fn remove_from_playlist(
+    session: &Session,
+    playlist: &str,
+    item: &str,
+) -> Result<(), JellyfinError> {
+    let entries = match playlist_entries(session, playlist) {
+        Ok(entries) => entries,
+        Err(err) => return Err(err),
+    };
+    let entry = entries
+        .iter()
+        .find(|entry| entry.id == item)
+        .and_then(|entry| entry.entry.clone())
+        .unwrap_or_else(|| item.to_owned());
+    return match request(
+        session,
+        Method::DELETE,
+        add_path(playlist),
+        &[("entryIds", entry.as_str())],
+    ) {
         Ok(_) => Ok(()),
         Err(err) => Err(err),
     };
 }
 
 /// Makes a new collection of the name holding nothing yet, and answers with it so the menu
-/// can offer the walk straight after. The server takes the name in the body; a server that
-/// makes the collection without answering it answers it by name afterwards.
+/// can offer the walk straight after. The server takes the name in the body and may answer
+/// the making with the collection or with silence, so the collection is looked for by name
+/// afterwards either way.
 pub fn create_playlist(session: &Session, name: &str) -> Result<Playlist, JellyfinError> {
     let client = match client::http_client(ACT_TIMEOUT) {
         Ok(client) => client,
@@ -162,27 +189,23 @@ pub fn create_playlist(session: &Session, name: &str) -> Result<Playlist, Jellyf
     if !status.is_success() {
         return Err(JellyfinError::Status(status));
     }
-    let wire: WireItem = match response.json() {
-        Ok(wire) => wire,
-        Err(_) => {
-            let made = match playlists(session) {
-                Ok(playlists) => playlists,
-                Err(err) => return Err(err),
-            };
-            return match made.into_iter().find(|playlist| playlist.name == name) {
-                Some(playlist) => Ok(playlist),
-                None => Err(JellyfinError::InvalidAnswer("new collection")),
-            };
-        }
+    let made = match playlists(session) {
+        Ok(playlists) => playlists,
+        Err(err) => return Err(err),
     };
-    return match WireItem::into_item(wire) {
-        Some(item) => Ok(Playlist {
-            id: item.id,
-            name: item.name,
-            items: item.children,
-        }),
+    return match made.into_iter().find(|playlist| playlist.name == name) {
+        Some(playlist) => Ok(playlist),
         None => Err(JellyfinError::InvalidAnswer("new collection")),
     };
+}
+
+/// The items one collection holds, as the entries the playlist reads them by.
+pub fn playlist_entries(session: &Session, playlist: &str) -> Result<Vec<Item>, JellyfinError> {
+    return library::query(
+        session,
+        format!("/Playlists/{}/Items", auth::escape(playlist)),
+        &[],
+    );
 }
 
 /// One act on the server: the method, the path and the query it carries, answered with the
@@ -314,6 +337,7 @@ mod tests {
             episode: None,
             children: 7,
             cover: None,
+            entry: None,
         };
         let playlist = playlist_of(item).expect("a collection stands");
         assert_eq!(playlist.id, "pl1");
