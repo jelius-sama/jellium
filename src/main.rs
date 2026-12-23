@@ -11,11 +11,13 @@
 mod actions;
 mod assets;
 mod config;
+mod http;
 mod hyprland;
 mod root;
 mod themes;
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use gpui::{App, Bounds, KeyBinding, WindowBounds, WindowOptions, prelude::*, px, size};
 use gpui_platform::application;
@@ -88,6 +90,9 @@ fn bindings() -> Vec<KeyBinding> {
 fn main() {
     application()
         .with_assets(assets::Assets)
+        // The artwork the pages draw is fetched through this client, which gpui asks for
+        // whenever a cover is laid out; without one every picture fails to load.
+        .with_http_client(Arc::new(http::Client::new()))
         .run(|cx: &mut App| {
             cx.bind_keys(bindings());
 

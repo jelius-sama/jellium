@@ -61,11 +61,15 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+anyhow.workspace = true
+futures.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 icons.workspace = true
 jellyfin.workspace = true
+reqwest.workspace = true
 router.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 state.workspace = true
