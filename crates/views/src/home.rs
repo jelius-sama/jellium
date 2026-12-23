@@ -6,8 +6,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AnyElement, Context, EventEmitter, FontWeight, Hsla, IntoElement, Render, Window, div,
-    point, prelude::*, px,
+    AnyElement, App, Context, EventEmitter, FontWeight, Hsla, IntoElement, Render, Window, div,
+    prelude::*, px,
 };
 
 use jellyfin::{Item, Session};
@@ -84,15 +84,6 @@ pub struct HomeView {
     /// their menus.
     resume_cards: Vec<gpui::Entity<CardView>>,
     recent_cards: Vec<gpui::Entity<CardView>>,
-    /// Where the keyboard rests: the row and the card, until the arrow keys take it.
-    focus: Option<(usize, usize)>,
-    /// The scroll of each row, so the resting card can be brought into its view.
-    resume_scroll: gpui::ScrollHandle,
-    recent_scroll: gpui::ScrollHandle,
-    /// The glide of each row, which walks the scroll to the resting card the way the rails
-    /// walk theirs.
-    resume_glide: ui::Glide,
-    recent_glide: ui::Glide,
 }
 
 impl HomeView {
@@ -107,40 +98,13 @@ impl HomeView {
             scrollbar,
             resume_cards: Vec::new(),
             recent_cards: Vec::new(),
-            focus: None,
-            resume_scroll: gpui::ScrollHandle::new(),
-            recent_scroll: gpui::ScrollHandle::new(),
-            resume_glide: ui::Glide::default(),
-            recent_glide: ui::Glide::default(),
         };
-        let me = cx.entity_id();
-        this.resume_glide.watch(me);
-        this.recent_glide.watch(me);
         this.fetch(cx);
-        // The arrow keys walk the keyboard's rest across the rows and the enter key opens
-        // it, the way the pointer walks the cards.
-        let weak = cx.weak_entity();
-        gpui::App::observe_keystrokes(&mut *cx, move |event, window, cx| {
-            let step = match event.keystroke.key.as_str() {
-                "left" => (-1, 0, false),
-                "right" => (1, 0, false),
-                "up" => (0, -1, false),
-                "down" => (0, 1, false),
-                "enter" => (0, 0, true),
-                _ => (0, 0, false),
-            };
-            if step.0 == 0 && step.1 == 0 && !step.2 {
-                return;
-            }
-            let _ = weak.update(cx, |this, cx| {
-                if step.2 {
-                    this.open_focused(cx);
-                } else {
-                    this.shift(step.0, step.1, window, cx);
-                }
-            });
-        })
-        .detach();
+        // TODO: keyboard navigation across the rows — arrows walking a rest across the
+        // cards, enter opening it, the ring following — was tried twice and left out: the
+        // row's scroll would not draw the movement on the display under test, and the ring
+        // clipped at the view's edge; both the handle moved on its own and the rail's glide
+        // left the symptom standing. It needs a pass with a display to settle it on.
         return this;
     }
 
@@ -181,7 +145,6 @@ impl HomeView {
                         Self::open_card(session, item, false, Destination::Detail, cx)
                     })
                     .collect();
-                this.focus = None;
                 this.sample_tint(cx);
                 this.load = Load::Ready { resume, recent };
                 cx.notify();
@@ -216,104 +179,6 @@ impl HomeView {
             .iter()
             .map(|item| Self::open_card(&self.session, item, wide, to.clone(), cx))
             .collect();
-    }
-
-    /// The card the keyboard rests on, by row and card.
-    fn card_at<'a>(
-        resume: &'a [gpui::Entity<CardView>],
-        recent: &'a [gpui::Entity<CardView>],
-        row: usize,
-        col: usize,
-    ) -> &'a gpui::Entity<CardView> {
-        return match row {
-            0 => &resume[col],
-            _ => &recent[col],
-        };
-    }
-
-    /// Moves the keyboard's rest across the rows, clamping to what the rows hold and taking
-    /// the other row when this one holds nothing to rest on.
-    fn shift(&mut self, dx: i32, dy: i32, window: &mut Window, cx: &mut Context<Self>) {
-        let lens = [self.resume_cards.len(), self.recent_cards.len()];
-        if lens.iter().all(|len| *len == 0) {
-            return;
-        }
-        let mut at = self.focus.unwrap_or((0, 0));
-        if self.focus.is_some() {
-            at.0 = (at.0 as i32 + dy).clamp(0, 1) as usize;
-            at.1 = (at.1 as i32 + dx).clamp(0, lens[at.0] as i32 - 1) as usize;
-        }
-        at.1 = at.1.min(lens[at.0].saturating_sub(1));
-        if lens[at.0] == 0 {
-            let other = 1 - at.0;
-            if lens[other] == 0 {
-                return;
-            }
-            at.0 = other;
-            at.1 = 0;
-        }
-        if let Some((row, col)) = self.focus {
-            Self::card_at(&self.resume_cards, &self.recent_cards, row, col)
-                .update(cx, |card, cx| card.set_focused(false, cx));
-        }
-        Self::card_at(&self.resume_cards, &self.recent_cards, at.0, at.1)
-            .update(cx, |card, cx| card.set_focused(true, cx));
-        self.focus = Some(at);
-        self.reveal(at, window);
-        cx.notify();
-    }
-
-    /// Brings the resting card into its row's view, centred and clamped to what the row
-    /// holds, so the ring never rests out of sight. The row's glide walks the scroll there
-    /// the way the rails walk theirs, since a handle moved on its own does not always draw.
-    fn reveal(&self, at: (usize, usize), window: &mut Window) {
-        let (row, col) = at;
-        let (cards, handle, glide) = match row {
-            0 => (
-                self.resume_cards.len(),
-                &self.resume_scroll,
-                &self.resume_glide,
-            ),
-            _ => (self.recent_cards.len(), &self.recent_scroll, &self.recent_glide),
-        };
-        let width = match row {
-            0 => WIDE_WIDTH,
-            _ => POSTER_WIDTH,
-        };
-        let step = width + ROW_GAP;
-        // The row's content and its viewport, from what the scroll has left to travel.
-        let content = cards as f32 * step - ROW_GAP + 8.0;
-        let max = f32::from(handle.max_offset().x);
-        if max <= 0.0 {
-            return;
-        }
-        let viewport = content - max;
-        let centre = col as f32 * step + 4.0 + width / 2.0 - viewport / 2.0;
-        let to = centre.clamp(0.0, max);
-        glide.sync(handle);
-        glide.aim(handle, point(px(to), handle.offset().y), window);
-    }
-
-    /// Takes the keyboard's rest away when the pointer clicks the page's own ground, so the
-    /// ring does not stand over a page the pointer has left behind.
-    fn clear_focus(&mut self, cx: &mut Context<Self>) {
-        if let Some((row, col)) = self.focus {
-            Self::card_at(&self.resume_cards, &self.recent_cards, row, col)
-                .update(cx, |card, cx| card.set_focused(false, cx));
-        }
-        self.focus = None;
-        cx.notify();
-    }
-
-    /// Walks to the page the keyboard rests on opens, the way the card's press does.
-    fn open_focused(&mut self, cx: &mut Context<Self>) {
-        let Some((row, col)) = self.focus else {
-            return;
-        };
-        let card = Self::card_at(&self.resume_cards, &self.recent_cards, row, col).clone();
-        let item = card.read(cx).item().clone();
-        let to = card.read(cx).destination().clone();
-        self.press(&item, &to, cx);
     }
 
     /// Walks to the page an item belongs in, holding it as the stand-in page's item.
@@ -375,7 +240,6 @@ impl HomeView {
             _ => Vec::new(),
         };
         self.resume_cards = self.open_cards(&rest, true, Destination::Watch, cx);
-        self.focus = None;
         self.sample_tint(cx);
         cx.notify();
     }
@@ -757,21 +621,11 @@ impl HomeView {
     /// One row of cards: the cards laid out sideways in a region that scrolls sideways. The
     /// vertical motion of a gesture passes through to the page, and the horizontal motion
     /// only moves the row the gesture started over.
-    fn row(
-        &self,
-        id: &'static str,
-        cards: &[gpui::Entity<CardView>],
-        scroll: &gpui::ScrollHandle,
-    ) -> impl IntoElement {
+    fn row(&self, id: &'static str, cards: &[gpui::Entity<CardView>]) -> impl IntoElement {
         return div()
             .id(id)
             .overflow_x_scroll()
             .restrict_scroll_to_axis()
-            .track_scroll(scroll)
-            // The room the focus ring lays outside a card, so the ring at either end of
-            // the row stands inside the scrollable content instead of being clipped by
-            // it.
-            .px(px(4.))
             .pb(px(4.))
             .flex()
             .gap(px(ROW_GAP))
@@ -875,7 +729,6 @@ impl HomeView {
                     self.row(
                         "home-resume-row",
                         &self.resume_cards,
-                        &self.resume_scroll,
                     ),
                     &theme,
                 ),
@@ -889,7 +742,6 @@ impl HomeView {
                     self.row(
                         "home-recent-row",
                         &self.recent_cards,
-                        &self.recent_scroll,
                     ),
                     &theme,
                 ),
@@ -921,12 +773,6 @@ impl Render for HomeView {
             .relative()
             .flex()
             .flex_col()
-            .id("home-page")
-            // A click on the page's own ground takes the keyboard's rest away, so the ring
-            // does not stand over a page the pointer has left behind.
-            .on_click(cx.listener(|this, _event, _window, cx| {
-                this.clear_focus(cx);
-            }))
             .children(self.wash())
             .child(
                 Scroller::new("home-scroll", &self.scrollbar)
