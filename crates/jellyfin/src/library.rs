@@ -41,6 +41,8 @@ pub struct Item {
     pub position: Option<Duration>,
     /// Whether the user has played the item to its end.
     pub played: bool,
+    /// Whether the user has marked the item a favorite.
+    pub favorite: bool,
     /// The series an episode belongs to, and the numbers that place it in it.
     pub series: Option<String>,
     pub season: Option<u32>,
@@ -124,24 +126,24 @@ pub fn cover(session: &Session, item: &Item, edge: u32) -> Option<String> {
     return Some(url);
 }
 
-/// One round of queries against `/Users/{user}/Items`, answered as the items the query
-/// asked for.
-fn query_items(session: &Session, query: &[(&str, &str)]) -> Result<Vec<Item>, JellyfinError> {
+/// One round of queries against `path`, answered as the items the query asked for.
+pub(crate) fn query(
+    session: &Session,
+    path: String,
+    query: &[(&str, &str)],
+) -> Result<Vec<Item>, JellyfinError> {
     let client = match client::http_client(LIBRARY_TIMEOUT) {
         Ok(client) => client,
         Err(err) => return Err(err),
     };
+    let mut url = format!("{}{}", session.server, path);
+    let pairs = query_string(query);
+    if !pairs.is_empty() {
+        url.push('?');
+        url.push_str(&pairs);
+    }
     let response = client
-        .get(format!(
-            "{}/Users/{}/Items?{}",
-            session.server,
-            session.user_id,
-            query
-                .iter()
-                .map(|(name, value)| format!("{name}={value}"))
-                .collect::<Vec<String>>()
-                .join("&"),
-        ))
+        .get(url)
         .header(AUTHORIZATION, client::authorization(session))
         .send();
     let response = match response {
@@ -159,6 +161,24 @@ fn query_items(session: &Session, query: &[(&str, &str)]) -> Result<Vec<Item>, J
     return Ok(answer.items.into_iter().filter_map(WireItem::into_item).collect());
 }
 
+/// A query string out of the pairs, the way reqwest's blocking builder takes none.
+pub(crate) fn query_string(query: &[(&str, &str)]) -> String {
+    return query
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect::<Vec<String>>()
+        .join("&");
+}
+
+/// The user's items under `query`, the reads the home page and the stands make of them.
+fn query_items(session: &Session, query: &[(&str, &str)]) -> Result<Vec<Item>, JellyfinError> {
+    return crate::library::query(
+        session,
+        format!("/Users/{}/Items", session.user_id),
+        query,
+    );
+}
+
 /// What `GET /Users/{user}/Items` answers with for a query the server accepts.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
@@ -169,7 +189,7 @@ struct ItemsAnswer {
 /// One entry of an Items answer, held as the server words it before [`Item`] is made of it.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
-struct WireItem {
+pub(crate) struct WireItem {
     id: Option<String>,
     name: Option<String>,
     #[serde(rename = "Type")]
@@ -196,15 +216,16 @@ struct WireImageTags {
 /// stopped inside it.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
-struct WireUserData {
-    played: bool,
-    playback_position_ticks: u64,
+pub(crate) struct WireUserData {
+    pub(crate) played: bool,
+    pub(crate) playback_position_ticks: u64,
+    pub(crate) is_favorite: bool,
 }
 
 impl WireItem {
     /// The item as the views read it, or none when the server left out the name or the id a
     /// card cannot stand without.
-    fn into_item(item: Self) -> Option<Item> {
+    pub(crate) fn into_item(item: Self) -> Option<Item> {
         let id = item.id?;
         let name = item.name?;
         if id.is_empty() || name.is_empty() {
@@ -216,6 +237,10 @@ impl WireItem {
             .filter(|data| data.playback_position_ticks > 0)
             .map(|data| from_ticks(data.playback_position_ticks));
         let played = item.user_data.as_ref().is_some_and(|data| data.played);
+        let favorite = item
+            .user_data
+            .as_ref()
+            .is_some_and(|data| data.is_favorite);
         return Some(Item {
             kind: match item.kind.as_deref() {
                 Some("Movie") => Kind::Movie,
@@ -233,6 +258,7 @@ impl WireItem {
             runtime: item.run_time_ticks.map(from_ticks),
             position: ticks,
             played,
+            favorite,
             series: item.series_name.filter(|name| !name.is_empty()),
             season: item
                 .parent_index_number
@@ -274,7 +300,7 @@ mod tests {
                 "RunTimeTicks": 27600000000,
                 "Genres": ["Drama", ""],
                 "ImageTags": { "Primary": "t1" },
-                "UserData": { "Played": false, "PlaybackPositionTicks": 17172000000 }
+                "UserData": { "Played": false, "PlaybackPositionTicks": 17172000000, "IsFavorite": true }
             },
             {
                 "Id": "se1",
@@ -302,6 +328,7 @@ mod tests {
         assert_eq!(episode.genres, vec!["Drama".to_string()]);
         assert_eq!(episode.cover.as_deref(), Some("t1"));
         assert!(!episode.played);
+        assert!(episode.favorite);
         assert_eq!(episode.runtime, Some(Duration::from_secs(2760)));
         assert_eq!(
             episode.position,
@@ -331,6 +358,7 @@ mod tests {
             runtime: Some(Duration::from_secs(100)),
             position: Some(Duration::from_secs(25)),
             played: false,
+            favorite: false,
             series: None,
             season: None,
             episode: None,
@@ -366,6 +394,7 @@ mod tests {
             runtime: None,
             position: None,
             played: false,
+            favorite: false,
             series: None,
             season: None,
             episode: None,

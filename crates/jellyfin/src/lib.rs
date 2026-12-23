@@ -13,6 +13,7 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
+mod acts;
 mod auth;
 mod client;
 mod library;
@@ -20,6 +21,10 @@ mod wire;
 
 use std::fmt;
 
+pub use acts::{
+    ItemState, Playlist, add_to_playlist, create_playlist, favorite, item, played, playlists,
+    refresh,
+};
 pub use client::{Session, sign_in, verify_session};
 pub use library::{Item, Kind, cover, recent, resume};
 
