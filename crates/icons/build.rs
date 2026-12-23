@@ -16,6 +16,9 @@ const KIND: &str = "svg";
 
 fn main() {
     let assets = workspace().join("assets/icons");
+    // A new icon file does not change any path the script already named, so the whole
+    // folder is named besides them and the registry regenerates when the assets gain one.
+    println!("cargo:rerun-if-changed={}", assets.display());
 
     let mut packs: Vec<(String, Vec<PathBuf>)> = folders(&assets);
     packs.sort_by_key(|(id, _)| (id != BASE, id.clone()));
@@ -27,7 +30,10 @@ fn main() {
 
     for (id, files) in &packs {
         let mut sorted = files.clone();
-        sorted.sort();
+        // The registry looks an icon up by name with a binary search, so a pack's entries
+        // stand in name order: a path carries its extension, and `play.svg` stands after
+        // `play-filled.svg` by bytes while `play` stands before it by name.
+        sorted.sort_by(|a, b| a.file_stem().cmp(&b.file_stem()));
         for file in &sorted {
             let name = file
                 .file_stem()
