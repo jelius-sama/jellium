@@ -15,6 +15,7 @@ use state::toast::{Kind, Toast, Toasts};
 use ui::{Springs, Sprung, css_ease};
 use views::sidebar::SIDEBAR_WIDTH;
 
+use crate::actions::CloseDropdown;
 use crate::config::TARGET_OPACITY;
 use crate::hyprland;
 use jellyfin::{JellyfinError, Session};
@@ -133,6 +134,17 @@ impl RootView {
         // and the fade carries the page the session earned from there.
         this.watch_opacity(cx);
         this.restore_session(cx);
+        // Escape closes the dropdown the page opened, while the dropdown's shield holds the
+        // key context that makes the binding its own.
+        let weak = cx.weak_entity();
+        gpui::App::on_action(&mut *cx, move |_: &CloseDropdown, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                if this.dropdown.is_some() {
+                    this.dropdown = None;
+                    cx.notify();
+                }
+            });
+        });
         return this;
     }
 

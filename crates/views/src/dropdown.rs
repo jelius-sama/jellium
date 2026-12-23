@@ -70,6 +70,7 @@ impl Render for DropdownView {
             .child(
                 div()
                     .id("dropdown-shield")
+                    .key_context("dropdown")
                     .absolute()
                     .top_0()
                     .left_0()
