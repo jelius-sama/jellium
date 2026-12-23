@@ -12,10 +12,9 @@ use gpui::{
 
 use jellyfin::{Item, Kind};
 use router::Destination;
-use state::toast::Toasts;
 use ui::{ActiveTheme as _, Artwork, Label, Pressing as _, PRESS_SCALE_CARD, Text};
 
-use crate::dropdown::{DropdownView, Row};
+use crate::dropdown::Row;
 use crate::pick;
 
 /// The width of the wide card the design gives the Continue watching rows, and of the poster
@@ -269,17 +268,12 @@ fn edge_of(wide: bool) -> u32 {
     };
 }
 
-/// The dropdown a card's right button or the hero's more button opens: the acts the design
-/// gives a poster. The acts that walk — play, play from start — stand in with the watch or
-/// the detail page for the item; the acts that change the item go to the screen holding it,
-/// which answers them and draws the mark afterwards; the collection act waits on its
-/// submenu.
-pub fn dropdown(
-    item: &Item,
-    at: Point<Pixels>,
-    to: Destination,
-    on_act: OnAct,
-) -> DropdownView {
+/// The rows of the dropdown a card's right button or the hero's more button opens: the
+/// acts the design gives a poster. The acts that walk — play, play from start — stand in
+/// with the watch or the detail page for the item; the acts that change the item go to the
+/// screen holding it, which answers them and draws the mark afterwards; the collection
+/// entry opens the collections beside the menu.
+pub fn rows(item: &Item, to: Destination, on_act: OnAct) -> Vec<Row> {
     let walk = item.clone();
     let walk_to = to.clone();
     let playback = move |cx: &mut App| {
@@ -310,47 +304,32 @@ pub fn dropdown(
         true => "icons/heart-filled.svg",
         false => "icons/heart.svg",
     };
-    return DropdownView::new(
-        at,
-        vec![
-            Row::act("Play", Some("icons/play.svg"), playback),
-            Row::act("Play from start", Some("icons/play.svg"), play_from_start),
-            Row::rule(),
-            Row::act(
-                favorite_label,
-                Some(favorite_icon),
-                move |cx: &mut App| {
-                    (act_favorite)(Act::Favorite(favorite.clone()), cx);
-                },
-            ),
-            Row::act(
-                watched_label,
-                Some("icons/circle-check.svg"),
-                move |cx: &mut App| {
-                    (act_watched)(Act::Watched(watched.clone()), cx);
-                },
-            ),
-            Row::rule(),
-            Row::act(
-                "Refresh metadata",
-                Some("icons/refresh-cw.svg"),
-                move |cx: &mut App| {
-                    (act_refresh)(Act::Refresh(refreshed.clone()), cx);
-                },
-            ),
-            Row::act(
-                "Add to collection",
-                Some("icons/list-plus.svg"),
-                unhooked("Adding to a collection is not hooked yet."),
-            ),
-        ],
-    );
-}
-
-/// One of the dropdown's rows for an act whose read does not exist yet: it says so, in the
-/// words the real act will carry once it is hooked.
-fn unhooked(what: &'static str) -> impl Fn(&mut App) + 'static {
-    move |cx: &mut App| {
-        Toasts::show(state::toast::Kind::Info, what, cx);
-    }
+    return vec![
+        Row::act("Play", Some("icons/play.svg"), playback),
+        Row::act("Play from start", Some("icons/play.svg"), play_from_start),
+        Row::rule(),
+        Row::act(
+            favorite_label,
+            Some(favorite_icon),
+            move |cx: &mut App| {
+                (act_favorite)(Act::Favorite(favorite.clone()), cx);
+            },
+        ),
+        Row::act(
+            watched_label,
+            Some("icons/circle-check.svg"),
+            move |cx: &mut App| {
+                (act_watched)(Act::Watched(watched.clone()), cx);
+            },
+        ),
+        Row::rule(),
+        Row::act(
+            "Refresh metadata",
+            Some("icons/refresh-cw.svg"),
+            move |cx: &mut App| {
+                (act_refresh)(Act::Refresh(refreshed.clone()), cx);
+            },
+        ),
+        Row::Collection,
+    ];
 }

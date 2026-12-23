@@ -375,7 +375,7 @@ impl HomeView {
     }
 
     fn on_card_event(
-        _this: &mut Self,
+        this: &mut Self,
         card: gpui::Entity<CardView>,
         event: &CardEvent,
         cx: &mut Context<Self>,
@@ -394,8 +394,11 @@ impl HomeView {
                 let on_act = Rc::new(move |act: Act, cx: &mut App| {
                     let _ = weak.update(cx, |this, cx| this.act(act, cx));
                 });
-                let dropdown = cards::dropdown(&item, *position, to, on_act);
-                let dropdown = cx.new(|_| dropdown);
+                let rows = cards::rows(&item, to, on_act);
+                let session = this.session.clone();
+                let item_id = item.id.clone();
+                let dropdown =
+                    cx.new(|cx| return DropdownView::new(*position, rows, session, item_id, cx));
                 cx.emit(HomeEvent::Dropdown(dropdown));
             }
         }
@@ -560,8 +563,12 @@ impl HomeView {
                                 let on_act = Rc::new(move |act: Act, cx: &mut App| {
                                     let _ = weak.update(cx, |this, cx| this.act(act, cx));
                                 });
-                                let dropdown = cards::dropdown(&item, at, Destination::Watch, on_act);
-                                let dropdown = cx.new(|_| dropdown);
+                                let rows = cards::rows(&item, Destination::Watch, on_act);
+                                let session = this.session.clone();
+                                let item_id = item.id.clone();
+                                let dropdown = cx.new(|cx| {
+                                    return DropdownView::new(at, rows, session, item_id, cx);
+                                });
                                 cx.emit(HomeEvent::Dropdown(dropdown));
                             })),
                     ),
