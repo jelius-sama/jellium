@@ -303,7 +303,22 @@ impl HomeView {
                             })),
                     )
                     .child(Self::round("home-hero-favorite", "icons/heart.svg", "Add to favorites"))
-                    .child(Self::round("home-hero-menu", "icons/ellipsis.svg", "More actions")),
+                    .child(
+                        Self::round("home-hero-menu", "icons/ellipsis.svg", "More actions")
+                            .on_click(cx.listener(|this, _event, window, cx| {
+                                let at = window.mouse_position();
+                                let item = match &this.load {
+                                    Load::Ready { resume, .. } => resume.first(),
+                                    _ => None,
+                                };
+                                let Some(item) = item else {
+                                    return;
+                                };
+                                let item = item.clone();
+                                this.menu = Some((cards::menu(&item, Destination::Watch), at));
+                                cx.notify();
+                            })),
+                    ),
             );
     }
 
