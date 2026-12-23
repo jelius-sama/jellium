@@ -22,7 +22,7 @@ use std::sync::Arc;
 use gpui::{App, Bounds, KeyBinding, WindowBounds, WindowOptions, prelude::*, px, size};
 use gpui_platform::application;
 
-use crate::actions::{CloseDropdown, NavigateBack, NavigateForward, Quit};
+use crate::actions::{NavigateBack, NavigateForward, Quit};
 use crate::config::{TARGET_OPACITY, WINDOW_HEIGHT, WINDOW_WIDTH};
 use crate::root::RootView;
 use router::Destination;
@@ -78,7 +78,6 @@ fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-w", BackspaceWord, input),
         KeyBinding::new("space", Space, input),
         KeyBinding::new("escape", Dismiss, input),
-        KeyBinding::new("escape", CloseDropdown, Some("dropdown")),
         KeyBinding::new("ctrl-q", Quit, anywhere),
         KeyBinding::new("cmd-q", Quit, anywhere),
         KeyBinding::new("alt-left", NavigateBack, anywhere),

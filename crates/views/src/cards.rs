@@ -275,28 +275,26 @@ pub fn dropdown(item: &Item, at: Point<Pixels>, to: Destination) -> DropdownView
     return DropdownView::new(
         at,
         vec![
-            Row::new("Play", Some("icons/play.svg"), playback),
-            Row::new(
-                "Play from start",
-                Some("icons/play.svg"),
-                play_from_start,
-            ),
-            Row::new(
+            Row::act("Play", Some("icons/play.svg"), playback),
+            Row::act("Play from start", Some("icons/play.svg"), play_from_start),
+            Row::rule(),
+            Row::act(
                 "Add to favorites",
                 Some("icons/heart.svg"),
                 unhooked("Adding to favorites is not hooked yet."),
             ),
-            Row::new(
+            Row::act(
                 watched,
                 Some("icons/circle-check.svg"),
                 unhooked("Marking an item as watched is not hooked yet."),
             ),
-            Row::new(
+            Row::rule(),
+            Row::act(
                 "Refresh metadata",
                 Some("icons/refresh-cw.svg"),
                 unhooked("Refreshing metadata is not hooked yet."),
             ),
-            Row::new(
+            Row::act(
                 "Add to collection",
                 Some("icons/list-plus.svg"),
                 unhooked("Adding to a collection is not hooked yet."),

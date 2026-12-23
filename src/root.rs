@@ -15,7 +15,6 @@ use state::toast::{Kind, Toast, Toasts};
 use ui::{Springs, Sprung, css_ease};
 use views::sidebar::SIDEBAR_WIDTH;
 
-use crate::actions::CloseDropdown;
 use crate::config::TARGET_OPACITY;
 use crate::hyprland;
 use jellyfin::{JellyfinError, Session};
@@ -134,17 +133,21 @@ impl RootView {
         // and the fade carries the page the session earned from there.
         this.watch_opacity(cx);
         this.restore_session(cx);
-        // Escape closes the dropdown the page opened, while the dropdown's shield holds the
-        // key context that makes the binding its own.
+        // Escape closes the dropdown the page opened, wherever the pointer stands, the way
+        // the ui menus close on it.
         let weak = cx.weak_entity();
-        gpui::App::on_action(&mut *cx, move |_: &CloseDropdown, cx| {
+        gpui::App::observe_keystrokes(&mut *cx, move |event, _window, cx| {
+            if event.keystroke.key != "escape" {
+                return;
+            }
             let _ = weak.update(cx, |this, cx| {
                 if this.dropdown.is_some() {
                     this.dropdown = None;
                     cx.notify();
                 }
             });
-        });
+        })
+        .detach();
         return this;
     }
 
@@ -700,6 +703,7 @@ impl Render for RootView {
                 .justify_center()
                 .items_center()
                 .child(page)
+                .child(ui::lingers())
                 .child(self.stack.clone()),
             // The rest walk in a shell: the bar over the body on the pages that carry a
             // search pill, the sidebar on the window's mantle, and the page in an inset
@@ -830,6 +834,7 @@ impl Render for RootView {
                     .when_some(self.dropdown.clone(), |this, dropdown| {
                         return this.child(dropdown);
                     })
+                    .child(ui::lingers())
                     .child(self.stack.clone())
             }
         };
