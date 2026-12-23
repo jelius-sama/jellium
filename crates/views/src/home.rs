@@ -4,21 +4,19 @@
  */
 
 use gpui::{
-    AnyElement, Context, FontWeight, Hsla, IntoElement, Pixels, Point, Render, Window, div,
+    AnyElement, Context, EventEmitter, FontWeight, Hsla, IntoElement, Render, Window, div,
     prelude::*, px, svg,
 };
 
 use jellyfin::{Item, Session};
 use router::Destination;
-use ui::{
-    ActiveTheme as _, Button, CoverPalette, Label, Menu, Popup, Scroller, Scrollbar, Skeleton,
-    Text,
-};
+use ui::{ActiveTheme as _, Button, CoverPalette, Label, Scroller, Scrollbar, Skeleton, Text};
 
 use crate::cards::{
     self, POSTER_HEIGHT, POSTER_WIDTH, WIDE_HEIGHT, WIDE_WIDTH, CardEvent, CardView,
 };
 use crate::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
+use crate::dropdown::DropdownView;
 use crate::pick;
 
 /// The room the design leaves around the page's columns, in pixels.
@@ -41,6 +39,15 @@ const RESUME_LIMIT: usize = 12;
 const RECENT_LIMIT: usize = 12;
 /// The edge the hero's cover is sampled at for the wash's hues.
 const PALETTE_EDGE: u32 = 300;
+
+/// What the home page tells the rest of the app.
+pub enum HomeEvent {
+    /// A right button or the more button opened the item's dropdown, which the shell draws
+    /// at the window's foot so it stands over whatever opened it.
+    Dropdown(gpui::Entity<DropdownView>),
+}
+
+impl EventEmitter<HomeEvent> for HomeView {}
 
 /// What the home page has read so far: the rows on their way, the server's answer, or the
 /// failure that stopped them.
@@ -69,8 +76,6 @@ pub struct HomeView {
     /// their menus.
     resume_cards: Vec<gpui::Entity<CardView>>,
     recent_cards: Vec<gpui::Entity<CardView>>,
-    /// The menu open over the page, and where its card put it.
-    menu: Option<(Menu, Point<Pixels>)>,
 }
 
 impl HomeView {
@@ -85,7 +90,6 @@ impl HomeView {
             scrollbar,
             resume_cards: Vec::new(),
             recent_cards: Vec::new(),
-            menu: None,
         };
         this.fetch(cx);
         return this;
@@ -97,7 +101,6 @@ impl HomeView {
     fn fetch(&mut self, cx: &mut Context<Self>) {
         self.load = Load::Loading;
         self.tint = None;
-        self.menu = None;
         let session = self.session.clone();
         cx.spawn(async move |this, cx| {
             let read = cx
@@ -152,7 +155,7 @@ impl HomeView {
     }
 
     fn on_card_event(
-        this: &mut Self,
+        _this: &mut Self,
         card: gpui::Entity<CardView>,
         event: &CardEvent,
         cx: &mut Context<Self>,
@@ -167,8 +170,9 @@ impl HomeView {
             CardEvent::ContextMenu { position } => {
                 let to = card.read(cx).destination().clone();
                 let item = card.read(cx).item().clone();
-                this.menu = Some((cards::menu(&item, to), *position));
-                cx.notify();
+                let dropdown = cards::dropdown(&item, *position, to);
+                let dropdown = cx.new(|_| dropdown);
+                cx.emit(HomeEvent::Dropdown(dropdown));
             }
         }
     }
@@ -315,8 +319,9 @@ impl HomeView {
                                     return;
                                 };
                                 let item = item.clone();
-                                this.menu = Some((cards::menu(&item, Destination::Watch), at));
-                                cx.notify();
+                                let dropdown = cards::dropdown(&item, at, Destination::Watch);
+                                let dropdown = cx.new(|_| dropdown);
+                                cx.emit(HomeEvent::Dropdown(dropdown));
                             })),
                     ),
             );
@@ -499,7 +504,6 @@ impl Render for HomeView {
             Load::Failed(err) => self.failed(err, cx).into_any_element(),
             Load::Ready { resume, recent } => self.ready(resume, recent, cx),
         };
-        let menu = self.menu.take();
         return div()
             .size_full()
             .relative()
@@ -513,14 +517,6 @@ impl Render for HomeView {
                     .pt(px(head))
                     .pb(px(PANEL_PAD))
                     .child(body),
-            )
-            .when_some(menu, |this, (menu, at)| {
-                return this.child(
-                    Popup::new(at, menu).on_close(cx.listener(|this, _, _, cx| {
-                        this.menu = None;
-                        cx.notify();
-                    })),
-                );
-            });
+            );
     }
 }

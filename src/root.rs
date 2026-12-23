@@ -23,7 +23,8 @@ use ui::ActiveTheme as _;
 use views::account::{AccountEvent, AccountView};
 use views::chrome::toasts::ToastStack;
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH, TopBarEvent, TopBarView, search_scope};
-use views::home::HomeView;
+use views::dropdown::{DropdownEvent, DropdownView};
+use views::home::{HomeEvent, HomeView};
 use views::login::{LoginEvent, LoginView};
 use views::placeholder::PlaceholderView;
 use views::sidebar::SidebarView;
@@ -96,6 +97,9 @@ pub struct RootView {
     /// Whether the window is narrow enough for the sidebar to ride as a sheet.
     narrow: bool,
     stack: Entity<ToastStack>,
+    /// The dropdown a page opened for one of its items, drawn at the window's foot so it
+    /// stands over whatever opened it.
+    dropdown: Option<Entity<DropdownView>>,
     session: Option<Session>,
     opacity: f32,
 }
@@ -120,6 +124,7 @@ impl RootView {
             sheet: Sprung::at(0.),
             narrow: false,
             stack,
+            dropdown: None,
             session: None,
             opacity,
         };
@@ -200,6 +205,9 @@ impl RootView {
                 // The walk leaves the sheet behind, the way a drawer closes once its
                 // destination is chosen.
                 this.sheet_open = false;
+                // And the dropdown with it, since the page that opened it is no longer the
+                // page on show.
+                this.dropdown = None;
                 this.show(destination, *direction, cx);
             }
         }
@@ -218,9 +226,10 @@ impl RootView {
         return login;
     }
 
-    /// Builds the home page for a fresh session.
+    /// Builds the home page for a fresh session and signs the root up for its dropdowns.
     fn open_home(session: &Session, cx: &mut Context<Self>) -> Entity<HomeView> {
         let home = cx.new(|cx| return HomeView::new(session.clone(), cx));
+        cx.subscribe(&home, Self::on_home_event).detach();
         return home;
     }
 
@@ -404,6 +413,35 @@ impl RootView {
             }
             TopBarEvent::Refresh => {
                 this.refresh(cx);
+            }
+        }
+    }
+
+    fn on_home_event(
+        this: &mut Self,
+        _home: Entity<HomeView>,
+        event: &HomeEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            HomeEvent::Dropdown(dropdown) => {
+                this.dropdown = Some(dropdown.clone());
+                cx.subscribe(dropdown, Self::on_dropdown_event).detach();
+                cx.notify();
+            }
+        }
+    }
+
+    fn on_dropdown_event(
+        this: &mut Self,
+        _dropdown: Entity<DropdownView>,
+        _event: &DropdownEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match _event {
+            DropdownEvent::Close => {
+                this.dropdown = None;
+                cx.notify();
             }
         }
     }
@@ -774,6 +812,11 @@ impl Render for RootView {
                                         return this.child(sidebar);
                                     }),
                             );
+                    })
+                    // The dropdown a page opened stands over the walk at the window's foot,
+                    // the way the toast stack does.
+                    .when_some(self.dropdown.clone(), |this, dropdown| {
+                        return this.child(dropdown);
                     })
                     .child(self.stack.clone())
             }

@@ -4,17 +4,16 @@
  */
 
 use gpui::{
-    App, ClickEvent, Context, ElementId, EventEmitter, FontWeight, Hsla, IntoElement, MouseButton,
+    App, Context, ElementId, EventEmitter, FontWeight, Hsla, IntoElement, MouseButton,
     MouseDownEvent, Point, Pixels, Render, Window, div, prelude::*, px,
 };
 
 use jellyfin::{Item, Kind};
 use router::Destination;
 use state::toast::Toasts;
-use ui::{
-    ActiveTheme as _, Artwork, Label, Menu, MenuItem, Pressing as _, PRESS_SCALE_CARD, Text,
-};
+use ui::{ActiveTheme as _, Artwork, Label, Pressing as _, PRESS_SCALE_CARD, Text};
 
+use crate::dropdown::{DropdownView, Row};
 use crate::pick;
 
 /// The width of the wide card the design gives the Continue watching rows, and of the poster
@@ -249,61 +248,67 @@ fn edge_of(wide: bool) -> u32 {
     };
 }
 
-/// The menu a card's right button opens: the acts the design gives a poster. The acts that
-/// walk — play, play from start — stand in with the watch or the detail page for the item;
-/// the acts that ask the server for something say so plainly until the read behind them
-/// exists, and the toast they carry is the one the real act will carry once it is hooked.
+/// The dropdown a card's right button or the hero's more button opens: the acts the design
+/// gives a poster. The acts that walk — play, play from start — stand in with the watch or
+/// the detail page for the item; the acts that ask the server for something say so plainly
+/// until the read behind them exists, and the toast they carry is the one the real act will
+/// carry once it is hooked.
 // TODO: hook the favorite, watched, metadata and collection acts to their reads as those
 // arrive; the toast they show is the notice the real act owes the user.
-pub fn menu(item: &Item, to: Destination) -> Menu {
+pub fn dropdown(item: &Item, at: Point<Pixels>, to: Destination) -> DropdownView {
     let walk = item.clone();
     let walk_to = to.clone();
-    let playback = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+    let playback = move |cx: &mut App| {
         pick::set(walk_to.clone(), walk.clone(), cx);
         router::navigate(walk_to.clone(), cx);
+    };
+    let from_start = item.clone();
+    let from_to = to.clone();
+    let play_from_start = move |cx: &mut App| {
+        pick::set(from_to.clone(), from_start.clone(), cx);
+        router::navigate(from_to.clone(), cx);
     };
     let watched = match item.played {
         true => "Mark as unwatched",
         false => "Mark as watched",
     };
-    return Menu::new("card-menu")
-        .item(
-            MenuItem::new("card-play", "Play")
-                .icon("icons/play.svg")
-                .on_click(playback.clone()),
-        )
-        .item(
-            MenuItem::new("card-play-start", "Play from start")
-                .icon("icons/play.svg")
-                .on_click(playback),
-        )
-        .item(
-            MenuItem::new("card-favorite", "Add to favorites")
-                .icon("icons/heart.svg")
-                .on_click(unhooked("Adding to favorites is not hooked yet.")),
-        )
-        .item(
-            MenuItem::new("card-watched", watched)
-                .icon("icons/circle-check.svg")
-                .on_click(unhooked("Marking an item as watched is not hooked yet.")),
-        )
-        .item(MenuItem::separator("card-separator"))
-        .item(
-            MenuItem::new("card-refresh", "Refresh metadata")
-                .icon("icons/refresh-cw.svg")
-                .on_click(unhooked("Refreshing metadata is not hooked yet.")),
-        )
-        .item(
-            MenuItem::new("card-collection", "Add to collection")
-                .icon("icons/list-plus.svg")
-                .on_click(unhooked("Adding to a collection is not hooked yet.")),
-        );
+    return DropdownView::new(
+        at,
+        vec![
+            Row::new("Play", Some("icons/play.svg"), playback),
+            Row::new(
+                "Play from start",
+                Some("icons/play.svg"),
+                play_from_start,
+            ),
+            Row::new(
+                "Add to favorites",
+                Some("icons/heart.svg"),
+                unhooked("Adding to favorites is not hooked yet."),
+            ),
+            Row::new(
+                watched,
+                Some("icons/circle-check.svg"),
+                unhooked("Marking an item as watched is not hooked yet."),
+            ),
+            Row::new(
+                "Refresh metadata",
+                Some("icons/refresh-cw.svg"),
+                unhooked("Refreshing metadata is not hooked yet."),
+            ),
+            Row::new(
+                "Add to collection",
+                Some("icons/list-plus.svg"),
+                unhooked("Adding to a collection is not hooked yet."),
+            ),
+        ],
+    );
 }
 
-/// One of the menu's handlers for an act whose read does not exist yet: it says so, in the
+/// One of the dropdown's rows for an act whose read does not exist yet: it says so, in the
 /// words the real act will carry once it is hooked.
-fn unhooked(what: &'static str) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+fn unhooked(what: &'static str) -> impl Fn(&mut App) + 'static {
+    move |cx: &mut App| {
         Toasts::show(state::toast::Kind::Info, what, cx);
     }
 }
