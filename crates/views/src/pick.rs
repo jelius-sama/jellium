@@ -21,9 +21,10 @@ pub fn set(to: Destination, item: Item, cx: &mut App) {
     cx.set_global(Pick(Some((to, item))));
 }
 
-/// The item `to` stands in for, or none when the page was walked to without one.
+/// The item `to` stands in for, or none when the page was walked to without one, or no
+/// walk has happened at all yet.
 pub fn current(to: &Destination, cx: &App) -> Option<Item> {
-    let global = cx.global::<Pick>();
+    let global = cx.try_global::<Pick>()?;
     return global
         .0
         .as_ref()
