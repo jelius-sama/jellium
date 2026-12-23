@@ -36,7 +36,10 @@ impl Language {
 
     pub(crate) fn sources(self) -> &'static [(&'static str, &'static str)] {
         return match self.id() {
-            "en-US" => &[("ui", include_str!("../../../assets/i18n/en-US/ui.ftl"))],
+            "en-US" => &[
+                ("ui", include_str!("../../../assets/i18n/en-US/ui.ftl")),
+                ("app", include_str!("../../../assets/i18n/en-US/app.ftl")),
+            ],
             _ => &[],
         };
     }

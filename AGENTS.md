@@ -28,8 +28,8 @@ crates/
 ```
 
 Dependency direction is one-way:
-- `screens` → `views`, `state`, `router`, `jellyfin`, `ui` (may also use `storage`, `icons`, `i18n` as needed)
-- `views` → `state`, `router`, `jellyfin`, `ui`, `icons` (`views` must not depend on `screens`; `i18n` per temporary string rule below)
+- `screens` → `views`, `state`, `router`, `jellyfin`, `ui`, `i18n` (may also use `storage`, `icons` as needed)
+- `views` → `state`, `router`, `jellyfin`, `ui`, `icons`, `i18n` (`views` must not depend on `screens`)
 - `state` → `router`
 - `ui`, `i18n`, `icons` → `gpui`
 - `src/` may depend on any crate (including both `screens` and `views`). No crate may depend on `src/` or undeclared sibling crates. Move code rather than breaking the dependency graph.
@@ -112,7 +112,7 @@ Applies to all crates except Sonora-derived `crates/ui`, `crates/i18n`, and `cra
    - `crates/screens` — top-level pages and events (`root.rs` subscribes and bridges screens to state)
    - `src/` — binary bootstrap, root shell, actions, assets, themes, config constants, Hyprland IPC
 4. **Pragmatic dependencies:** Favor well-maintained crates (`reqwest`, `serde`, `serde_json`, `tokio`, `image`, `libmpv` bindings, etc.) over boilerplate. Pin versions in root `[workspace.dependencies]` and consume with `.workspace = true`.
-5. **Hardcoded English strings (temporary):** Until multi-language support is prioritized, write user-facing strings in `crates/views` and `crates/screens` as English literals rather than adding new `crates/i18n` Fluent keys. Migration is tracked as a separate issue.
+5. **Localization:** Put user-facing strings for `crates/views` and `crates/screens` in `assets/i18n/en-US/app.ftl` (keeping `ui.ftl` for `crates/ui`) and access them via `i18n::t!` or `i18n::lookup`. Leave server-returned strings and log messages untouched.
 
 ---
 

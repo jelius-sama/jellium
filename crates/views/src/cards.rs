@@ -10,6 +10,7 @@ use gpui::{
     MouseDownEvent, Pixels, Point, Render, Window, div, prelude::*, px,
 };
 
+use i18n::t;
 use jellyfin::{Item, Kind};
 use router::Destination;
 use ui::{ActiveTheme as _, Artwork, Label, PRESS_SCALE_CARD, Pressing as _, Text};
@@ -119,7 +120,9 @@ impl CardView {
             Kind::Episode => {
                 let mut parts: Vec<String> = Vec::new();
                 match (item.season, item.episode) {
-                    (Some(season), Some(episode)) => parts.push(format!("S{season} · E{episode}")),
+                    (Some(season), Some(episode)) => {
+                        parts.push(t!("card-episode", season = season, episode = episode).to_string());
+                    }
                     _ => {
                         if let Some(series) = &item.series {
                             parts.push(series.clone());
@@ -127,17 +130,13 @@ impl CardView {
                     }
                 }
                 if let Some(left) = item.remaining() {
-                    parts.push(format!("{} left", ui::runtime(left)));
+                    let remaining = ui::runtime(left);
+                    parts.push(t!("media-time-left", remaining = &remaining).to_string());
                 }
                 return parts.join(" · ");
             }
             Kind::Series if item.children > 0 => {
-                let seasons = if item.children == 1 {
-                    "season"
-                } else {
-                    "seasons"
-                };
-                return format!("{} {seasons}", item.children);
+                return t!("card-seasons", count = item.children).to_string();
             }
             _ => {}
         }
@@ -284,20 +283,24 @@ pub fn rows(item: &Item, to: Destination, on_act: OnAct) -> Vec<Row> {
     let act_watched = on_act.clone();
     let act_refresh = on_act.clone();
     let watched_label = match item.played {
-        true => "Mark as unwatched",
-        false => "Mark as watched",
+        true => t!("action-mark-unwatched"),
+        false => t!("action-mark-watched"),
     };
     let favorite_label = match item.favorite {
-        true => "Remove from favorites",
-        false => "Add to favorites",
+        true => t!("action-remove-favorite"),
+        false => t!("action-add-favorite"),
     };
     let favorite_icon = match item.favorite {
         true => "icons/heart-filled.svg",
         false => "icons/heart.svg",
     };
     return vec![
-        Row::act("Play", Some("icons/play.svg"), playback),
-        Row::act("Play from start", Some("icons/play.svg"), play_from_start),
+        Row::act(t!("action-play"), Some("icons/play.svg"), playback),
+        Row::act(
+            t!("action-play-from-start"),
+            Some("icons/play.svg"),
+            play_from_start,
+        ),
         Row::rule(),
         Row::act(favorite_label, Some(favorite_icon), move |cx: &mut App| {
             (act_favorite)(Act::Favorite(favorite.clone()), cx);
@@ -311,7 +314,7 @@ pub fn rows(item: &Item, to: Destination, on_act: OnAct) -> Vec<Row> {
         ),
         Row::rule(),
         Row::act(
-            "Refresh metadata",
+            t!("action-refresh-metadata"),
             Some("icons/refresh-cw.svg"),
             move |cx: &mut App| {
                 (act_refresh)(Act::Refresh(refreshed.clone()), cx);

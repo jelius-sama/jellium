@@ -13,6 +13,7 @@ use gpui::{
     px,
 };
 
+use i18n::t;
 use jellyfin::Session;
 use state::toast::{Kind, Toasts};
 use ui::{ActiveTheme as _, Button, Glass as _, Input, Linger, Rising as _};
@@ -106,7 +107,7 @@ impl DropdownView {
         item: String,
         cx: &mut Context<Self>,
     ) -> Self {
-        let filter = cx.new(|cx| return Input::new("Filter or new collection", cx));
+        let filter = cx.new(|cx| return Input::new(t!("collection-filter-placeholder"), cx));
         cx.observe(&filter, |this, _input, cx| {
             this.submenu_selected = Some(0);
             cx.notify();
@@ -455,16 +456,16 @@ impl DropdownView {
                     Ok(_) => Toasts::show(
                         Kind::Success,
                         match held {
-                            true => format!("Removed from {}", playlist.name),
-                            false => format!("Added to {}", playlist.name),
+                            true => t!("toast-collection-removed", name = &playlist.name),
+                            false => t!("toast-collection-added", name = &playlist.name),
                         },
                         cx,
                     ),
                     Err(err) => Toasts::with_detail(
                         Kind::Failed,
                         match held {
-                            true => "Failed to remove item from collection",
-                            false => "Failed to add item to collection",
+                            true => t!("toast-collection-remove-failed"),
+                            false => t!("toast-collection-add-failed"),
                         },
                         err.to_string(),
                         cx,
@@ -500,12 +501,16 @@ impl DropdownView {
             let _ = this.update(cx, |_this, cx| {
                 match answer {
                     Ok(made) => {
-                        Toasts::show(Kind::Success, format!("Added to {}", made.name), cx);
+                        Toasts::show(
+                            Kind::Success,
+                            t!("toast-collection-added", name = &made.name),
+                            cx,
+                        );
                     }
                     Err(err) => {
                         Toasts::with_detail(
                             Kind::Failed,
-                            "Failed to add item to collection",
+                            t!("toast-collection-add-failed"),
                             err.to_string(),
                             cx,
                         );
@@ -573,10 +578,7 @@ impl Render for DropdownView {
                     widest = widest.max(f32::from(ui::text_width(label.clone(), window)));
                 }
                 Row::Collection => {
-                    widest = widest.max(f32::from(ui::text_width(
-                        SharedString::from("Add to collection"),
-                        window,
-                    )));
+                    widest = widest.max(f32::from(ui::text_width(t!("collection-add"), window)));
                 }
                 Row::Rule => {}
             }
@@ -621,7 +623,7 @@ impl Render for DropdownView {
                         let button = Button::new("dropdown-collections")
                             .ghost()
                             .justify_start()
-                            .label("Add to collection")
+                            .label(t!("collection-add"))
                             .icon("icons/list-plus.svg")
                             .font_weight(FontWeight::NORMAL)
                             .when(is_selected, |button| {
@@ -725,8 +727,8 @@ impl Render for DropdownView {
                         .ghost()
                         .justify_start()
                         .label(match trimmed.is_empty() {
-                            true => "New collection".to_owned(),
-                            false => format!("New collection \"{trimmed}\""),
+                            true => t!("collection-new"),
+                            false => t!("collection-new-named", name = trimmed.as_str()),
                         })
                         .icon("icons/list-plus.svg")
                         .disabled(trimmed.is_empty())
@@ -750,7 +752,7 @@ impl Render for DropdownView {
                             .py(px(6.))
                             .text_sm()
                             .text_color(theme.muted_foreground)
-                            .child("No matching collections"),
+                            .child(t!("collection-no-matches")),
                     );
                 })
                 .children(
@@ -763,8 +765,8 @@ impl Render for DropdownView {
                                 .ghost()
                                 .justify_start()
                                 .label(match held {
-                                    true => format!("Remove from {}", playlist.name),
-                                    false => format!("Add to {}", playlist.name),
+                                    true => t!("collection-remove-from", name = &playlist.name),
+                                    false => t!("collection-add-to", name = &playlist.name),
                                 })
                                 .icon(match held {
                                     true => "icons/x.svg",
