@@ -17,5 +17,6 @@ pub mod chrome;
 pub mod home;
 pub mod login;
 pub mod placeholder;
+pub mod pick;
 pub mod sidebar;
 pub mod splash;
