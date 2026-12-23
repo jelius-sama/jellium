@@ -7,46 +7,41 @@ use std::rc::Rc;
 
 use gpui::{
     App, Context, ElementId, EventEmitter, FontWeight, Hsla, IntoElement, MouseButton,
-    MouseDownEvent, Point, Pixels, Render, Window, div, prelude::*, px,
+    MouseDownEvent, Pixels, Point, Render, Window, div, prelude::*, px,
 };
 
 use jellyfin::{Item, Kind};
 use router::Destination;
-use ui::{ActiveTheme as _, Artwork, Label, Pressing as _, PRESS_SCALE_CARD, Text};
+use ui::{ActiveTheme as _, Artwork, Label, PRESS_SCALE_CARD, Pressing as _, Text};
 
 use crate::dropdown::Row;
 use crate::pick;
 
-/// The width of the wide card the design gives the Continue watching rows, and of the poster
-/// of the rows under it; the wide card keeps its sixteen to nine and the poster its two to
-/// three.
+/// Artwork dimensions for Continue watching (16:9) and Recently added (2:3) cards.
 pub const WIDE_WIDTH: f32 = 272.0;
 pub const WIDE_HEIGHT: f32 = 153.0;
 pub const POSTER_WIDTH: f32 = 150.0;
 pub const POSTER_HEIGHT: f32 = 225.0;
-/// The corner a piece of artwork takes, the height of the progress bar along a wide card's
-/// foot, and the room the name over the artwork leaves.
 pub const ART_RADIUS: f32 = 8.0;
 pub const PROGRESS_HEIGHT: f32 = 4.0;
+/// Inner padding and border reserved inside `CardView` so the focus ring never clips against
+/// horizontal scroll containers or `.pressing(...)` layer bounds.
+pub const CARD_FOCUS_PAD: f32 = 4.0;
+pub const CARD_FOCUS_BORDER: f32 = 2.0;
+pub const CARD_FOCUS_INSET: f32 = CARD_FOCUS_PAD + CARD_FOCUS_BORDER;
 const OVERLAY_INSET: f32 = 10.0;
-/// The edges the covers of each kind of card are asked at, past the size they are drawn so a
-/// HiDPI window finds them ready.
 const WIDE_EDGE: u32 = 640;
 const POSTER_EDGE: u32 = 320;
 
-/// What a card tells the screen holding it.
+/// Events emitted from a card to the screen that owns it.
 pub enum CardEvent {
-    /// The card's left button went down on it, asking the screen to walk to the page the
-    /// item belongs in.
     Press,
-    /// The card's right button went down at this place, asking for its menu there.
     ContextMenu { position: Point<Pixels> },
 }
 
 impl EventEmitter<CardEvent> for CardView {}
 
-/// The acts the card's menu performs on its item through the screen holding it, which
-/// answers them and draws what the server answers back.
+/// Actions triggered from a card's context menu.
 #[derive(Clone)]
 pub enum Act {
     Favorite(String),
@@ -54,20 +49,14 @@ pub enum Act {
     Refresh(String),
 }
 
-/// The screen's answer to an act, carried by the menu's rows.
 pub type OnAct = Rc<dyn Fn(Act, &mut App)>;
 
-/// One piece of the library as a card: its artwork with the progress a stopped playback left,
-/// its name and the caption that places it, and the press and the right button the design
-/// gives it. The screens that lay cards out in rows build them and place them; the card
-/// answers for its own drawing alone.
 pub struct CardView {
     item: Item,
     cover: Option<String>,
     wide: bool,
-    /// The page the card's press walks to: the watch page for what playback left behind, the
-    /// detail page for the newest items.
     to: Destination,
+    focused: bool,
 }
 
 impl CardView {
@@ -77,28 +66,31 @@ impl CardView {
             cover,
             wide,
             to,
+            focused: false,
         };
     }
 
-    /// The item the card draws, which the screen reads to build its menu.
     pub fn item(&self) -> &Item {
         return &self.item;
     }
 
-    /// Replaces the item the card draws, for the screen drawing a state the server just
-    /// answered back over it.
     pub fn apply(&mut self, item: Item, cx: &mut Context<Self>) {
         self.item = item;
         cx.notify();
     }
 
-    /// The page the card's press walks to.
+    pub fn set_focused(&mut self, focused: bool, cx: &mut Context<Self>) {
+        if self.focused == focused {
+            return;
+        }
+        self.focused = focused;
+        cx.notify();
+    }
+
     pub fn destination(&self) -> &Destination {
         return &self.to;
     }
 
-    /// The key the card stands under: the page it walks to and the item, so an item in two
-    /// rows keeps two cards apart.
     fn key(&self) -> String {
         let page = match self.to {
             Destination::Watch => "watch",
@@ -121,8 +113,6 @@ impl CardView {
         };
     }
 
-    /// The line under the card: where an episode sits in its series and what is left of it,
-    /// the seasons a series counts, else the year.
     fn caption(&self) -> String {
         let item = &self.item;
         match item.kind {
@@ -142,7 +132,11 @@ impl CardView {
                 return parts.join(" · ");
             }
             Kind::Series if item.children > 0 => {
-                let seasons = if item.children == 1 { "season" } else { "seasons" };
+                let seasons = if item.children == 1 {
+                    "season"
+                } else {
+                    "seasons"
+                };
                 return format!("{} {seasons}", item.children);
             }
             _ => {}
@@ -161,12 +155,22 @@ impl Render for CardView {
         let caption = self.caption();
         let width = self.width();
         let height = self.height();
+        let outer_width = width + CARD_FOCUS_INSET * 2.0;
+        let ring_color = match self.focused {
+            true => theme.primary,
+            false => Hsla::transparent_black(),
+        };
+
         let card = div()
             .id(self.key())
             .flex()
             .flex_col()
             .gap_2()
-            .w(px(width))
+            .w(px(outer_width))
+            .p(px(CARD_FOCUS_PAD))
+            .border(px(CARD_FOCUS_BORDER))
+            .border_color(ring_color)
+            .rounded(px(ART_RADIUS + CARD_FOCUS_INSET))
             .flex_none()
             .child(
                 div()
@@ -180,39 +184,35 @@ impl Render for CardView {
                             .wide(px(height))
                             .corner_radius(px(ART_RADIUS)),
                     )
-                    // The wide card carries the progress a stopped playback left and the name
-                    // over the artwork; the poster carries neither.
                     .when(self.wide, |this| {
-                        this.when_some(item.progress(), |this, share| {
-                            return this.child(
+                        return this
+                            .when_some(item.progress(), |this, share| {
+                                return this.child(
+                                    div()
+                                        .absolute()
+                                        .left_0()
+                                        .right_0()
+                                        .bottom_0()
+                                        .h(px(PROGRESS_HEIGHT))
+                                        .bg(Hsla::black().opacity(0.4))
+                                        .child(
+                                            div().h_full().w(px(width * share)).bg(theme.primary),
+                                        ),
+                                );
+                            })
+                            .child(
                                 div()
                                     .absolute()
-                                    .left_0()
-                                    .right_0()
-                                    .bottom_0()
-                                    .h(px(PROGRESS_HEIGHT))
-                                    .bg(Hsla::black().opacity(0.4))
+                                    .left(px(OVERLAY_INSET))
+                                    .right(px(OVERLAY_INSET))
+                                    .bottom(px(OVERLAY_INSET + PROGRESS_HEIGHT))
                                     .child(
-                                        div()
-                                            .h_full()
-                                            .w(px(width * share))
-                                            .bg(theme.primary),
+                                        Label::new(item.name.clone())
+                                            .text_size(theme.text(Text::Label))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(gpui::white()),
                                     ),
                             );
-                        })
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(OVERLAY_INSET))
-                                .right(px(OVERLAY_INSET))
-                                .bottom(px(OVERLAY_INSET + PROGRESS_HEIGHT))
-                                .child(
-                                    Label::new(item.name.clone())
-                                        .text_size(theme.text(Text::Label))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(gpui::white()),
-                                ),
-                        )
                     }),
             )
             .child(
@@ -227,15 +227,18 @@ impl Render for CardView {
                         .text_color(theme.muted_foreground),
                 );
             })
-            .on_mouse_down(MouseButton::Right, cx.listener(|_this, event: &MouseDownEvent, _, cx| {
-                cx.emit(CardEvent::ContextMenu {
-                    position: event.position,
-                });
-            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|_this, event: &MouseDownEvent, _, cx| {
+                    cx.emit(CardEvent::ContextMenu {
+                        position: event.position,
+                    });
+                }),
+            )
             .on_click(cx.listener(|_this, _event, _window, cx| {
                 cx.emit(CardEvent::Press);
             }));
-        // The press the buttons wear, at the shallower depth the design gives a card.
+
         return card.pressing(
             &ElementId::Name(self.key().into()),
             PRESS_SCALE_CARD,
@@ -245,13 +248,7 @@ impl Render for CardView {
     }
 }
 
-/// Builds the card for an item at its kind's edge, for the screens that lay cards out.
-pub fn card(
-    session: &jellyfin::Session,
-    item: &Item,
-    wide: bool,
-    to: Destination,
-) -> CardView {
+pub fn card(session: &jellyfin::Session, item: &Item, wide: bool, to: Destination) -> CardView {
     return CardView::new(
         item.clone(),
         jellyfin::cover(session, item, edge_of(wide)),
@@ -260,7 +257,6 @@ pub fn card(
     );
 }
 
-/// The edge a card of the kind is asked at.
 fn edge_of(wide: bool) -> u32 {
     return match wide {
         true => WIDE_EDGE,
@@ -268,11 +264,6 @@ fn edge_of(wide: bool) -> u32 {
     };
 }
 
-/// The rows of the dropdown a card's right button or the hero's more button opens: the
-/// acts the design gives a poster. The acts that walk — play, play from start — stand in
-/// with the watch or the detail page for the item; the acts that change the item go to the
-/// screen holding it, which answers them and draws the mark afterwards; the collection
-/// entry opens the collections beside the menu.
 pub fn rows(item: &Item, to: Destination, on_act: OnAct) -> Vec<Row> {
     let walk = item.clone();
     let walk_to = to.clone();
@@ -308,13 +299,9 @@ pub fn rows(item: &Item, to: Destination, on_act: OnAct) -> Vec<Row> {
         Row::act("Play", Some("icons/play.svg"), playback),
         Row::act("Play from start", Some("icons/play.svg"), play_from_start),
         Row::rule(),
-        Row::act(
-            favorite_label,
-            Some(favorite_icon),
-            move |cx: &mut App| {
-                (act_favorite)(Act::Favorite(favorite.clone()), cx);
-            },
-        ),
+        Row::act(favorite_label, Some(favorite_icon), move |cx: &mut App| {
+            (act_favorite)(Act::Favorite(favorite.clone()), cx);
+        }),
         Row::act(
             watched_label,
             Some("icons/circle-check.svg"),

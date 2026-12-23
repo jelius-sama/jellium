@@ -6,8 +6,8 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, AnyView, Context, Entity, Hsla, Render, Window, div,
-    prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, AnyView, Context, Entity, Focusable as _, Hsla,
+    Render, Window, div, prelude::*, px,
 };
 
 use router::Direction;
@@ -102,6 +102,7 @@ pub struct RootView {
     dropdown: Option<Entity<DropdownView>>,
     session: Option<Session>,
     opacity: f32,
+    refocus_screen: bool,
 }
 
 impl RootView {
@@ -127,6 +128,7 @@ impl RootView {
             dropdown: None,
             session: None,
             opacity,
+            refocus_screen: false,
         };
         // The trail opens on the sign-in, but putting its page on show at birth would walk
         // the splash out over a frame: the splash wears until the startup's check answers,
@@ -143,6 +145,7 @@ impl RootView {
             let _ = weak.update(cx, |this, cx| {
                 if this.dropdown.is_some() {
                     this.dropdown = None;
+                    this.refocus_screen = true;
                     cx.notify();
                 }
             });
@@ -456,6 +459,7 @@ impl RootView {
         match _event {
             DropdownEvent::Close => {
                 this.dropdown = None;
+                this.refocus_screen = true;
                 cx.notify();
             }
         }
@@ -517,24 +521,22 @@ impl RootView {
                     return jellyfin::verify_session(&check);
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| {
-                match verified {
-                    Ok(()) => this.finish_restore(Some(session), None, cx),
-                    Err(err) => {
-                        if let JellyfinError::Status(status) = &err
-                            && matches!(status.as_u16(), 401 | 403)
-                        {
-                            cx.background_executor()
-                                .spawn(async {
-                                    match storage::clear_session() {
-                                        Ok(_) => {}
-                                        Err(err) => eprintln!("[storage] {}", err),
-                                    }
-                                })
-                                .detach();
-                        }
-                        this.finish_restore(None, Some(session), cx);
+            let _ = this.update(cx, |this, cx| match verified {
+                Ok(()) => this.finish_restore(Some(session), None, cx),
+                Err(err) => {
+                    if let JellyfinError::Status(status) = &err
+                        && matches!(status.as_u16(), 401 | 403)
+                    {
+                        cx.background_executor()
+                            .spawn(async {
+                                match storage::clear_session() {
+                                    Ok(_) => {}
+                                    Err(err) => eprintln!("[storage] {}", err),
+                                }
+                            })
+                            .detach();
                     }
+                    this.finish_restore(None, Some(session), cx);
                 }
             });
         })
@@ -613,6 +615,17 @@ impl RootView {
 
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // restore focus once the dropdown is gone
+        if self.refocus_screen && self.dropdown.is_none() {
+            self.refocus_screen = false;
+            if let Screen::Home(home) = &self.screen {
+                let handle = home.read(cx).focus_handle(cx);
+                window.defer(cx, move |window, cx| {
+                    window.focus(&handle, cx);
+                });
+            }
+        }
+
         let theme = *cx.theme();
         let destination = router::trail(cx).read(cx).current();
         // The sign-in and the splash wear the whole window; the rest walk in the shell.
@@ -642,17 +655,23 @@ impl Render for RootView {
             self.fold.jump(target);
             target
         } else {
-            self.fold.follow(target, Springs::RESPONSIVE, 0.5, window, cx)
+            self.fold
+                .follow(target, Springs::RESPONSIVE, 0.5, window, cx)
         };
         // The sheet rides the narrow window's overlay: one spring walks its scrim and its
         // panel together between closed and open, and a desktop that asks for stillness
         // gets the sheet at once.
-        let sheet_target = if self.narrow && self.sheet_open { 1. } else { 0. };
+        let sheet_target = if self.narrow && self.sheet_open {
+            1.
+        } else {
+            0.
+        };
         let sheet = if cx.reduce_motion() {
             self.sheet.jump(sheet_target);
             sheet_target
         } else {
-            self.sheet.follow(sheet_target, Springs::FLIGHT, 0.001, window, cx)
+            self.sheet
+                .follow(sheet_target, Springs::FLIGHT, 0.001, window, cx)
         };
         let panel_width = if full {
             width
@@ -661,10 +680,7 @@ impl Render for RootView {
             // panel wears all but the right margin, and the slide travels that.
             width - PANEL_MARGIN
         } else {
-            width
-                - PANEL_MARGIN
-                - fold_width
-                - PANEL_MARGIN * (1. - fold_width / SIDEBAR_WIDTH)
+            width - PANEL_MARGIN - fold_width - PANEL_MARGIN * (1. - fold_width / SIDEBAR_WIDTH)
         };
         let page = self.page(window, cx, panel_width);
         // The startup's handover dissolves the page in as the splash gives way, on gpui's
@@ -723,7 +739,8 @@ impl Render for RootView {
                     self.shell.jump(target);
                     target
                 } else {
-                    self.shell.follow(target, Springs::RESPONSIVE, 0.001, window, cx)
+                    self.shell
+                        .follow(target, Springs::RESPONSIVE, 0.001, window, cx)
                 };
                 // The sidebar rides in a wrapper the fold's width wears and clips, so the
                 // fold narrows the walk away with the curve rather than cutting it. On the

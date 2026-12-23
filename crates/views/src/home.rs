@@ -3,62 +3,52 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, EventEmitter, FontWeight, Hsla, IntoElement, Render, Window, div,
-    prelude::*, px,
+    AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
+    IntoElement, KeyDownEvent, MouseButton, Pixels, Point, Render, ScrollHandle, Window, div,
+    point, prelude::*, px,
 };
 
 use jellyfin::{Item, Session};
 use router::Destination;
 use state::toast::{Kind, Toasts};
-use ui::{ActiveTheme as _, Button, CoverPalette, Label, Scroller, Scrollbar, Skeleton, Text};
+use ui::{ActiveTheme as _, Button, CoverPalette, Label, Scrollbar, Scroller, Skeleton, Text};
 
 use crate::cards::{
-    self, POSTER_HEIGHT, POSTER_WIDTH, WIDE_HEIGHT, WIDE_WIDTH, Act, CardEvent, CardView,
+    self, Act, CARD_FOCUS_INSET, CardEvent, CardView, POSTER_HEIGHT, POSTER_WIDTH, WIDE_HEIGHT,
+    WIDE_WIDTH,
 };
 use crate::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
 use crate::dropdown::DropdownView;
 use crate::pick;
 
-/// The room the design leaves around the page's columns, in pixels.
 const PANEL_PAD: f32 = 32.0;
-/// The gap the sections leave between them, and the room a section title leaves above its
-/// row.
 const SECTION_GAP: f32 = 26.0;
 const SECTION_HEAD: f32 = 12.0;
-/// The gap the cards of one row leave between them.
+/// Visual gap between card artworks; actual flex gap shrinks by each card's focus inset.
 const ROW_GAP: f32 = 16.0;
-/// How far down the panel the wash reaches, the head the page's colours tint.
+/// Extra padding inside horizontal scroll rows so HiDPI focus ring edges never clip.
+const ROW_SCROLL_PAD: f32 = 2.0;
+/// Vertical clearance above a focused row so its section heading scrolls into view too.
+const SECTION_REVEAL_PAD: f32 = 48.0;
 const WASH_HEIGHT: f32 = 360.0;
-/// The share of each wash blob's colour that lays down, so the panel reads through it.
 const WASH_ALPHA: f32 = 0.5;
-/// The side the hero's round buttons stand at, and the gap the buttons leave between them.
 const ROUND_BUTTON: f32 = 40.0;
 const BUTTON_GAP: f32 = 10.0;
-/// How many items each row reads from the server.
 const RESUME_LIMIT: usize = 12;
 const RECENT_LIMIT: usize = 12;
-/// The edge the hero's cover is sampled at for the wash's hues.
 const PALETTE_EDGE: u32 = 300;
+const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
 
-/// What the home page tells the rest of the app.
 pub enum HomeEvent {
-    /// A right button or the more button opened the item's dropdown, which the shell draws
-    /// at the window's foot so it stands over whatever opened it.
     Dropdown(gpui::Entity<DropdownView>),
 }
 
 impl EventEmitter<HomeEvent> for HomeView {}
 
-/// The room the narrow column leaves above itself: the floating bar's height and the
-/// design's column padding, less the gutter the shell already leaves above the narrow
-/// panel, so the hero stands at the same height in both modes.
-const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
-
-/// What the home page has read so far: the rows on their way, the server's answer, or the
-/// failure that stopped them.
 enum Load {
     Loading,
     Failed(String),
@@ -68,29 +58,47 @@ enum Load {
     },
 }
 
-/// The first page after a sign-in: the hero of what the user left watching, the row it
-/// continues from, and the newest items the library carries. The hero's controls and the
-/// cards' own acts wait on playback, favorites and the detail pages; the page reads, lays
-/// out and answers the right button with the card's menu.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FocusRow {
+    Resume,
+    Recent,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FocusPos {
+    row: FocusRow,
+    col: usize,
+}
+
 pub struct HomeView {
     session: Session,
     load: Load,
-    /// The palette of the hero's cover, sampled once the rows are in and the cover has
-    /// decoded small enough to read; its hues are the wash the panel's head wears.
     tint: Option<CoverPalette>,
-    /// The scrollbar of the page's column, which the scroller draws beside it.
     scrollbar: gpui::Entity<Scrollbar>,
-    /// The cards of the two rows, as the screen holds them so the right button can ask for
-    /// their menus.
     resume_cards: Vec<gpui::Entity<CardView>>,
     recent_cards: Vec<gpui::Entity<CardView>>,
+    resume_scroll: ScrollHandle,
+    recent_scroll: ScrollHandle,
+    scroller_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    resume_row_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    recent_row_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    resume_card_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    recent_card_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    focus_handle: FocusHandle,
+    needs_focus: bool,
+    focused: Option<FocusPos>,
+}
+
+impl Focusable for HomeView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        return self.focus_handle.clone();
+    }
 }
 
 impl HomeView {
     pub fn new(session: Session, cx: &mut Context<Self>) -> Self {
         let me = cx.entity_id();
-        let scrollbar =
-            cx.new(move |_| Scrollbar::new(gpui::ScrollHandle::new()).watching(me));
+        let scrollbar = cx.new(move |_| Scrollbar::new(ScrollHandle::new()).watching(me));
         let mut this = Self {
             session,
             load: Load::Loading,
@@ -98,22 +106,25 @@ impl HomeView {
             scrollbar,
             resume_cards: Vec::new(),
             recent_cards: Vec::new(),
+            resume_scroll: ScrollHandle::new(),
+            recent_scroll: ScrollHandle::new(),
+            scroller_bounds: Rc::new(Cell::new(None)),
+            resume_row_bounds: Rc::new(Cell::new(None)),
+            recent_row_bounds: Rc::new(Cell::new(None)),
+            resume_card_bounds: Rc::new(RefCell::new(Vec::new())),
+            recent_card_bounds: Rc::new(RefCell::new(Vec::new())),
+            focus_handle: cx.focus_handle(),
+            needs_focus: true,
+            focused: None,
         };
         this.fetch(cx);
-        // TODO: keyboard navigation across the rows — arrows walking a rest across the
-        // cards, enter opening it, the ring following — was tried twice and left out: the
-        // row's scroll would not draw the movement on the display under test, and the ring
-        // clipped at the view's edge; both the handle moved on its own and the rail's glide
-        // left the symptom standing. It needs a pass with a display to settle it on.
         return this;
     }
 
-    /// Asks the server for both rows on a task of its own, so the page keeps drawing while
-    /// the network answers, lays the cards out, and samples the hero's palette once they are
-    /// in.
     fn fetch(&mut self, cx: &mut Context<Self>) {
         self.load = Load::Loading;
         self.tint = None;
+        self.focused = None;
         let session = self.session.clone();
         cx.spawn(async move |this, cx| {
             let read = cx
@@ -136,13 +147,13 @@ impl HomeView {
                 this.resume_cards = resume
                     .iter()
                     .map(|item| {
-                        Self::open_card(session, item, true, Destination::Watch, cx)
+                        return Self::open_card(session, item, true, Destination::Watch, cx);
                     })
                     .collect();
                 this.recent_cards = recent
                     .iter()
                     .map(|item| {
-                        Self::open_card(session, item, false, Destination::Detail, cx)
+                        return Self::open_card(session, item, false, Destination::Detail, cx);
                     })
                     .collect();
                 this.sample_tint(cx);
@@ -153,8 +164,6 @@ impl HomeView {
         .detach();
     }
 
-    /// Builds one card of a row and signs the page up for the menu and the walk its right
-    /// button and press ask for.
     fn open_card(
         session: &Session,
         item: &Item,
@@ -167,7 +176,6 @@ impl HomeView {
         return card;
     }
 
-    /// The cards of one row, for the rows rebuilt when an act changes them.
     fn open_cards(
         &self,
         items: &[Item],
@@ -177,30 +185,293 @@ impl HomeView {
     ) -> Vec<gpui::Entity<CardView>> {
         return items
             .iter()
-            .map(|item| Self::open_card(&self.session, item, wide, to.clone(), cx))
+            .map(|item| return Self::open_card(&self.session, item, wide, to.clone(), cx))
             .collect();
     }
 
-    /// Walks to the page an item belongs in, holding it as the stand-in page's item.
+    fn row_cards(&self, row: FocusRow) -> &[gpui::Entity<CardView>] {
+        return match row {
+            FocusRow::Resume => &self.resume_cards,
+            FocusRow::Recent => &self.recent_cards,
+        };
+    }
+
+    fn first_non_empty_row(&self) -> Option<FocusRow> {
+        if !self.resume_cards.is_empty() {
+            return Some(FocusRow::Resume);
+        }
+        if !self.recent_cards.is_empty() {
+            return Some(FocusRow::Recent);
+        }
+        return None;
+    }
+
+    fn set_card_focused(&self, pos: FocusPos, focused: bool, cx: &mut Context<Self>) {
+        if let Some(card) = self.row_cards(pos.row).get(pos.col) {
+            card.update(cx, |card, cx| {
+                card.set_focused(focused, cx);
+            });
+        }
+    }
+
+    fn clear_focus(&mut self, cx: &mut Context<Self>) {
+        if let Some(prev) = self.focused.take() {
+            self.set_card_focused(prev, false, cx);
+            cx.notify();
+        }
+    }
+
+    fn set_focus(&mut self, next: Option<FocusPos>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(prev) = self.focused {
+            if self.focused != next {
+                self.set_card_focused(prev, false, cx);
+            }
+        }
+        self.focused = next;
+        if let Some(pos) = next {
+            self.set_card_focused(pos, true, cx);
+            self.scroll_focused_into_view(pos, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Scrolls the active row horizontally (using GPUI's negative X scroll offsets) and the page
+    /// vertically so the focused card and its full focus ring stay visible.
+    fn scroll_focused_into_view(&self, pos: FocusPos, window: &mut Window, cx: &mut Context<Self>) {
+        let (handle, row_bounds_cell, content_w) = match pos.row {
+            FocusRow::Resume => (&self.resume_scroll, &self.resume_row_bounds, WIDE_WIDTH),
+            FocusRow::Recent => (&self.recent_scroll, &self.recent_row_bounds, POSTER_WIDTH),
+        };
+
+        if let Some(row_vp) = row_bounds_cell.get() {
+            let viewport_w = f32::from(row_vp.size.width);
+            if viewport_w > 0.0 {
+                let outer_w = content_w + CARD_FOCUS_INSET * 2.0;
+                let gap = (ROW_GAP - CARD_FOCUS_INSET * 2.0).max(4.0);
+                let card_left = ROW_SCROLL_PAD + pos.col as f32 * (outer_w + gap);
+                let card_right = card_left + outer_w;
+                let current_x = (-f32::from(handle.offset().x)).max(0.0);
+                let max_x = f32::from(handle.max_offset().x).max(0.0);
+                let mut target_x = current_x;
+                if card_left - ROW_SCROLL_PAD < current_x {
+                    target_x = (card_left - ROW_SCROLL_PAD).max(0.0);
+                } else if card_right + ROW_SCROLL_PAD > current_x + viewport_w {
+                    target_x = (card_right + ROW_SCROLL_PAD - viewport_w).max(0.0);
+                }
+                target_x = target_x.clamp(0.0, max_x);
+                if (target_x - current_x).abs() > 0.5 {
+                    handle.set_offset(point(px(-target_x), px(0.0)));
+                }
+            }
+
+            if let Some(scroller_vp) = self.scroller_bounds.get() {
+                let scroller_top = f32::from(scroller_vp.origin.y);
+                let scroller_bottom = f32::from(scroller_vp.bottom());
+                let row_top = f32::from(row_vp.origin.y);
+                let row_bottom = f32::from(row_vp.bottom());
+                let current_y = f32::from(self.scrollbar.read(cx).offset()).max(0.0);
+                let max_y = f32::from(self.scrollbar.read(cx).hidden()).max(0.0);
+                let mut target_y = current_y;
+                if row_bottom + PANEL_PAD > scroller_bottom {
+                    target_y = current_y + (row_bottom + PANEL_PAD - scroller_bottom);
+                } else if row_top - SECTION_REVEAL_PAD < scroller_top {
+                    target_y = current_y - (scroller_top - (row_top - SECTION_REVEAL_PAD));
+                }
+                target_y = target_y.clamp(0.0, max_y);
+                if (target_y - current_y).abs() > 1.0 {
+                    if cx.reduce_motion() {
+                        self.scrollbar
+                            .read(cx)
+                            .scroll()
+                            .set_offset(point(px(0.0), px(-target_y)));
+                    } else {
+                        self.scrollbar.update(cx, |bar, _| {
+                            bar.aim(px(-target_y), window);
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    fn focused_anchor(&self, pos: FocusPos) -> Point<Pixels> {
+        let (card_bounds, row_bounds) = match pos.row {
+            FocusRow::Resume => (&self.resume_card_bounds, &self.resume_row_bounds),
+            FocusRow::Recent => (&self.recent_card_bounds, &self.recent_row_bounds),
+        };
+        if let Some(rect) = card_bounds.borrow().get(pos.col).copied() {
+            return point(rect.origin.x + px(16.0), rect.origin.y + px(16.0));
+        }
+        if let Some(row_rect) = row_bounds.get() {
+            return point(row_rect.origin.x + px(16.0), row_rect.origin.y + px(16.0));
+        }
+        return point(px(PANEL_PAD), px(PANEL_PAD));
+    }
+
+    fn open_dropdown_for(
+        &self,
+        item: &Item,
+        to: Destination,
+        position: Point<Pixels>,
+        keyboard: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let weak = cx.weak_entity();
+        let on_act = Rc::new(move |act: Act, cx: &mut App| {
+            let _ = weak.update(cx, |this, cx| this.act(act, cx));
+        });
+        let rows = cards::rows(item, to, on_act);
+        let session = self.session.clone();
+        let item_id = item.id.clone();
+        let dropdown = cx.new(|cx| {
+            let mut view = DropdownView::new(position, rows, session, item_id, cx);
+            if keyboard {
+                view.select_first();
+            }
+            return view;
+        });
+        cx.emit(HomeEvent::Dropdown(dropdown));
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.load, Load::Ready { .. }) {
+            return;
+        }
+        let mods = event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+
+        // Open context menu on the focused card via Menu/ContextMenu key or Shift+F10.
+        if key == "menu" || key == "contextmenu" || (key == "f10" && mods.shift) {
+            let Some(pos) = self.focused else {
+                return;
+            };
+            let Some(card) = self.row_cards(pos.row).get(pos.col) else {
+                return;
+            };
+            let item = card.read(cx).item().clone();
+            let to = card.read(cx).destination().clone();
+            let anchor = self.focused_anchor(pos);
+            self.open_dropdown_for(&item, to, anchor, true, cx);
+            cx.stop_propagation();
+            return;
+        }
+
+        // Ignore modified shortcuts (Ctrl/Alt/Super) so global bindings keep working.
+        if mods.control || mods.alt || mods.platform || mods.function {
+            return;
+        }
+
+        match key {
+            "left" => {
+                let next = match self.focused {
+                    Some(pos) => Some(FocusPos {
+                        row: pos.row,
+                        col: pos.col.saturating_sub(1),
+                    }),
+                    None => self
+                        .first_non_empty_row()
+                        .map(|row| return FocusPos { row, col: 0 }),
+                };
+                if next.is_some() {
+                    self.set_focus(next, window, cx);
+                    cx.stop_propagation();
+                }
+            }
+            "right" => {
+                let next = match self.focused {
+                    Some(pos) => {
+                        let len = self.row_cards(pos.row).len();
+                        match len > 0 {
+                            true => Some(FocusPos {
+                                row: pos.row,
+                                col: (pos.col + 1).min(len - 1),
+                            }),
+                            false => None,
+                        }
+                    }
+                    None => self
+                        .first_non_empty_row()
+                        .map(|row| return FocusPos { row, col: 0 }),
+                };
+                if next.is_some() {
+                    self.set_focus(next, window, cx);
+                    cx.stop_propagation();
+                }
+            }
+            "down" => {
+                let next = match self.focused {
+                    Some(pos) => match pos.row {
+                        FocusRow::Resume if !self.recent_cards.is_empty() => Some(FocusPos {
+                            row: FocusRow::Recent,
+                            col: pos.col.min(self.recent_cards.len() - 1),
+                        }),
+                        _ => Some(pos),
+                    },
+                    None => self
+                        .first_non_empty_row()
+                        .map(|row| return FocusPos { row, col: 0 }),
+                };
+                if next.is_some() {
+                    self.set_focus(next, window, cx);
+                    cx.stop_propagation();
+                }
+            }
+            "up" => {
+                let next = match self.focused {
+                    Some(pos) => match pos.row {
+                        FocusRow::Recent if !self.resume_cards.is_empty() => Some(FocusPos {
+                            row: FocusRow::Resume,
+                            col: pos.col.min(self.resume_cards.len() - 1),
+                        }),
+                        _ => Some(pos),
+                    },
+                    None => self
+                        .first_non_empty_row()
+                        .map(|row| return FocusPos { row, col: 0 }),
+                };
+                if next.is_some() {
+                    self.set_focus(next, window, cx);
+                    cx.stop_propagation();
+                }
+            }
+            "enter" => {
+                let Some(pos) = self.focused else {
+                    return;
+                };
+                let Some(card) = self.row_cards(pos.row).get(pos.col) else {
+                    return;
+                };
+                let item = card.read(cx).item().clone();
+                let to = card.read(cx).destination().clone();
+                self.press(&item, &to, cx);
+                cx.stop_propagation();
+            }
+            "escape" => {
+                if self.focused.is_some() {
+                    self.clear_focus(cx);
+                    cx.stop_propagation();
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn press(&mut self, item: &Item, to: &Destination, cx: &mut Context<Self>) {
         pick::set(to.clone(), item.clone(), cx);
         router::navigate(to.clone(), cx);
     }
 
-    /// The state of one item as the rows hold it, for the act to invert.
     fn state_of(&self, id: &str, read: impl Fn(&Item) -> bool) -> Option<bool> {
         if let Load::Ready { resume, recent } = &self.load {
             return resume
                 .iter()
                 .chain(recent.iter())
-                .find(|item| item.id == id)
+                .find(|item| return item.id == id)
                 .map(read);
         }
         return None;
     }
 
-    /// Draws a state the server answered back over the item in both rows and over the card
-    /// that draws it, so the mark wears the state the user just gave it.
     fn apply_state(&mut self, id: &str, apply: &dyn Fn(&mut Item), cx: &mut Context<Self>) {
         if let Load::Ready { resume, recent } = &mut self.load {
             for item in resume.iter_mut().chain(recent.iter_mut()) {
@@ -221,36 +492,55 @@ impl HomeView {
         cx.notify();
     }
 
-    /// Whether the item rests in the Continue watching row, which a watched mark empties.
     fn drops_from_resume(&self, id: &str) -> bool {
         return match &self.load {
-            Load::Ready { resume, .. } => resume.iter().any(|item| item.id == id),
+            Load::Ready { resume, .. } => resume.iter().any(|item| return item.id == id),
             _ => false,
         };
     }
 
-    /// Takes a watched item out of the Continue watching row and rebuilds it without the
-    /// card, the hero passing to the item behind it.
     fn drop_resume(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Load::Ready { resume, .. } = &mut self.load {
-            resume.retain(|item| item.id != id);
+            resume.retain(|item| return item.id != id);
         }
         let rest = match &self.load {
             Load::Ready { resume, .. } => resume.clone(),
             _ => Vec::new(),
         };
         self.resume_cards = self.open_cards(&rest, true, Destination::Watch, cx);
+        // Keep keyboard focus valid when a watched item is removed from Continue watching.
+        if let Some(pos) = self.focused {
+            if pos.row == FocusRow::Resume {
+                if !self.resume_cards.is_empty() {
+                    let clamped = FocusPos {
+                        row: FocusRow::Resume,
+                        col: pos.col.min(self.resume_cards.len() - 1),
+                    };
+                    self.focused = Some(clamped);
+                    self.set_card_focused(clamped, true, cx);
+                } else if !self.recent_cards.is_empty() {
+                    let fallback = FocusPos {
+                        row: FocusRow::Recent,
+                        col: 0,
+                    };
+                    self.focused = Some(fallback);
+                    self.set_card_focused(fallback, true, cx);
+                } else {
+                    self.focused = None;
+                }
+            }
+        }
         self.sample_tint(cx);
         cx.notify();
     }
 
-    /// Performs one act on the item through the server and draws what it answers back, the
-    /// way the marks wear the state the user just gave them.
     fn act(&mut self, act: Act, cx: &mut Context<Self>) {
         let session = self.session.clone();
         match act {
             Act::Favorite(id) => {
-                let favorite = self.state_of(&id, |item| item.favorite).unwrap_or(false);
+                let favorite = self
+                    .state_of(&id, |item| return item.favorite)
+                    .unwrap_or(false);
                 cx.spawn(async move |this, cx| {
                     let answer = cx
                         .background_executor()
@@ -284,7 +574,7 @@ impl HomeView {
                             }
                             Err(err) => Toasts::with_detail(
                                 Kind::Failed,
-                                "The mark did not stick",
+                                "Failed to update favorite status",
                                 err.to_string(),
                                 cx,
                             ),
@@ -295,7 +585,9 @@ impl HomeView {
                 .detach();
             }
             Act::Watched(id) => {
-                let played = self.state_of(&id, |item| item.played).unwrap_or(false);
+                let played = self
+                    .state_of(&id, |item| return item.played)
+                    .unwrap_or(false);
                 cx.spawn(async move |this, cx| {
                     let answer = cx
                         .background_executor()
@@ -333,7 +625,7 @@ impl HomeView {
                             }
                             Err(err) => Toasts::with_detail(
                                 Kind::Failed,
-                                "The mark did not stick",
+                                "Failed to update watched status",
                                 err.to_string(),
                                 cx,
                             ),
@@ -372,7 +664,7 @@ impl HomeView {
                             }
                             Err(err) => Toasts::with_detail(
                                 Kind::Failed,
-                                "The metadata did not refresh",
+                                "Failed to refresh metadata",
                                 err.to_string(),
                                 cx,
                             ),
@@ -400,27 +692,16 @@ impl HomeView {
             CardEvent::ContextMenu { position } => {
                 let to = card.read(cx).destination().clone();
                 let item = card.read(cx).item().clone();
-                let weak = cx.weak_entity();
-                let on_act = Rc::new(move |act: Act, cx: &mut App| {
-                    let _ = weak.update(cx, |this, cx| this.act(act, cx));
-                });
-                let rows = cards::rows(&item, to, on_act);
-                let session = this.session.clone();
-                let item_id = item.id.clone();
-                let dropdown =
-                    cx.new(|cx| return DropdownView::new(*position, rows, session, item_id, cx));
-                cx.emit(HomeEvent::Dropdown(dropdown));
+                this.open_dropdown_for(&item, to, *position, false, cx);
             }
         }
     }
 
-    /// Samples the palette of the hero's cover, the colours the wash lays over the panel's
-    /// head. A hero without a cover tints nothing.
     fn sample_tint(&self, cx: &mut Context<Self>) {
         let url = match &self.load {
-            Load::Ready { resume, .. } => {
-                resume.first().and_then(|item| jellyfin::cover(&self.session, item, PALETTE_EDGE))
-            }
+            Load::Ready { resume, .. } => resume
+                .first()
+                .and_then(|item| return jellyfin::cover(&self.session, item, PALETTE_EDGE)),
             _ => return,
         };
         let Some(url) = url else {
@@ -437,18 +718,32 @@ impl HomeView {
         .detach();
     }
 
-    /// The wash over the panel's head: one blob per hue the hero's cover names, laid where
-    /// the design lays them. None while the palette has not answered or names no hue.
     fn wash(&self) -> Option<AnyElement> {
-        let palette = self.tint?;
+        let Some(palette) = self.tint else {
+            return None;
+        };
         let mut wash = ui::Wash::new();
         let mut blobs = 0;
         if let Some(primary) = palette.primary {
-            wash = wash.blob(Hsla { a: WASH_ALPHA, ..primary }, [0.15, 0.20], [0.40, 0.70]);
+            wash = wash.blob(
+                Hsla {
+                    a: WASH_ALPHA,
+                    ..primary
+                },
+                [0.15, 0.20],
+                [0.40, 0.70],
+            );
             blobs += 1;
         }
         if let Some(secondary) = palette.secondary {
-            wash = wash.blob(Hsla { a: WASH_ALPHA, ..secondary }, [0.55, 0.], [0.45, 0.80]);
+            wash = wash.blob(
+                Hsla {
+                    a: WASH_ALPHA,
+                    ..secondary
+                },
+                [0.55, 0.],
+                [0.45, 0.80],
+            );
             blobs += 1;
         }
         if blobs == 0 {
@@ -466,25 +761,16 @@ impl HomeView {
         );
     }
 
-    /// The hero: the item playback left behind, named by what is left of it, its year, its
-    /// first genre and its run, and the row of controls the design gives it. The controls
-    /// wait on playback and favorites; for now they stand as the design lays them out and do
-    /// nothing.
     // TODO: wire the hero's press to playback and favorites once those views exist.
-    fn hero(
-        &self,
-        item: &Item,
-        theme: &ui::Theme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn hero(&self, item: &Item, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let head = match item.remaining() {
             Some(left) => format!("Continue watching · {} left", ui::runtime(left)),
             None => "Continue watching".to_owned(),
         };
         let meta = [
-            item.year.map(|year| year.to_string()),
+            item.year.map(|year| return year.to_string()),
             item.genres.first().cloned(),
-            item.runtime.map(|run| ui::runtime(run).to_string()),
+            item.runtime.map(|run| return ui::runtime(run).to_string()),
         ]
         .into_iter()
         .flatten()
@@ -569,24 +855,12 @@ impl HomeView {
                                     return;
                                 };
                                 let item = item.clone();
-                                let weak = cx.weak_entity();
-                                let on_act = Rc::new(move |act: Act, cx: &mut App| {
-                                    let _ = weak.update(cx, |this, cx| this.act(act, cx));
-                                });
-                                let rows = cards::rows(&item, Destination::Watch, on_act);
-                                let session = this.session.clone();
-                                let item_id = item.id.clone();
-                                let dropdown = cx.new(|cx| {
-                                    return DropdownView::new(at, rows, session, item_id, cx);
-                                });
-                                cx.emit(HomeEvent::Dropdown(dropdown));
+                                this.open_dropdown_for(&item, Destination::Watch, at, false, cx);
                             })),
                     ),
             );
     }
 
-    /// One of the hero's round buttons: an icon and a name for screen readers, and no press
-    /// until the action behind it exists.
     fn round(id: &'static str, icon: &'static str, name: &'static str) -> Button {
         return Button::new(id)
             .ghost()
@@ -596,8 +870,6 @@ impl HomeView {
             .name(name);
     }
 
-    /// One section of the page: its title over its row, the room the design leaves between
-    /// them.
     fn section(
         &self,
         title: &'static str,
@@ -618,26 +890,43 @@ impl HomeView {
             .child(row);
     }
 
-    /// One row of cards: the cards laid out sideways in a region that scrolls sideways. The
-    /// vertical motion of a gesture passes through to the page, and the horizontal motion
-    /// only moves the row the gesture started over.
-    fn row(&self, id: &'static str, cards: &[gpui::Entity<CardView>]) -> impl IntoElement {
+    fn row(
+        &self,
+        id: &'static str,
+        cards: &[gpui::Entity<CardView>],
+        scroll: &ScrollHandle,
+        row_bounds: &Rc<Cell<Option<Bounds<Pixels>>>>,
+        card_bounds: &Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    ) -> impl IntoElement {
+        let gap = (ROW_GAP - CARD_FOCUS_INSET * 2.0).max(4.0);
+        let row_bounds = row_bounds.clone();
+        let card_bounds = card_bounds.clone();
         return div()
-            .id(id)
-            .overflow_x_scroll()
-            .restrict_scroll_to_axis()
-            .pb(px(4.))
-            .flex()
-            .gap(px(ROW_GAP))
-            .children(
-                cards
-                    .iter()
-                    .cloned()
-                    .map(|card| card.into_any_element()),
+            .on_children_prepainted(move |bounds, _window, _cx| {
+                row_bounds.set(bounds.into_iter().next());
+            })
+            .child(
+                div()
+                    .on_children_prepainted(move |bounds, _window, _cx| {
+                        *card_bounds.borrow_mut() = bounds;
+                    })
+                    .id(id)
+                    .overflow_x_scroll()
+                    .restrict_scroll_to_axis()
+                    .track_scroll(scroll)
+                    .p(px(ROW_SCROLL_PAD))
+                    .pb(px(ROW_SCROLL_PAD + 2.0))
+                    .flex()
+                    .gap(px(gap))
+                    .children(
+                        cards
+                            .iter()
+                            .cloned()
+                            .map(|card| return card.into_any_element()),
+                    ),
             );
     }
 
-    /// The page while the rows are on their way: the shape of the page in still covers.
     fn skeleton(&self) -> impl IntoElement {
         return div()
             .flex()
@@ -653,36 +942,20 @@ impl HomeView {
                     .child(Skeleton::new().w(px(260.)).h(px(14.)))
                     .child(Skeleton::new().w(px(220.)).h(px(ROUND_BUTTON))),
             )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(ROW_GAP))
-                    .children(
-                        (0..3).map(|_| {
-                            return Skeleton::new()
-                                .w(px(WIDE_WIDTH))
-                                .h(px(WIDE_HEIGHT))
-                                .rounded(px(8.));
-                        }),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(ROW_GAP))
-                    .children(
-                        (0..5).map(|_| {
-                            return Skeleton::new()
-                                .w(px(POSTER_WIDTH))
-                                .h(px(POSTER_HEIGHT))
-                                .rounded(px(8.));
-                        }),
-                    ),
-            );
+            .child(div().flex().gap(px(ROW_GAP)).children((0..3).map(|_| {
+                return Skeleton::new()
+                    .w(px(WIDE_WIDTH))
+                    .h(px(WIDE_HEIGHT))
+                    .rounded(px(8.));
+            })))
+            .child(div().flex().gap(px(ROW_GAP)).children((0..5).map(|_| {
+                return Skeleton::new()
+                    .w(px(POSTER_WIDTH))
+                    .h(px(POSTER_HEIGHT))
+                    .rounded(px(8.));
+            })));
     }
 
-    /// The page the server's answer did not arrive: what went wrong, and the way to ask
-    /// again.
     fn failed(&self, err: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
         return div()
@@ -708,44 +981,39 @@ impl HomeView {
             );
     }
 
-    /// The page as it stands once the rows are in: the hero, the row it continues from and
-    /// the newest items, or the quiet line of an empty library.
-    fn ready(
-        &self,
-        resume: &[Item],
-        recent: &[Item],
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn ready(&self, resume: &[Item], recent: &[Item], cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let mut column = div().flex().flex_col().gap(px(SECTION_GAP));
         if let Some(hero) = resume.first() {
             column = column.child(self.hero(hero, &theme, cx));
         }
         if !resume.is_empty() {
-            column = column.child(
-                self.section(
-                    "Continue watching",
-                    "home-continue",
-                    self.row(
-                        "home-resume-row",
-                        &self.resume_cards,
-                    ),
-                    &theme,
+            column = column.child(self.section(
+                "Continue watching",
+                "home-continue",
+                self.row(
+                    "home-resume-row",
+                    &self.resume_cards,
+                    &self.resume_scroll,
+                    &self.resume_row_bounds,
+                    &self.resume_card_bounds,
                 ),
-            );
+                &theme,
+            ));
         }
         if !recent.is_empty() {
-            column = column.child(
-                self.section(
-                    "Recently added",
-                    "home-recent",
-                    self.row(
-                        "home-recent-row",
-                        &self.recent_cards,
-                    ),
-                    &theme,
+            column = column.child(self.section(
+                "Recently added",
+                "home-recent",
+                self.row(
+                    "home-recent-row",
+                    &self.recent_cards,
+                    &self.recent_scroll,
+                    &self.recent_row_bounds,
+                    &self.recent_card_bounds,
                 ),
-            );
+                &theme,
+            ));
         }
         if resume.is_empty() && recent.is_empty() {
             column = column.child(Label::new("Your library is empty.").vacant());
@@ -756,8 +1024,16 @@ impl HomeView {
 
 impl Render for HomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The narrow window's bar floats over the panel instead of standing above it, so the
-        // column leaves the bar's room itself where the wide window's bar does not.
+        if self.needs_focus {
+            self.needs_focus = false;
+            let handle = self.focus_handle.clone();
+            window.defer(cx, move |window, cx| {
+                if window.focused(cx).is_none() {
+                    window.focus(&handle, cx);
+                }
+            });
+        }
+
         let narrow = f32::from(window.bounds().size.width) < NARROW_WIDTH;
         let head = match narrow {
             true => NARROW_HEAD,
@@ -768,19 +1044,41 @@ impl Render for HomeView {
             Load::Failed(err) => self.failed(err, cx).into_any_element(),
             Load::Ready { resume, recent } => self.ready(resume, recent, cx),
         };
+        let scroller_bounds = self.scroller_bounds.clone();
         return div()
+            .id("home-root")
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _event, _window, cx| {
+                    this.clear_focus(cx);
+                }),
+            )
+            .on_mouse_down_out(cx.listener(|this, _event, _window, cx| {
+                this.clear_focus(cx);
+            }))
             .size_full()
             .relative()
             .flex()
             .flex_col()
             .children(self.wash())
             .child(
-                Scroller::new("home-scroll", &self.scrollbar)
+                div()
                     .size_full()
-                    .px(px(PANEL_PAD))
-                    .pt(px(head))
-                    .pb(px(PANEL_PAD))
-                    .child(body),
+                    .flex_1()
+                    .min_h_0()
+                    .on_children_prepainted(move |bounds, _window, _cx| {
+                        scroller_bounds.set(bounds.into_iter().next());
+                    })
+                    .child(
+                        Scroller::new("home-scroll", &self.scrollbar)
+                            .size_full()
+                            .px(px(PANEL_PAD))
+                            .pt(px(head))
+                            .pb(px(PANEL_PAD))
+                            .child(body),
+                    ),
             );
     }
 }
