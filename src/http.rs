@@ -150,9 +150,9 @@ impl HttpClient for Client {
         async move {
             let (parts, mut body) = request.into_parts();
             let mut bytes = Vec::new();
-            body.read_to_end(&mut bytes)
-                .await
-                .map_err(|err| anyhow::anyhow!("the request body could not be read: {err}"))?;
+            if let Err(err) = body.read_to_end(&mut bytes).await {
+                return Err(anyhow::anyhow!("the request body could not be read: {err}"));
+            }
             let (reply, answered) = oneshot::channel();
             let job = Job {
                 method: parts.method,
@@ -161,12 +161,14 @@ impl HttpClient for Client {
                 body: bytes,
                 reply,
             };
-            sender
-                .send(job)
-                .map_err(|_| anyhow::anyhow!("the http workers are gone"))?;
-            let answer = answered
-                .await
-                .map_err(|_| anyhow::anyhow!("the http worker stopped"))??;
+            if sender.send(job).is_err() {
+                return Err(anyhow::anyhow!("the http workers are gone"));
+            }
+            let answer = match answered.await {
+                Ok(Ok(answer)) => answer,
+                Ok(Err(err)) => return Err(err),
+                Err(_) => return Err(anyhow::anyhow!("the http worker stopped")),
+            };
             let mut response = Response::builder().status(answer.status);
             for (name, value) in answer.headers {
                 response = response.header(name, value);

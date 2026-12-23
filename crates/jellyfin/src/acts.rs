@@ -54,12 +54,15 @@ pub fn favorite(session: &Session, item: &str, favorite: bool) -> Result<ItemSta
         true => Method::POST,
         false => Method::DELETE,
     };
-    let response = request(
+    let response = match request(
         session,
         method,
         favorite_path(&session.user_id, item),
         &[],
-    )?;
+    ) {
+        Ok(response) => response,
+        Err(err) => return Err(err),
+    };
     return state(response);
 }
 
@@ -70,7 +73,10 @@ pub fn played(session: &Session, item: &str, played: bool) -> Result<ItemState, 
         true => Method::POST,
         false => Method::DELETE,
     };
-    let response = request(session, method, played_path(&session.user_id, item), &[])?;
+    let response = match request(session, method, played_path(&session.user_id, item), &[]) {
+        Ok(response) => response,
+        Err(err) => return Err(err),
+    };
     return state(response);
 }
 
