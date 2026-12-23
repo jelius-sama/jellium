@@ -20,6 +20,7 @@ use crate::hyprland;
 use jellyfin::{JellyfinError, Session};
 use router::{Destination, Navigation, NavigationEvent};
 use ui::ActiveTheme as _;
+use views::account::{AccountEvent, AccountView};
 use views::chrome::toasts::ToastStack;
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH, TopBarEvent, TopBarView, search_scope};
 use views::home::{HomeEvent, HomeView};
@@ -45,6 +46,7 @@ enum Screen {
     Splash(Entity<SplashView>),
     Login(Entity<LoginView>),
     Home(Entity<HomeView>),
+    Account(Entity<AccountView>),
     Placeholder(Entity<PlaceholderView>),
 }
 
@@ -55,6 +57,7 @@ impl Screen {
             Screen::Splash(splash) => splash.into(),
             Screen::Login(login) => login.into(),
             Screen::Home(home) => home.into(),
+            Screen::Account(account) => account.into(),
             Screen::Placeholder(placeholder) => placeholder.into(),
         }
     }
@@ -136,9 +139,14 @@ impl RootView {
         let incoming = match destination {
             Destination::Login if matches!(self.screen, Screen::Login(_)) => None,
             Destination::Home if matches!(self.screen, Screen::Home(_)) => None,
+            Destination::Account if matches!(self.screen, Screen::Account(_)) => None,
             Destination::Login => Some(Screen::Login(Self::open_login(cx))),
             Destination::Home => Some(match &self.session {
                 Some(session) => Screen::Home(Self::open_home(session, cx)),
+                None => Screen::Login(Self::open_login(cx)),
+            }),
+            Destination::Account => Some(match &self.session {
+                Some(session) => Screen::Account(Self::open_account(session, cx)),
                 None => Screen::Login(Self::open_login(cx)),
             }),
             _ if signed_in => {
@@ -217,6 +225,13 @@ impl RootView {
         return home;
     }
 
+    /// Builds the account page and signs the root up for signing out.
+    fn open_account(session: &Session, cx: &mut Context<Self>) -> Entity<AccountView> {
+        let account = cx.new(|_| return AccountView::new(session.clone()));
+        cx.subscribe(&account, Self::on_account_event).detach();
+        return account;
+    }
+
     /// Builds the sidebar the shell walks the pages from, for a fresh session.
     fn open_sidebar(session: &Session, cx: &mut Context<Self>) -> Entity<SidebarView> {
         let sidebar = cx.new(|_| return SidebarView::new(session.clone()));
@@ -269,6 +284,7 @@ impl RootView {
                 Screen::Splash(splash) => splash.clone().into(),
                 Screen::Login(login) => login.clone().into(),
                 Screen::Home(home) => home.clone().into(),
+                Screen::Account(account) => account.clone().into(),
                 Screen::Placeholder(placeholder) => placeholder.clone().into(),
             };
         };
@@ -331,6 +347,11 @@ impl RootView {
             Destination::Home => {
                 if let Some(session) = &self.session {
                     self.screen = Screen::Home(Self::open_home(session, cx));
+                }
+            }
+            Destination::Account => {
+                if let Some(session) = &self.session {
+                    self.screen = Screen::Account(Self::open_account(session, cx));
                 }
             }
             _ if self.session.is_some() => {
@@ -396,6 +417,28 @@ impl RootView {
     ) {
         match event {
             HomeEvent::SignedOut => {
+                cx.background_executor()
+                    .spawn(async {
+                        match storage::clear_session() {
+                            Ok(_) => {}
+                            Err(err) => eprintln!("[storage] {}", err),
+                        }
+                    })
+                    .detach();
+                this.set_session(None, cx);
+                router::navigate(Destination::Login, cx);
+            }
+        }
+    }
+
+    fn on_account_event(
+        this: &mut Self,
+        _account: Entity<AccountView>,
+        event: &AccountEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            AccountEvent::SignedOut => {
                 cx.background_executor()
                     .spawn(async {
                         match storage::clear_session() {

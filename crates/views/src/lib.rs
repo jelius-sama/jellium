@@ -10,6 +10,7 @@
 
 //! The pages and chrome the window shows.
 
+pub mod account;
 pub mod branding;
 pub mod chrome;
 pub mod home;
