@@ -24,3 +24,6 @@ ashpd.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform.workspace = true
 serde_json.workspace = true
+
+# Sonora-derived crate; intentionally does not inherit Jellium's [workspace.lints].
+[lints]

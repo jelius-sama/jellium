@@ -24,7 +24,10 @@ pub fn set(to: Destination, item: Item, cx: &mut App) {
 /// The item `to` stands in for, or none when the page was walked to without one, or no
 /// walk has happened at all yet.
 pub fn current(to: &Destination, cx: &App) -> Option<Item> {
-    let global = cx.try_global::<Pick>()?;
+    let global = match cx.try_global::<Pick>() {
+        Some(global) => global,
+        None => return None,
+    };
     return global
         .0
         .as_ref()

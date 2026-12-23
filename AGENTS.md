@@ -123,17 +123,4 @@ Applies to all crates except Sonora-derived `crates/ui`, `crates/i18n`, and `cra
 - Never silently delete existing rules. Prune an entry only when the underlying constraint or workaround is removed in the same commit.
 - Keep this file under **160 lines**. Move crate-specific detail to code comments or docs if it starts growing past that cap.
  Added the **Updating AGENTS.md** block to stop future multi-session sprawl and metaphor drift.
-
-## Pending Cleanup (TODO)
-
-**High priority (do first):**
-- [ ] Add `needless_return = "allow"` under `[workspace.lints.clippy]` in the root `Cargo.toml`, and add `[lints] workspace = true` to Jellium's member crates (excluding Sonora-derived `crates/ui`, `crates/i18n`, and `crates/icons`).
-
-**Low priority (only do when explicitly asked):**
-- [ ] Once the workspace Clippy lint is in place, remove all redundant `#[allow(clippy::needless_return)]` and `#![allow(clippy::needless_return)]` attributes from Jellium crates.
-- [ ] Replace existing `?` usages in Jellium crates (including `cx.try_global::<Pick>()?` in `crates/views/src/pick.rs`) with explicit `match` or `if let` handling (`Some`/`None` and `Ok`/`Err`).
-
-**Rules**
-- Follow the conventions in all new and modified code now—use explicit `return`, avoid `?`, and do not add new `needless_return` allow attributes—so later sessions do not inherit cleanup work.
-- Remove each bullet above in the same commit that completes it, and delete this section once all items are done.
 - Write all docs, comments, commit messages, and issue descriptions in plain, straightforward American English like a normal engineer. Avoid literary or archaic wording (e.g., say "open"/"close" instead of "stand"/"fall", "move" instead of "walk", "focused card" instead of "rest", "actions" instead of "acts"), and include enough context that someone unfamiliar with prior sessions can understand it on its own.

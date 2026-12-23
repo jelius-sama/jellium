@@ -54,13 +54,19 @@ pub fn install(cx: &mut App) {
 
 /// The brand icon, or `None` when it failed to be made and the views draw without it.
 pub fn mark(cx: &App) -> Option<Arc<RenderImage>> {
-    let Mark(mark) = cx.try_global::<Mark>()?;
+    let Mark(mark) = match cx.try_global::<Mark>() {
+        Some(mark) => mark,
+        None => return None,
+    };
     return Some(mark.clone());
 }
 
 /// The brand wordmark, or `None` when it failed to be made and the views draw without it.
 pub fn wordmark(cx: &App) -> Option<Arc<RenderImage>> {
-    let Wordmark(wordmark) = cx.try_global::<Wordmark>()?;
+    let Wordmark(wordmark) = match cx.try_global::<Wordmark>() {
+        Some(wordmark) => wordmark,
+        None => return None,
+    };
     return Some(wordmark.clone());
 }
 

@@ -9,3 +9,6 @@ fluent-bundle.workspace = true
 gpui.workspace = true
 log.workspace = true
 unic-langid.workspace = true
+
+# Sonora-derived crate; intentionally does not inherit Jellium's [workspace.lints].
+[lints]

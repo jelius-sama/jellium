@@ -60,19 +60,31 @@ impl Item {
     /// How far into the item playback has gone, as a share of its run, or none when either
     /// the run or the stopped position is unknown.
     pub fn progress(&self) -> Option<f32> {
-        let total = self.runtime?.as_nanos();
+        let total = match self.runtime {
+            Some(runtime) => runtime.as_nanos(),
+            None => return None,
+        };
         if total == 0 {
             return None;
         }
-        let played = self.position?.as_nanos();
+        let played = match self.position {
+            Some(position) => position.as_nanos(),
+            None => return None,
+        };
         return Some((played as f64 / total as f64).clamp(0., 1.) as f32);
     }
 
     /// How much of the item is left to watch, or none when the run or the stopped position
     /// is unknown.
     pub fn remaining(&self) -> Option<Duration> {
-        let runtime = self.runtime?;
-        let position = self.position?;
+        let runtime = match self.runtime {
+            Some(runtime) => runtime,
+            None => return None,
+        };
+        let position = match self.position {
+            Some(position) => position,
+            None => return None,
+        };
         return Some(runtime.saturating_sub(position));
     }
 }
@@ -116,7 +128,10 @@ pub fn recent(session: &Session, limit: usize) -> Result<Vec<Item>, JellyfinErro
 /// edge is given. Jellyfin serves item pictures without a token, so the url carries nothing
 /// secret and stays the same across launches, which lets every image cache keep it.
 pub fn cover(session: &Session, item: &Item, edge: u32) -> Option<String> {
-    let tag = item.cover.as_ref()?;
+    let tag = match item.cover.as_ref() {
+        Some(tag) => tag,
+        None => return None,
+    };
     let mut url = format!(
         "{}/Items/{}/Images/Primary?tag={}",
         session.server,
@@ -230,8 +245,14 @@ impl WireItem {
     /// The item as the views read it, or none when the server left out the name or the id a
     /// card cannot stand without.
     pub(crate) fn into_item(item: Self) -> Option<Item> {
-        let id = item.id?;
-        let name = item.name?;
+        let id = match item.id {
+            Some(id) => id,
+            None => return None,
+        };
+        let name = match item.name {
+            Some(name) => name,
+            None => return None,
+        };
         if id.is_empty() || name.is_empty() {
             return None;
         }
