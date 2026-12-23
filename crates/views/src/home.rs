@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, AnyElement, Context, EventEmitter, FontWeight, Hsla, IntoElement, Render, Window, div,
-    prelude::*, px,
+    point, prelude::*, px,
 };
 
 use jellyfin::{Item, Session};
@@ -86,6 +86,9 @@ pub struct HomeView {
     recent_cards: Vec<gpui::Entity<CardView>>,
     /// Where the keyboard rests: the row and the card, until the arrow keys take it.
     focus: Option<(usize, usize)>,
+    /// The scroll of each row, so the resting card can be brought into its view.
+    resume_scroll: gpui::ScrollHandle,
+    recent_scroll: gpui::ScrollHandle,
 }
 
 impl HomeView {
@@ -101,6 +104,8 @@ impl HomeView {
             resume_cards: Vec::new(),
             recent_cards: Vec::new(),
             focus: None,
+            resume_scroll: gpui::ScrollHandle::new(),
+            recent_scroll: gpui::ScrollHandle::new(),
         };
         this.fetch(cx);
         // The arrow keys walk the keyboard's rest across the rows and the enter key opens
@@ -245,7 +250,33 @@ impl HomeView {
         Self::card_at(&self.resume_cards, &self.recent_cards, at.0, at.1)
             .update(cx, |card, cx| card.set_focused(true, cx));
         self.focus = Some(at);
+        self.reveal(at);
         cx.notify();
+    }
+
+    /// Brings the resting card into its row's view, centred and clamped to what the row
+    /// holds, so the ring never rests out of sight.
+    fn reveal(&self, at: (usize, usize)) {
+        let (row, col) = at;
+        let (cards, handle) = match row {
+            0 => (self.resume_cards.len(), &self.resume_scroll),
+            _ => (self.recent_cards.len(), &self.recent_scroll),
+        };
+        let width = match row {
+            0 => WIDE_WIDTH,
+            _ => POSTER_WIDTH,
+        };
+        let step = width + ROW_GAP;
+        // The row's content and its viewport, from what the scroll has left to travel.
+        let content = cards as f32 * step - ROW_GAP + 8.0;
+        let max = f32::from(handle.max_offset().x);
+        if max <= 0.0 {
+            return;
+        }
+        let viewport = content - max;
+        let centre = col as f32 * step + 4.0 + width / 2.0 - viewport / 2.0;
+        let to = centre.clamp(0.0, max);
+        handle.set_offset(point(px(to), handle.offset().y));
     }
 
     /// Walks to the page the keyboard rests on opens, the way the card's press does.
@@ -700,11 +731,21 @@ impl HomeView {
     /// One row of cards: the cards laid out sideways in a region that scrolls sideways. The
     /// vertical motion of a gesture passes through to the page, and the horizontal motion
     /// only moves the row the gesture started over.
-    fn row(&self, id: &'static str, cards: &[gpui::Entity<CardView>]) -> impl IntoElement {
+    fn row(
+        &self,
+        id: &'static str,
+        cards: &[gpui::Entity<CardView>],
+        scroll: &gpui::ScrollHandle,
+    ) -> impl IntoElement {
         return div()
             .id(id)
             .overflow_x_scroll()
             .restrict_scroll_to_axis()
+            .track_scroll(scroll)
+            // The room the focus ring lays outside a card, so the ring at either end of
+            // the row stands inside the scrollable content instead of being clipped by
+            // it.
+            .px(px(4.))
             .pb(px(4.))
             .flex()
             .gap(px(ROW_GAP))
@@ -805,7 +846,11 @@ impl HomeView {
                 self.section(
                     "Continue watching",
                     "home-continue",
-                    self.row("home-resume-row", &self.resume_cards),
+                    self.row(
+                        "home-resume-row",
+                        &self.resume_cards,
+                        &self.resume_scroll,
+                    ),
                     &theme,
                 ),
             );
@@ -815,7 +860,11 @@ impl HomeView {
                 self.section(
                     "Recently added",
                     "home-recent",
-                    self.row("home-recent-row", &self.recent_cards),
+                    self.row(
+                        "home-recent-row",
+                        &self.recent_cards,
+                        &self.recent_scroll,
+                    ),
                     &theme,
                 ),
             );
