@@ -6,6 +6,7 @@
 use gpui::{Context, EventEmitter, IntoElement, Render, Window, div, prelude::*, px};
 
 use views::branding;
+use i18n::t;
 use jellyfin::Session;
 use ui::{ActiveTheme as _, Button, Label};
 
@@ -59,14 +60,17 @@ impl Render for AccountView {
                     .when_some(branding::mark(cx), |this, mark| {
                         return this.child(gpui::img(mark).size(px(48.0)));
                     })
-                    .child(Label::new(format!("Welcome, {}", self.session.username)).title())
                     .child(
-                        Label::new(format!("Connected to {server}"))
+                        Label::new(t!("account-welcome", username = &self.session.username))
+                            .title(),
+                    )
+                    .child(
+                        Label::new(t!("account-connected", server = &server))
                             .text_color(theme.muted_foreground),
                     )
                     .child(
                         Button::new("sign-out-button")
-                            .label("Sign out")
+                            .label(t!("account-sign-out"))
                             .ghost()
                             .on_click(cx.listener(|_this, _event, _window, cx| {
                                 cx.emit(AccountEvent::SignedOut);

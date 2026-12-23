@@ -4,9 +4,11 @@
  */
 
 use gpui::{
-    App, Context, FontWeight, Hsla, IntoElement, Render, Window, div, prelude::*, px, svg,
+    App, Context, FontWeight, Hsla, IntoElement, Render, SharedString, Window, div, prelude::*, px,
+    svg,
 };
 
+use i18n::{lookup, t};
 use jellyfin::Session;
 use router::Destination;
 use ui::{ActiveTheme as _, Button, Label, Text};
@@ -36,9 +38,10 @@ const ACCOUNT_HEIGHT: f32 = 53.0;
 const ENTRY_GAP: f32 = 12.0;
 const ENTRY_PAD_X: f32 = 10.0;
 
-/// One entry in the sidebar's walking lists: where it leads, the icon drawn before its name,
-/// and the name.
+/// One entry in the sidebar's walking lists: its stable element id suffix, where it leads,
+/// the icon drawn before its name, and the localization key for its name.
 struct Entry {
+    id: &'static str,
     destination: Destination,
     icon: &'static str,
     label: &'static str,
@@ -48,42 +51,49 @@ struct Entry {
 /// at the foot, each with the icon the design's glyph stands for.
 const WALK: [Entry; 3] = [
     Entry {
+        id: "Home",
         destination: Destination::Home,
         icon: "icons/house.svg",
-        label: "Home",
+        label: "nav-home",
     },
     Entry {
+        id: "Search",
         destination: Destination::Search,
         icon: "icons/search.svg",
-        label: "Search",
+        label: "nav-search",
     },
     Entry {
+        id: "Recents",
         destination: Destination::Recents,
         icon: "icons/rotate-ccw-clock.svg",
-        label: "Recents",
+        label: "nav-recents",
     },
 ];
 const LIBRARY: [Entry; 3] = [
     Entry {
+        id: "Movies",
         destination: Destination::Movies,
         icon: "icons/disc-3.svg",
-        label: "Movies",
+        label: "nav-movies",
     },
     Entry {
+        id: "Shows",
         destination: Destination::Shows,
         icon: "icons/tv.svg",
-        label: "Shows",
+        label: "nav-shows",
     },
     Entry {
+        id: "Favorites",
         destination: Destination::Favorites,
         icon: "icons/heart.svg",
-        label: "Favorites",
+        label: "nav-favorites",
     },
 ];
 const SETTINGS: Entry = Entry {
+    id: "Settings",
     destination: Destination::Settings,
     icon: "icons/settings.svg",
-    label: "Settings",
+    label: "nav-settings",
 };
 
 /// The sidebar the window walks its pages from: the walking lists, the libraries, and the
@@ -105,7 +115,7 @@ impl SidebarView {
     fn entry(&self, entry: &Entry, current: &Destination, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let on = entry.destination == *current;
-        return Button::new(format!("sidebar-entry-{}", entry.label))
+        return Button::new(format!("sidebar-entry-{}", entry.id))
             .ghost()
             .fill(
                 match on {
@@ -139,11 +149,11 @@ impl SidebarView {
                         false => theme.muted_foreground,
                     }),
             )
-            .label(entry.label);
+            .label(lookup(entry.label, None));
     }
 
     /// The label of a section, muted and small above its entries.
-    fn section(&self, label: &'static str, cx: &App) -> impl IntoElement {
+    fn section(&self, label: SharedString, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         return Label::new(label)
             .text_size(theme.text(Text::Small))
@@ -166,7 +176,11 @@ impl SidebarView {
             .map(|character| character.to_uppercase().to_string())
             .unwrap_or_default();
         return Button::new("sidebar-account")
-            .name(format!("{} at {}", self.session.username, self.session.server))
+            .name(t!(
+                "sidebar-account-name",
+                username = &self.session.username,
+                server = &self.session.server
+            ))
             .ghost()
             .fill(
                 match on {
@@ -236,7 +250,7 @@ impl Render for SidebarView {
             .pb(px(SIDEBAR_PAD_BOTTOM))
             .flex_none()
             .children(WALK.iter().map(|entry| self.entry(entry, &current, cx)))
-            .child(self.section("Library", cx))
+            .child(self.section(t!("sidebar-library"), cx))
             .children(LIBRARY.iter().map(|entry| self.entry(entry, &current, cx)))
             .child(
                 div()

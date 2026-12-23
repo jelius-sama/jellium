@@ -8,10 +8,11 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    IntoElement, KeyDownEvent, MouseButton, Pixels, Point, Render, ScrollHandle, Window, div,
-    point, prelude::*, px,
+    IntoElement, KeyDownEvent, MouseButton, Pixels, Point, Render, ScrollHandle, SharedString,
+    Window, div, point, prelude::*, px,
 };
 
+use i18n::t;
 use jellyfin::{Item, Session};
 use router::Destination;
 use state::toast::{Kind, Toasts};
@@ -566,15 +567,15 @@ impl HomeView {
                                 Toasts::show(
                                     Kind::Success,
                                     match favorite {
-                                        true => "Added to favorites",
-                                        false => "Removed from favorites",
+                                        true => t!("toast-favorite-added"),
+                                        false => t!("toast-favorite-removed"),
                                     },
                                     cx,
                                 );
                             }
                             Err(err) => Toasts::with_detail(
                                 Kind::Failed,
-                                "Failed to update favorite status",
+                                t!("toast-favorite-failed"),
                                 err.to_string(),
                                 cx,
                             ),
@@ -614,8 +615,8 @@ impl HomeView {
                                 Toasts::show(
                                     Kind::Success,
                                     match played {
-                                        true => "Marked as watched",
-                                        false => "Marked as unwatched",
+                                        true => t!("toast-watched"),
+                                        false => t!("toast-unwatched"),
                                     },
                                     cx,
                                 );
@@ -625,7 +626,7 @@ impl HomeView {
                             }
                             Err(err) => Toasts::with_detail(
                                 Kind::Failed,
-                                "Failed to update watched status",
+                                t!("toast-watched-failed"),
                                 err.to_string(),
                                 cx,
                             ),
@@ -660,11 +661,11 @@ impl HomeView {
                                     },
                                     cx,
                                 );
-                                Toasts::show(Kind::Success, "Metadata refreshed", cx);
+                                Toasts::show(Kind::Success, t!("toast-metadata-refreshed"), cx);
                             }
                             Err(err) => Toasts::with_detail(
                                 Kind::Failed,
-                                "Failed to refresh metadata",
+                                t!("toast-metadata-failed"),
                                 err.to_string(),
                                 cx,
                             ),
@@ -764,8 +765,11 @@ impl HomeView {
     // TODO: wire the hero's press to playback and favorites once those views exist.
     fn hero(&self, item: &Item, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let head = match item.remaining() {
-            Some(left) => format!("Continue watching · {} left", ui::runtime(left)),
-            None => "Continue watching".to_owned(),
+            Some(left) => {
+                let remaining = ui::runtime(left);
+                t!("home-continue-remaining", remaining = &remaining)
+            }
+            None => t!("home-continue"),
         };
         let meta = [
             item.year.map(|year| return year.to_string()),
@@ -807,8 +811,8 @@ impl HomeView {
                     .pt(px(8.))
                     .child(
                         Button::new("home-hero-resume")
-                            .label("Resume")
-                            .reserve(["Resume"])
+                            .label(t!("home-resume"))
+                            .reserve([t!("home-resume")])
                             .icon("icons/play-filled.svg")
                             .primary()
                             .on_click(cx.listener(|this, _event, _window, cx| {
@@ -832,8 +836,8 @@ impl HomeView {
                                 false => "icons/heart.svg",
                             },
                             match item.favorite {
-                                true => "Remove from favorites",
-                                false => "Add to favorites",
+                                true => t!("action-remove-favorite"),
+                                false => t!("action-add-favorite"),
                             },
                         )
                         .on_click(cx.listener({
@@ -844,7 +848,7 @@ impl HomeView {
                         })),
                     )
                     .child(
-                        Self::round("home-hero-menu", "icons/ellipsis.svg", "More actions")
+                        Self::round("home-hero-menu", "icons/ellipsis.svg", t!("home-more-actions"))
                             .on_click(cx.listener(|this, _event, window, cx| {
                                 let at = window.mouse_position();
                                 let item = match &this.load {
@@ -861,7 +865,7 @@ impl HomeView {
             );
     }
 
-    fn round(id: &'static str, icon: &'static str, name: &'static str) -> Button {
+    fn round(id: &'static str, icon: &'static str, name: SharedString) -> Button {
         return Button::new(id)
             .ghost()
             .h(px(ROUND_BUTTON))
@@ -872,7 +876,7 @@ impl HomeView {
 
     fn section(
         &self,
-        title: &'static str,
+        title: SharedString,
         id: &'static str,
         row: impl IntoElement,
         theme: &ui::Theme,
@@ -965,7 +969,7 @@ impl HomeView {
             .items_center()
             .justify_center()
             .gap_3()
-            .child(Label::new("The library could not be read.").vacant())
+            .child(Label::new(t!("home-load-failed")).vacant())
             .child(
                 Label::new(err.to_owned())
                     .text_size(theme.text(Text::Label))
@@ -974,7 +978,7 @@ impl HomeView {
             .child(
                 Button::new("home-retry")
                     .ghost()
-                    .label("Try again")
+                    .label(t!("home-retry"))
                     .on_click(cx.listener(|this, _event, _window, cx| {
                         this.fetch(cx);
                     })),
@@ -989,7 +993,7 @@ impl HomeView {
         }
         if !resume.is_empty() {
             column = column.child(self.section(
-                "Continue watching",
+                t!("home-continue"),
                 "home-continue",
                 self.row(
                     "home-resume-row",
@@ -1003,7 +1007,7 @@ impl HomeView {
         }
         if !recent.is_empty() {
             column = column.child(self.section(
-                "Recently added",
+                t!("home-recent"),
                 "home-recent",
                 self.row(
                     "home-recent-row",
@@ -1016,7 +1020,7 @@ impl HomeView {
             ));
         }
         if resume.is_empty() && recent.is_empty() {
-            column = column.child(Label::new("Your library is empty.").vacant());
+            column = column.child(Label::new(t!("home-empty")).vacant());
         }
         return column.into_any_element();
     }

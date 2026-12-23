@@ -5,6 +5,7 @@
 
 use gpui::{Context, FontWeight, IntoElement, Render, Window, div, prelude::*};
 
+use i18n::{lookup, t};
 use router::Destination;
 use ui::{ActiveTheme as _, Label, Text};
 
@@ -32,17 +33,17 @@ impl PlaceholderView {
 
     fn title(&self) -> &'static str {
         match self.destination {
-            Destination::Login => "Sign in",
-            Destination::Home => "Home",
-            Destination::Search => "Search",
-            Destination::Recents => "Recents",
-            Destination::Movies => "Movies",
-            Destination::Shows => "Shows",
-            Destination::Favorites => "Favorites",
-            Destination::Settings => "Settings",
-            Destination::Account => "Account",
-            Destination::Watch => "Watch",
-            Destination::Detail => "Series detail",
+            Destination::Login => "nav-login",
+            Destination::Home => "nav-home",
+            Destination::Search => "nav-search",
+            Destination::Recents => "nav-recents",
+            Destination::Movies => "nav-movies",
+            Destination::Shows => "nav-shows",
+            Destination::Favorites => "nav-favorites",
+            Destination::Settings => "nav-settings",
+            Destination::Account => "nav-account",
+            Destination::Watch => "nav-watch",
+            Destination::Detail => "nav-detail",
         }
     }
 }
@@ -53,8 +54,8 @@ impl Render for PlaceholderView {
         // The page walked to for an item stands in for that item by name; the page walked to
         // from the sidebar keeps its own name.
         let title = match pick::current(&self.destination, cx) {
-            Some(item) => item.name.clone(),
-            None => self.title().into(),
+            Some(item) => item.name.into(),
+            None => lookup(self.title(), None),
         };
         return div()
             .size_full()
@@ -69,7 +70,7 @@ impl Render for PlaceholderView {
                     .font_weight(FontWeight::SEMIBOLD),
             )
             .child(
-                Label::new("This page is a stand-in until its view is built.")
+                Label::new(t!("placeholder-body"))
                     .text_size(theme.text(Text::Label))
                     .text_color(theme.muted_foreground),
             );

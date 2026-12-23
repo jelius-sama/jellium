@@ -4,10 +4,11 @@
  */
 
 use gpui::{
-    App, ClickEvent, Context, EventEmitter, Hsla, IntoElement, Render, Window, div, prelude::*,
-    px, svg,
+    App, ClickEvent, Context, EventEmitter, Hsla, IntoElement, Render, SharedString, Window, div,
+    prelude::*, px, svg,
 };
 
+use i18n::{lookup, t};
 use router::{Destination, trail};
 use ui::{ActiveTheme as _, Button, Kbd, Sprung};
 
@@ -37,15 +38,16 @@ pub enum TopBarEvent {
 
 impl EventEmitter<TopBarEvent> for TopBarView {}
 
-/// The library the search pill searches in, per page, and `None` for the pages without a
-/// pill: the sign-in, the pages that are themselves a search, the settings and the account.
+/// The localization key of the library the search pill searches in, per page, and `None`
+/// for the pages without a pill: the sign-in, the pages that are themselves a search, the
+/// settings and the account.
 pub fn search_scope(destination: &Destination) -> Option<&'static str> {
     match destination {
-        Destination::Home => Some("all libraries"),
-        Destination::Movies => Some("Movies"),
-        Destination::Shows => Some("Shows"),
-        Destination::Favorites => Some("Favorites"),
-        Destination::Recents => Some("Recents"),
+        Destination::Home => Some("search-scope-all-libraries"),
+        Destination::Movies => Some("nav-movies"),
+        Destination::Shows => Some("nav-shows"),
+        Destination::Favorites => Some("nav-favorites"),
+        Destination::Recents => Some("nav-recents"),
         _ => None,
     }
 }
@@ -80,7 +82,7 @@ impl TopBarView {
     fn icon_button(
         id: &'static str,
         icon: &'static str,
-        name: &'static str,
+        name: SharedString,
         tint: Hsla,
         disabled: bool,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -133,7 +135,7 @@ impl Render for TopBarView {
                     true => "icons/panel-left-close.svg",
                     false => "icons/panel-left-open.svg",
                 },
-                "Toggle sidebar",
+                t!("top-bar-toggle-sidebar"),
                 match self.shown {
                     true => theme.primary,
                     false => theme.muted_foreground,
@@ -146,7 +148,7 @@ impl Render for TopBarView {
             .child(Self::icon_button(
                 "top-bar-back",
                 "icons/chevron-left.svg",
-                "Back",
+                t!("top-bar-back"),
                 theme.muted_foreground,
                 !can_back,
                 |_, _, cx| {
@@ -156,7 +158,7 @@ impl Render for TopBarView {
             .child(Self::icon_button(
                 "top-bar-forward",
                 "icons/chevron-right.svg",
-                "Forward",
+                t!("top-bar-forward"),
                 theme.muted_foreground,
                 !can_forward,
                 |_, _, cx| {
@@ -166,7 +168,7 @@ impl Render for TopBarView {
             .child(Self::icon_button(
                 "top-bar-refresh",
                 "icons/refresh-cw.svg",
-                "Refresh",
+                t!("top-bar-refresh"),
                 theme.muted_foreground,
                 false,
                 cx.listener(|_this, _event, _window, cx| {
@@ -180,7 +182,7 @@ impl Render for TopBarView {
                 return this.child(Self::icon_button(
                     "top-bar-search",
                     "icons/search.svg",
-                    "Search",
+                    t!("top-bar-search"),
                     theme.muted_foreground,
                     false,
                     |_, _, cx| {
@@ -189,6 +191,7 @@ impl Render for TopBarView {
                 ));
             })
             .when(!narrow, |this| this.when_some(self.label, |this, scope| {
+                let scope = lookup(scope, None);
                 this.child(
                     // The pill sits centered in the bar whatever the buttons beside it
                     // weigh, so it rides an overlay row of its own; the row itself takes no
@@ -216,7 +219,7 @@ impl Render for TopBarView {
                                         .size(px(16.))
                                         .flex_none(),
                                 )
-                                .label(format!("Search in {scope}"))
+                                .label(t!("top-bar-search-in", scope = &scope))
                                 .aside(Kbd::new("/"))
                                 .on_click(|_, _, cx| {
                                     router::navigate(Destination::Search, cx);

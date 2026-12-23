@@ -5,6 +5,7 @@
 
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px};
 
+use i18n::t;
 use views::branding;
 use ui::{ActiveTheme as _, Label, Text};
 
@@ -40,7 +41,7 @@ impl Render for SplashView {
             .child(match branding::mark(cx) {
                 Some(mark) => gpui::img(mark).size(px(SPLASH_ICON)).into_any_element(),
                 // The mark failed to rasterize, so the name stands in for it.
-                None => Label::new("Jellium")
+                None => Label::new(t!("app-name"))
                     .text_size(theme.text(Text::Large))
                     .into_any_element(),
             });

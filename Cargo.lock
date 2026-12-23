@@ -5113,6 +5113,7 @@ name = "screens"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "i18n",
  "jellyfin",
  "router",
  "state",
@@ -6283,6 +6284,7 @@ name = "views"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "i18n",
  "icons",
  "image",
  "jellyfin",

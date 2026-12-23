@@ -4,10 +4,11 @@
  */
 
 use gpui::{
-    App, Context, Entity, EventEmitter, Focusable as _, FontWeight, KeyDownEvent, Render, Task,
-    Window, accesskit::Role, div, prelude::*, px, rgba,
+    App, Context, Entity, EventEmitter, Focusable as _, FontWeight, KeyDownEvent, Render,
+    SharedString, Task, Window, accesskit::Role, div, prelude::*, px, rgba,
 };
 
+use i18n::t;
 use views::branding;
 use jellyfin::Session;
 use state::toast::{Kind, Toasts};
@@ -41,10 +42,11 @@ pub struct LoginView {
 impl LoginView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let server = cx.new(|cx| {
-            return Input::new("jellyfin.example.com", cx).prefix("https://");
+            return Input::new(t!("login-server-placeholder"), cx).prefix("https://");
         });
-        let username = cx.new(|cx| return Input::new("username", cx));
-        let password = cx.new(|cx| return Input::new("password", cx).masked());
+        let username = cx.new(|cx| return Input::new(t!("login-username-placeholder"), cx));
+        let password =
+            cx.new(|cx| return Input::new(t!("login-password-placeholder"), cx).masked());
         return Self {
             server,
             username,
@@ -109,7 +111,7 @@ impl LoginView {
         let username = self.username.read(cx).text().trim().to_owned();
         let password = self.password.read(cx).text().to_owned();
         if username.is_empty() {
-            Toasts::show(Kind::Warning, "Enter a username", cx);
+            Toasts::show(Kind::Warning, t!("login-username-required"), cx);
             return;
         }
         cx.notify();
@@ -129,7 +131,7 @@ impl LoginView {
                         cx.emit(LoginEvent::SignedIn(session));
                     }
                     Err(err) => {
-                        Toasts::with_detail(Kind::Failed, "Sign-in failed", err.to_string(), cx);
+                        Toasts::with_detail(Kind::Failed, t!("login-failed"), err.to_string(), cx);
                     }
                 }
                 cx.notify();
@@ -141,7 +143,7 @@ impl LoginView {
     /// One label above one field, the label drawn in the page's muted secondary text.
     fn labeled_field(
         &self,
-        label: &'static str,
+        label: SharedString,
         field: &Entity<Input>,
         cx: &App,
     ) -> impl IntoElement {
@@ -205,31 +207,31 @@ impl Render for LoginView {
                                         .id("sign-in-wordmark")
                                         .role(Role::Heading)
                                         .aria_level(1)
-                                        .aria_label("Jellium")
+                                        .aria_label(t!("app-name"))
                                         // brand.svg runs 360 by 96, so this keeps its shape.
                                         .child(gpui::img(mark).w(px(135.)).h(px(36.))),
                                 ),
                                 None => this.child(
-                                    Label::new("Jellium")
+                                    Label::new(t!("app-name"))
                                         .heading("sign-in-title", 1)
                                         .text_size(theme.text(Text::Display))
                                         .font_weight(FontWeight::BOLD),
                                 ),
                             })
                             .child(
-                                Label::new("Connect to your Jellyfin server.")
+                                Label::new(t!("login-subtitle"))
                                     .text_size(theme.text(Text::Label))
                                     .text_color(theme.muted_foreground),
                             ),
                     )
-                    .child(self.labeled_field("Server address", &self.server, cx))
-                    .child(self.labeled_field("Username", &self.username, cx))
-                    .child(self.labeled_field("Password", &self.password, cx))
+                    .child(self.labeled_field(t!("login-server"), &self.server, cx))
+                    .child(self.labeled_field(t!("login-username"), &self.username, cx))
+                    .child(self.labeled_field(t!("login-password"), &self.password, cx))
                     .child(
                         Button::new("sign-in-button")
                             .label(match connecting {
-                                true => "Connecting\u{2026}",
-                                false => "Sign in",
+                                true => t!("login-connecting"),
+                                false => t!("login-sign-in"),
                             })
                             .primary()
                             .large()

@@ -271,4 +271,38 @@ mod tests {
     fn a_placeholder_is_filled_in() {
         assert_eq!(t!("unit-percent", value = 12).as_ref(), "12%");
     }
+
+    #[test]
+    fn every_app_key_resolves_without_parse_errors() {
+        let count = ids(Language::English).count();
+        assert!(count > 0, "no English message ids found");
+        for key in ids(Language::English) {
+            assert!(
+                format(Language::English, key, None).is_some(),
+                "{key} has no value"
+            );
+        }
+    }
+
+    #[test]
+    fn app_placeholders_and_plurals_format() {
+        assert_eq!(
+            t!("card-episode", season = 2, episode = 7).as_ref(),
+            "S2 · E7"
+        );
+        assert_eq!(t!("card-seasons", count = 1).as_ref(), "1 season");
+        assert_eq!(t!("card-seasons", count = 3).as_ref(), "3 seasons");
+        assert_eq!(
+            t!("collection-new-named", name = "Sci-Fi").as_ref(),
+            "New collection \"Sci-Fi\""
+        );
+        assert_eq!(
+            t!("home-continue-remaining", remaining = "12m 30s").as_ref(),
+            "Continue watching · 12m 30s left"
+        );
+        assert_eq!(
+            t!("top-bar-search-in", scope = "Movies").as_ref(),
+            "Search in Movies"
+        );
+    }
 }
