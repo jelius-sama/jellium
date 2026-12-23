@@ -89,6 +89,10 @@ pub struct HomeView {
     /// The scroll of each row, so the resting card can be brought into its view.
     resume_scroll: gpui::ScrollHandle,
     recent_scroll: gpui::ScrollHandle,
+    /// The glide of each row, which walks the scroll to the resting card the way the rails
+    /// walk theirs.
+    resume_glide: ui::Glide,
+    recent_glide: ui::Glide,
 }
 
 impl HomeView {
@@ -106,12 +110,17 @@ impl HomeView {
             focus: None,
             resume_scroll: gpui::ScrollHandle::new(),
             recent_scroll: gpui::ScrollHandle::new(),
+            resume_glide: ui::Glide::default(),
+            recent_glide: ui::Glide::default(),
         };
+        let me = cx.entity_id();
+        this.resume_glide.watch(me);
+        this.recent_glide.watch(me);
         this.fetch(cx);
         // The arrow keys walk the keyboard's rest across the rows and the enter key opens
         // it, the way the pointer walks the cards.
         let weak = cx.weak_entity();
-        gpui::App::observe_keystrokes(&mut *cx, move |event, _window, cx| {
+        gpui::App::observe_keystrokes(&mut *cx, move |event, window, cx| {
             let step = match event.keystroke.key.as_str() {
                 "left" => (-1, 0, false),
                 "right" => (1, 0, false),
@@ -127,7 +136,7 @@ impl HomeView {
                 if step.2 {
                     this.open_focused(cx);
                 } else {
-                    this.shift(step.0, step.1, cx);
+                    this.shift(step.0, step.1, window, cx);
                 }
             });
         })
@@ -224,7 +233,7 @@ impl HomeView {
 
     /// Moves the keyboard's rest across the rows, clamping to what the rows hold and taking
     /// the other row when this one holds nothing to rest on.
-    fn shift(&mut self, dx: i32, dy: i32, cx: &mut Context<Self>) {
+    fn shift(&mut self, dx: i32, dy: i32, window: &mut Window, cx: &mut Context<Self>) {
         let lens = [self.resume_cards.len(), self.recent_cards.len()];
         if lens.iter().all(|len| *len == 0) {
             return;
@@ -250,17 +259,22 @@ impl HomeView {
         Self::card_at(&self.resume_cards, &self.recent_cards, at.0, at.1)
             .update(cx, |card, cx| card.set_focused(true, cx));
         self.focus = Some(at);
-        self.reveal(at);
+        self.reveal(at, window);
         cx.notify();
     }
 
     /// Brings the resting card into its row's view, centred and clamped to what the row
-    /// holds, so the ring never rests out of sight.
-    fn reveal(&self, at: (usize, usize)) {
+    /// holds, so the ring never rests out of sight. The row's glide walks the scroll there
+    /// the way the rails walk theirs, since a handle moved on its own does not always draw.
+    fn reveal(&self, at: (usize, usize), window: &mut Window) {
         let (row, col) = at;
-        let (cards, handle) = match row {
-            0 => (self.resume_cards.len(), &self.resume_scroll),
-            _ => (self.recent_cards.len(), &self.recent_scroll),
+        let (cards, handle, glide) = match row {
+            0 => (
+                self.resume_cards.len(),
+                &self.resume_scroll,
+                &self.resume_glide,
+            ),
+            _ => (self.recent_cards.len(), &self.recent_scroll, &self.recent_glide),
         };
         let width = match row {
             0 => WIDE_WIDTH,
@@ -276,7 +290,19 @@ impl HomeView {
         let viewport = content - max;
         let centre = col as f32 * step + 4.0 + width / 2.0 - viewport / 2.0;
         let to = centre.clamp(0.0, max);
-        handle.set_offset(point(px(to), handle.offset().y));
+        glide.sync(handle);
+        glide.aim(handle, point(px(to), handle.offset().y), window);
+    }
+
+    /// Takes the keyboard's rest away when the pointer clicks the page's own ground, so the
+    /// ring does not stand over a page the pointer has left behind.
+    fn clear_focus(&mut self, cx: &mut Context<Self>) {
+        if let Some((row, col)) = self.focus {
+            Self::card_at(&self.resume_cards, &self.recent_cards, row, col)
+                .update(cx, |card, cx| card.set_focused(false, cx));
+        }
+        self.focus = None;
+        cx.notify();
     }
 
     /// Walks to the page the keyboard rests on opens, the way the card's press does.
@@ -895,6 +921,12 @@ impl Render for HomeView {
             .relative()
             .flex()
             .flex_col()
+            .id("home-page")
+            // A click on the page's own ground takes the keyboard's rest away, so the ring
+            // does not stand over a page the pointer has left behind.
+            .on_click(cx.listener(|this, _event, _window, cx| {
+                this.clear_focus(cx);
+            }))
             .children(self.wash())
             .child(
                 Scroller::new("home-scroll", &self.scrollbar)

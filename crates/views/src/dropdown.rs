@@ -288,6 +288,9 @@ impl Render for DropdownView {
                         .font_weight(FontWeight::NORMAL);
                     // The pointer resting on the entry stands the collections up, the way
                     // a menu's submenu stands, and they need no click to be asked for.
+                    // TODO: take the collections away again when the pointer leaves the
+                    // entry and the panel both, the way a submenu stands and falls; the
+                    // race with the panel's own rows needs a display to settle on.
                     return div()
                         .id("dropdown-collections-hover")
                         .on_hover(cx.listener(|this, hovered, _window, cx| {
