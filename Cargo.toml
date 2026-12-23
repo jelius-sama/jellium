@@ -7,6 +7,10 @@ version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 
+[workspace.lints.clippy]
+needless_return = "allow"
+question_mark = "allow"
+
 [workspace.dependencies]
 anyhow = "1"
 fastrand = "2"
@@ -60,6 +64,9 @@ name = "jellium"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[lints]
+workspace = true
 
 [dependencies]
 anyhow.workspace = true
