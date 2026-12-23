@@ -8,16 +8,15 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, FontWeight, Hsla, IntoElement, Pixels, Point,
-    Render, SharedString, Window, div, point, prelude::*, px,
+    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
+    IntoElement, KeyDownEvent, Pixels, Point, Render, SharedString, Window, div, point, prelude::*,
+    px,
 };
 
 use jellyfin::Session;
 use state::toast::{Kind, Toasts};
 use ui::{ActiveTheme as _, Button, Glass as _, Input, Linger, Rising as _};
 
-/// Grace period before closing the collections submenu after the pointer leaves both the trigger
-/// row and the submenu safe area, matching `crates/ui/src/menu.rs`.
 const SUBMENU_CLOSE_DELAY: Duration = Duration::from_millis(160);
 const SUBMENU_WIDTH: f32 = 220.0;
 const SUBMENU_GAP: f32 = 4.0;
@@ -31,17 +30,22 @@ enum HoverPart {
     Panel,
 }
 
-/// One row of the dropdown: an action, a divider rule, or the collections submenu trigger.
+#[derive(Clone)]
+enum SubmenuChoice {
+    Create(SharedString),
+    Toggle {
+        playlist: jellyfin::Playlist,
+        held: bool,
+    },
+}
+
 pub enum Row {
-    /// An action row: label, optional icon path, and click handler.
     Act {
         label: SharedString,
         icon: Option<&'static str>,
         run: Rc<dyn Fn(&mut App)>,
     },
-    /// Horizontal separator between action groups.
     Rule,
-    /// Trigger row that opens the collections submenu beside the menu.
     Collection,
 }
 
@@ -63,31 +67,35 @@ impl Row {
     }
 }
 
-/// Events emitted from the dropdown to the root shell.
 pub enum DropdownEvent {
-    /// An action ran or the user clicked outside the menu.
     Close,
 }
 
 impl EventEmitter<DropdownEvent> for DropdownView {}
 
-/// Context menu rendered at the root overlay layer above page content, with an optional
-/// collections submenu beside it.
 pub struct DropdownView {
     at: Point<Pixels>,
     rows: Vec<Row>,
     session: Session,
     item: String,
-    /// Filters existing collections and supplies the name for creating a new collection.
     filter: Entity<Input>,
+    focus_handle: FocusHandle,
+    needs_focus: bool,
+    selected: Option<usize>,
+    submenu_selected: Option<usize>,
     open: bool,
     hover_item: bool,
     hover_panel: bool,
     hover_gen: u64,
     submenu_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// Server playlists and whether `item` is currently in each one.
     members: Vec<(jellyfin::Playlist, bool)>,
     fetched: bool,
+}
+
+impl Focusable for DropdownView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        return self.focus_handle.clone();
+    }
 }
 
 impl DropdownView {
@@ -99,9 +107,8 @@ impl DropdownView {
         cx: &mut Context<Self>,
     ) -> Self {
         let filter = cx.new(|cx| return Input::new("Filter or new collection", cx));
-        // Re-render the dropdown whenever the filter input changes so the collection list and
-        // create button stay in sync as the user types.
-        cx.observe(&filter, |_this, _input, cx| {
+        cx.observe(&filter, |this, _input, cx| {
+            this.submenu_selected = Some(0);
             cx.notify();
         })
         .detach();
@@ -111,6 +118,10 @@ impl DropdownView {
             session,
             item,
             filter,
+            focus_handle: cx.focus_handle(),
+            needs_focus: true,
+            selected: None,
+            submenu_selected: None,
             open: false,
             hover_item: false,
             hover_panel: false,
@@ -121,9 +132,207 @@ impl DropdownView {
         };
     }
 
-    /// Updates hover state for either the trigger row or the submenu safe area. Opens immediately
-    /// on hover and closes after `SUBMENU_CLOSE_DELAY` once the pointer leaves both regions
-    /// (unless the filter field contains text).
+    /// Highlights the first interactive row when the menu is opened from the keyboard.
+    pub fn select_first(&mut self) {
+        self.selected = self
+            .rows
+            .iter()
+            .position(|row| return !matches!(row, Row::Rule));
+    }
+
+    fn interactive_indices(&self) -> Vec<usize> {
+        return self
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, row)| {
+                return match row {
+                    Row::Rule => None,
+                    _ => Some(idx),
+                };
+            })
+            .collect();
+    }
+
+    fn step_main(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let indices = self.interactive_indices();
+        if indices.is_empty() {
+            return;
+        }
+        let next_pos = match self
+            .selected
+            .and_then(|sel| return indices.iter().position(|&idx| return idx == sel))
+        {
+            Some(pos) => (pos as isize + delta).rem_euclid(indices.len() as isize) as usize,
+            None if delta > 0 => 0,
+            None => indices.len() - 1,
+        };
+        let next_idx = indices[next_pos];
+        self.selected = Some(next_idx);
+        if !matches!(self.rows.get(next_idx), Some(Row::Collection)) && self.open {
+            self.open = false;
+            self.submenu_bounds.set(None);
+        }
+        cx.notify();
+    }
+
+    fn submenu_choices(
+        &self,
+        cx: &App,
+    ) -> (String, Vec<(jellyfin::Playlist, bool)>, Vec<SubmenuChoice>) {
+        let raw = self.filter.read(cx).text();
+        let trimmed = raw.trim().to_owned();
+        let query = trimmed.to_lowercase();
+        let filtered: Vec<(jellyfin::Playlist, bool)> = self
+            .members
+            .iter()
+            .filter(|(playlist, _)| {
+                return query.is_empty() || playlist.name.to_lowercase().contains(&query);
+            })
+            .cloned()
+            .collect();
+        let mut choices = Vec::new();
+        if !trimmed.is_empty() {
+            choices.push(SubmenuChoice::Create(SharedString::from(trimmed.clone())));
+        }
+        for (playlist, held) in &filtered {
+            choices.push(SubmenuChoice::Toggle {
+                playlist: playlist.clone(),
+                held: *held,
+            });
+        }
+        return (trimmed, filtered, choices);
+    }
+
+    fn open_submenu_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = true;
+        let (_, _, choices) = self.submenu_choices(cx);
+        self.submenu_selected = match choices.is_empty() {
+            true => None,
+            false => Some(0),
+        };
+        let input_focus = self.filter.read(cx).focus_handle(cx);
+        window.defer(cx, move |window, cx| {
+            window.focus(&input_focus, cx);
+        });
+        cx.notify();
+    }
+
+    fn on_capture_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mods = event.keystroke.modifiers;
+        if mods.control || mods.alt || mods.platform || mods.function {
+            return;
+        }
+        let key = event.keystroke.key.as_str();
+        let filter_focused = self.open && self.filter.read(cx).focus_handle(cx).is_focused(window);
+
+        if filter_focused {
+            match key {
+                "down" | "up" => {
+                    let (_, _, choices) = self.submenu_choices(cx);
+                    if !choices.is_empty() {
+                        let step: isize = match key == "down" {
+                            true => 1,
+                            false => -1,
+                        };
+                        let next = match self.submenu_selected {
+                            Some(pos) => {
+                                let clamped = pos.min(choices.len() - 1);
+                                (clamped as isize + step).rem_euclid(choices.len() as isize)
+                                    as usize
+                            }
+                            None if step > 0 => 0,
+                            None => choices.len() - 1,
+                        };
+                        self.submenu_selected = Some(next);
+                        cx.notify();
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+                "enter" => {
+                    let (_, _, choices) = self.submenu_choices(cx);
+                    if !choices.is_empty() {
+                        let idx = self.submenu_selected.unwrap_or(0).min(choices.len() - 1);
+                        match &choices[idx] {
+                            SubmenuChoice::Create(name) => self.create(name.clone(), cx),
+                            SubmenuChoice::Toggle { playlist, held } => {
+                                self.toggle(playlist, *held, cx);
+                            }
+                        }
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+                "left" => {
+                    // Only step back to the main menu if the filter field is empty; otherwise let
+                    // Left move the text cursor inside the input.
+                    if self.filter.read(cx).text().is_empty() {
+                        self.open = false;
+                        self.submenu_selected = None;
+                        self.submenu_bounds.set(None);
+                        window.focus(&self.focus_handle, cx);
+                        cx.notify();
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
+                _ => return,
+            }
+        }
+
+        match key {
+            "down" => {
+                self.step_main(1, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+            "up" => {
+                self.step_main(-1, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+            "right" => {
+                if let Some(idx) = self.selected {
+                    if matches!(self.rows.get(idx), Some(Row::Collection)) {
+                        self.open_submenu_keyboard(window, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }
+            }
+            "enter" => {
+                let Some(idx) = self.selected else {
+                    return;
+                };
+                match self.rows.get(idx) {
+                    Some(Row::Act { run, .. }) => {
+                        let run = run.clone();
+                        (run)(cx);
+                        cx.emit(DropdownEvent::Close);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                    Some(Row::Collection) => {
+                        self.open_submenu_keyboard(window, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn set_hover(
         &mut self,
         part: HoverPart,
@@ -171,14 +380,22 @@ impl DropdownView {
             });
             let _ = this.update(cx, |this, cx| {
                 let has_query = !this.filter.read(cx).text().trim().is_empty();
+                let filter_focused = match cx.update_window(window_handle, |_, window, cx| {
+                    return this.filter.read(cx).focus_handle(cx).is_focused(window);
+                }) {
+                    Ok(val) => val,
+                    Err(_) => false,
+                };
                 if this.hover_gen == generation
                     && !this.hover_item
                     && !this.hover_panel
                     && !has_query
+                    && !filter_focused
                     && !inside
                     && this.open
                 {
                     this.open = false;
+                    this.submenu_selected = None;
                     this.submenu_bounds.set(None);
                     cx.notify();
                 }
@@ -187,8 +404,6 @@ impl DropdownView {
         .detach();
     }
 
-    /// Computes the visible submenu origin beside the main panel and whether it flipped to the
-    /// left side to stay inside the window.
     fn collections_at(
         &self,
         panel_left: f32,
@@ -217,7 +432,6 @@ impl DropdownView {
         return (point(px(left), px(top)), flip_left);
     }
 
-    /// Adds or removes `self.item` from `playlist` and closes the menu with a toast.
     fn toggle(&mut self, playlist: &jellyfin::Playlist, held: bool, cx: &mut Context<Self>) {
         let session = self.session.clone();
         let item = self.item.clone();
@@ -263,7 +477,6 @@ impl DropdownView {
         .detach();
     }
 
-    /// Creates a new playlist named `name`, adds `self.item` to it, and closes the menu.
     fn create(&mut self, name: SharedString, cx: &mut Context<Self>) {
         let session = self.session.clone();
         let item = self.item.clone();
@@ -308,6 +521,14 @@ impl DropdownView {
 
 impl Render for DropdownView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.needs_focus {
+            self.needs_focus = false;
+            let handle = self.focus_handle.clone();
+            window.defer(cx, move |window, cx| {
+                window.focus(&handle, cx);
+            });
+        }
+
         let theme = *cx.theme();
         if !self.fetched {
             self.fetched = true;
@@ -325,9 +546,9 @@ impl Render for DropdownView {
                                 for playlist in playlists {
                                     let held =
                                         match jellyfin::playlist_entries(&session, &playlist.id) {
-                                            Ok(entries) => {
-                                                entries.iter().any(|entry| entry.id == held_item)
-                                            }
+                                            Ok(entries) => entries
+                                                .iter()
+                                                .any(|entry| return entry.id == held_item),
                                             Err(_) => false,
                                         };
                                     members.push((playlist, held));
@@ -386,7 +607,9 @@ impl Render for DropdownView {
         let rows: Vec<gpui::AnyElement> = self
             .rows
             .iter()
-            .map(|row| {
+            .enumerate()
+            .map(|(idx, row)| {
+                let is_selected = self.selected == Some(idx);
                 return match row {
                     Row::Rule => div()
                         .h(px(1.))
@@ -400,7 +623,13 @@ impl Render for DropdownView {
                             .justify_start()
                             .label("Add to collection")
                             .icon("icons/list-plus.svg")
-                            .font_weight(FontWeight::NORMAL);
+                            .font_weight(FontWeight::NORMAL)
+                            .when(is_selected, |button| {
+                                return button.fill(theme.secondary_active, theme.secondary_hover);
+                            })
+                            .on_click(cx.listener(|this, _event, window, cx| {
+                                this.open_submenu_keyboard(window, cx);
+                            }));
                         div()
                             .id("dropdown-collections-hover")
                             .flex()
@@ -417,7 +646,10 @@ impl Render for DropdownView {
                             .ghost()
                             .justify_start()
                             .label(label.clone())
-                            .font_weight(FontWeight::NORMAL);
+                            .font_weight(FontWeight::NORMAL)
+                            .when(is_selected, |button| {
+                                return button.fill(theme.secondary_active, theme.secondary_hover);
+                            });
                         if let Some(icon) = *icon {
                             button = button.icon(icon);
                         }
@@ -455,18 +687,17 @@ impl Render for DropdownView {
         let panel = Linger::new("dropdown-linger", div().relative().child(panel)).turn(turn);
 
         let collections = self.open.then(|| {
-            let raw = self.filter.read(cx).text();
-            let trimmed = raw.trim().to_owned();
-            let query = trimmed.to_lowercase();
-            let filtered: Vec<(jellyfin::Playlist, bool)> = self
-                .members
-                .iter()
-                .filter(|(playlist, _)| {
-                    return query.is_empty() || playlist.name.to_lowercase().contains(&query);
-                })
-                .cloned()
-                .collect();
-            let no_matches = !query.is_empty() && filtered.is_empty();
+            let (trimmed, filtered, choices) = self.submenu_choices(cx);
+            let no_matches = !trimmed.is_empty() && filtered.is_empty();
+            let active_choice = self
+                .submenu_selected
+                .filter(|_| return !choices.is_empty())
+                .map(|pos| return pos.min(choices.len() - 1));
+            let create_selected = !trimmed.is_empty() && active_choice == Some(0);
+            let list_offset: usize = match trimmed.is_empty() {
+                true => 0,
+                false => 1,
+            };
 
             let (at, flip_left) = self.collections_at(left, top, panel_w, window);
             let pad_left = match flip_left {
@@ -499,6 +730,9 @@ impl Render for DropdownView {
                         })
                         .icon("icons/list-plus.svg")
                         .disabled(trimmed.is_empty())
+                        .when(create_selected, |button| {
+                            return button.fill(theme.secondary_active, theme.secondary_hover);
+                        })
                         .on_click(cx.listener(|this, _event, _window, cx| {
                             let raw = this.filter.read(cx).text();
                             let trimmed = raw.trim();
@@ -519,28 +753,36 @@ impl Render for DropdownView {
                             .child("No matching collections"),
                     );
                 })
-                .children(filtered.into_iter().map(|(playlist, held)| {
-                    return Button::new(format!("dropdown-playlist-{}", playlist.id))
-                        .ghost()
-                        .justify_start()
-                        .label(match held {
-                            true => format!("Remove from {}", playlist.name),
-                            false => format!("Add to {}", playlist.name),
-                        })
-                        .icon(match held {
-                            true => "icons/x.svg",
-                            false => "icons/list-plus.svg",
-                        })
-                        .on_click(cx.listener(move |this, _event, _window, cx| {
-                            this.toggle(&playlist, held, cx);
-                        }));
-                }))
+                .children(
+                    filtered
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, (playlist, held))| {
+                            let row_selected = active_choice == Some(list_offset + i);
+                            return Button::new(format!("dropdown-playlist-{}", playlist.id))
+                                .ghost()
+                                .justify_start()
+                                .label(match held {
+                                    true => format!("Remove from {}", playlist.name),
+                                    false => format!("Add to {}", playlist.name),
+                                })
+                                .icon(match held {
+                                    true => "icons/x.svg",
+                                    false => "icons/list-plus.svg",
+                                })
+                                .when(row_selected, |button| {
+                                    return button
+                                        .fill(theme.secondary_active, theme.secondary_hover);
+                                })
+                                .on_click(cx.listener(move |this, _event, _window, cx| {
+                                    this.toggle(&playlist, held, cx);
+                                }));
+                        }),
+                )
                 .popover_surface(cx)
                 .occlude()
                 .rising("collections-rise");
 
-            // Transparent hover wrapper bridging the 4px gap between the main menu and the
-            // submenu without occluding clicks outside the visible panel.
             let safe_area = div()
                 .id("dropdown-collections-safe-area")
                 .absolute()
@@ -572,6 +814,9 @@ impl Render for DropdownView {
         });
 
         return div()
+            .id("dropdown-root")
+            .track_focus(&self.focus_handle)
+            .capture_key_down(cx.listener(Self::on_capture_key_down))
             .absolute()
             .top_0()
             .left_0()
