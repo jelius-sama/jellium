@@ -5,7 +5,7 @@
 
 use gpui::{
     AnyElement, Context, EventEmitter, FontWeight, Hsla, IntoElement, Render, Window, div,
-    prelude::*, px, svg,
+    prelude::*, px,
 };
 
 use jellyfin::{Item, Session};
@@ -284,15 +284,10 @@ impl HomeView {
                     .pt(px(8.))
                     .child(
                         Button::new("home-hero-resume")
-                            .primary()
-                            .leading(
-                                svg()
-                                    .path(icons::path("icons/play.svg"))
-                                    .size(px(16.))
-                                    .flex_none()
-                                    .text_color(theme.primary_foreground),
-                            )
                             .label("Resume")
+                            .reserve(["Resume"])
+                            .icon("icons/play-filled.svg")
+                            .primary()
                             .on_click(cx.listener(|this, _event, _window, cx| {
                                 let hero = match &this.load {
                                     Load::Ready { resume, .. } => resume.first(),
