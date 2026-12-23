@@ -39,6 +39,8 @@ pub struct Item {
     pub runtime: Option<Duration>,
     /// Where playback stopped, for an item started and not finished.
     pub position: Option<Duration>,
+    /// Whether the user has played the item to its end.
+    pub played: bool,
     /// The series an episode belongs to, and the numbers that place it in it.
     pub series: Option<String>,
     pub season: Option<u32>,
@@ -210,7 +212,9 @@ impl WireItem {
         }
         let ticks = item
             .user_data
+            .as_ref()
             .map(|data| from_ticks(data.playback_position_ticks));
+        let played = item.user_data.as_ref().is_some_and(|data| data.played);
         return Some(Item {
             kind: match item.kind.as_deref() {
                 Some("Movie") => Kind::Movie,
@@ -227,6 +231,7 @@ impl WireItem {
                 .collect(),
             runtime: item.run_time_ticks.map(from_ticks),
             position: ticks,
+            played,
             series: item.series_name.filter(|name| !name.is_empty()),
             season: item
                 .parent_index_number
@@ -295,6 +300,7 @@ mod tests {
         assert_eq!((episode.season, episode.episode), (Some(2), Some(4)));
         assert_eq!(episode.genres, vec!["Drama".to_string()]);
         assert_eq!(episode.cover.as_deref(), Some("t1"));
+        assert!(!episode.played);
         assert_eq!(episode.runtime, Some(Duration::from_secs(2760)));
         assert_eq!(
             episode.position,
@@ -323,6 +329,7 @@ mod tests {
             genres: vec![],
             runtime: Some(Duration::from_secs(100)),
             position: Some(Duration::from_secs(25)),
+            played: false,
             series: None,
             season: None,
             episode: None,
@@ -357,6 +364,7 @@ mod tests {
             genres: vec![],
             runtime: None,
             position: None,
+            played: false,
             series: None,
             season: None,
             episode: None,
