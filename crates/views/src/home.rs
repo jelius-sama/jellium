@@ -84,6 +84,8 @@ pub struct HomeView {
     /// their menus.
     resume_cards: Vec<gpui::Entity<CardView>>,
     recent_cards: Vec<gpui::Entity<CardView>>,
+    /// Where the keyboard rests: the row and the card, until the arrow keys take it.
+    focus: Option<(usize, usize)>,
 }
 
 impl HomeView {
@@ -98,8 +100,33 @@ impl HomeView {
             scrollbar,
             resume_cards: Vec::new(),
             recent_cards: Vec::new(),
+            focus: None,
         };
         this.fetch(cx);
+        // The arrow keys walk the keyboard's rest across the rows and the enter key opens
+        // it, the way the pointer walks the cards.
+        let weak = cx.weak_entity();
+        gpui::App::observe_keystrokes(&mut *cx, move |event, _window, cx| {
+            let step = match event.keystroke.key.as_str() {
+                "left" => (-1, 0, false),
+                "right" => (1, 0, false),
+                "up" => (0, -1, false),
+                "down" => (0, 1, false),
+                "enter" => (0, 0, true),
+                _ => (0, 0, false),
+            };
+            if step.0 == 0 && step.1 == 0 && !step.2 {
+                return;
+            }
+            let _ = weak.update(cx, |this, cx| {
+                if step.2 {
+                    this.open_focused(cx);
+                } else {
+                    this.shift(step.0, step.1, cx);
+                }
+            });
+        })
+        .detach();
         return this;
     }
 
@@ -140,6 +167,7 @@ impl HomeView {
                         Self::open_card(session, item, false, Destination::Detail, cx)
                     })
                     .collect();
+                this.focus = None;
                 this.sample_tint(cx);
                 this.load = Load::Ready { resume, recent };
                 cx.notify();
@@ -174,6 +202,67 @@ impl HomeView {
             .iter()
             .map(|item| Self::open_card(&self.session, item, wide, to.clone(), cx))
             .collect();
+    }
+
+    /// The card the keyboard rests on, by row and card.
+    fn card_at<'a>(
+        resume: &'a [gpui::Entity<CardView>],
+        recent: &'a [gpui::Entity<CardView>],
+        row: usize,
+        col: usize,
+    ) -> &'a gpui::Entity<CardView> {
+        return match row {
+            0 => &resume[col],
+            _ => &recent[col],
+        };
+    }
+
+    /// Moves the keyboard's rest across the rows, clamping to what the rows hold and taking
+    /// the other row when this one holds nothing to rest on.
+    fn shift(&mut self, dx: i32, dy: i32, cx: &mut Context<Self>) {
+        let lens = [self.resume_cards.len(), self.recent_cards.len()];
+        if lens.iter().all(|len| *len == 0) {
+            return;
+        }
+        let mut at = self.focus.unwrap_or((0, 0));
+        if self.focus.is_some() {
+            at.0 = (at.0 as i32 + dy).clamp(0, 1) as usize;
+            at.1 = (at.1 as i32 + dx).clamp(0, lens[at.0] as i32 - 1) as usize;
+        }
+        at.1 = at.1.min(lens[at.0].saturating_sub(1));
+        if lens[at.0] == 0 {
+            let other = 1 - at.0;
+            if lens[other] == 0 {
+                return;
+            }
+            at.0 = other;
+            at.1 = 0;
+        }
+        if let Some((row, col)) = self.focus {
+            Self::card_at(&self.resume_cards, &self.recent_cards, row, col)
+                .update(cx, |card, cx| card.set_focused(false, cx));
+        }
+        Self::card_at(&self.resume_cards, &self.recent_cards, at.0, at.1)
+            .update(cx, |card, cx| card.set_focused(true, cx));
+        self.focus = Some(at);
+        cx.notify();
+    }
+
+    /// Walks to the page the keyboard rests on opens, the way the card's press does.
+    fn open_focused(&mut self, cx: &mut Context<Self>) {
+        let Some((row, col)) = self.focus else {
+            return;
+        };
+        let card = Self::card_at(&self.resume_cards, &self.recent_cards, row, col).clone();
+        let item = card.read(cx).item().clone();
+        let to = card.read(cx).destination().clone();
+        self.press(&item, &to, cx);
+    }
+
+    /// Walks to the page an item belongs in, holding it as the stand-in page's item.
+    fn press(&mut self, item: &Item, to: &Destination, cx: &mut Context<Self>) {
+        pick::set(to.clone(), item.clone(), cx);
+        router::navigate(to.clone(), cx);
     }
 
     /// The state of one item as the rows hold it, for the act to invert.
@@ -229,6 +318,7 @@ impl HomeView {
             _ => Vec::new(),
         };
         self.resume_cards = self.open_cards(&rest, true, Destination::Watch, cx);
+        self.focus = None;
         self.sample_tint(cx);
         cx.notify();
     }
@@ -384,8 +474,7 @@ impl HomeView {
             CardEvent::Press => {
                 let item = card.read(cx).item().clone();
                 let to = card.read(cx).destination().clone();
-                pick::set(to.clone(), item, cx);
-                router::navigate(to, cx);
+                this.press(&item, &to, cx);
             }
             CardEvent::ContextMenu { position } => {
                 let to = card.read(cx).destination().clone();

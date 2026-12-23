@@ -68,6 +68,8 @@ pub struct CardView {
     /// The page the card's press walks to: the watch page for what playback left behind, the
     /// detail page for the newest items.
     to: Destination,
+    /// Whether the keyboard rests on this card, which draws the ring over it.
+    focused: bool,
 }
 
 impl CardView {
@@ -77,7 +79,19 @@ impl CardView {
             cover,
             wide,
             to,
+            focused: false,
         };
+    }
+
+    /// Whether the keyboard rests on this card.
+    pub fn focused(&self) -> bool {
+        return self.focused;
+    }
+
+    /// Rests or takes off the keyboard, drawing the ring over the card accordingly.
+    pub fn set_focused(&mut self, focused: bool, cx: &mut Context<Self>) {
+        self.focused = focused;
+        cx.notify();
     }
 
     /// The item the card draws, which the screen reads to build its menu.
@@ -174,6 +188,18 @@ impl Render for CardView {
                     .flex_none()
                     .w(px(width))
                     .h(px(height))
+                    // The ring the keyboard's focus wears, laid outside the artwork the way
+                    // the design lays its focus outline out.
+                    .when(self.focused, |this| {
+                        return this.child(
+                            div()
+                                .absolute()
+                                .inset(px(-3.))
+                                .border_2()
+                                .border_color(theme.primary)
+                                .rounded(px(ART_RADIUS + 3.)),
+                        );
+                    })
                     .child(
                         Artwork::new(self.cover.clone())
                             .size(px(width))
