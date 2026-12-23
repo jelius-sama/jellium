@@ -3,17 +3,20 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, Context, EventEmitter, FontWeight, Hsla, IntoElement, Render, Window, div,
+    App, AnyElement, Context, EventEmitter, FontWeight, Hsla, IntoElement, Render, Window, div,
     prelude::*, px,
 };
 
 use jellyfin::{Item, Session};
 use router::Destination;
+use state::toast::{Kind, Toasts};
 use ui::{ActiveTheme as _, Button, CoverPalette, Label, Scroller, Scrollbar, Skeleton, Text};
 
 use crate::cards::{
-    self, POSTER_HEIGHT, POSTER_WIDTH, WIDE_HEIGHT, WIDE_WIDTH, CardEvent, CardView,
+    self, POSTER_HEIGHT, POSTER_WIDTH, WIDE_HEIGHT, WIDE_WIDTH, Act, CardEvent, CardView,
 };
 use crate::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
 use crate::dropdown::DropdownView;
@@ -159,6 +162,218 @@ impl HomeView {
         return card;
     }
 
+    /// The cards of one row, for the rows rebuilt when an act changes them.
+    fn open_cards(
+        &self,
+        items: &[Item],
+        wide: bool,
+        to: Destination,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::Entity<CardView>> {
+        return items
+            .iter()
+            .map(|item| Self::open_card(&self.session, item, wide, to.clone(), cx))
+            .collect();
+    }
+
+    /// The state of one item as the rows hold it, for the act to invert.
+    fn state_of(&self, id: &str, read: impl Fn(&Item) -> bool) -> Option<bool> {
+        if let Load::Ready { resume, recent } = &self.load {
+            return resume
+                .iter()
+                .chain(recent.iter())
+                .find(|item| item.id == id)
+                .map(read);
+        }
+        return None;
+    }
+
+    /// Draws a state the server answered back over the item in both rows and over the card
+    /// that draws it, so the mark wears the state the user just gave it.
+    fn apply_state(&mut self, id: &str, apply: &dyn Fn(&mut Item), cx: &mut Context<Self>) {
+        if let Load::Ready { resume, recent } = &mut self.load {
+            for item in resume.iter_mut().chain(recent.iter_mut()) {
+                if item.id == id {
+                    apply(item);
+                }
+            }
+        }
+        for card in self.resume_cards.iter().chain(self.recent_cards.iter()) {
+            card.update(cx, |card, cx| {
+                if card.item().id == id {
+                    let mut item = card.item().clone();
+                    apply(&mut item);
+                    card.apply(item, cx);
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    /// Whether the item rests in the Continue watching row, which a watched mark empties.
+    fn drops_from_resume(&self, id: &str) -> bool {
+        return match &self.load {
+            Load::Ready { resume, .. } => resume.iter().any(|item| item.id == id),
+            _ => false,
+        };
+    }
+
+    /// Takes a watched item out of the Continue watching row and rebuilds it without the
+    /// card, the hero passing to the item behind it.
+    fn drop_resume(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Load::Ready { resume, .. } = &mut self.load {
+            resume.retain(|item| item.id != id);
+        }
+        let rest = match &self.load {
+            Load::Ready { resume, .. } => resume.clone(),
+            _ => Vec::new(),
+        };
+        self.resume_cards = self.open_cards(&rest, true, Destination::Watch, cx);
+        self.sample_tint(cx);
+        cx.notify();
+    }
+
+    /// Performs one act on the item through the server and draws what it answers back, the
+    /// way the marks wear the state the user just gave them.
+    fn act(&mut self, act: Act, cx: &mut Context<Self>) {
+        let session = self.session.clone();
+        match act {
+            Act::Favorite(id) => {
+                let favorite = self.state_of(&id, |item| item.favorite).unwrap_or(false);
+                cx.spawn(async move |this, cx| {
+                    let answer = cx
+                        .background_executor()
+                        .spawn({
+                            let session = session.clone();
+                            let id = id.clone();
+                            async move {
+                                return jellyfin::favorite(&session, &id, !favorite);
+                            }
+                        })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        match answer {
+                            Ok(state) => {
+                                let favorite = state.favorite;
+                                this.apply_state(
+                                    &id,
+                                    &|item| {
+                                        item.favorite = favorite;
+                                    },
+                                    cx,
+                                );
+                                Toasts::show(
+                                    Kind::Success,
+                                    match favorite {
+                                        true => "Added to favorites",
+                                        false => "Removed from favorites",
+                                    },
+                                    cx,
+                                );
+                            }
+                            Err(err) => Toasts::with_detail(
+                                Kind::Failed,
+                                "The mark did not stick",
+                                err.to_string(),
+                                cx,
+                            ),
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            Act::Watched(id) => {
+                let played = self.state_of(&id, |item| item.played).unwrap_or(false);
+                cx.spawn(async move |this, cx| {
+                    let answer = cx
+                        .background_executor()
+                        .spawn({
+                            let session = session.clone();
+                            let id = id.clone();
+                            async move {
+                                return jellyfin::played(&session, &id, !played);
+                            }
+                        })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        match answer {
+                            Ok(state) => {
+                                let (played, position) = (state.played, state.position);
+                                this.apply_state(
+                                    &id,
+                                    &|item| {
+                                        item.played = played;
+                                        item.position = position;
+                                    },
+                                    cx,
+                                );
+                                Toasts::show(
+                                    Kind::Success,
+                                    match played {
+                                        true => "Marked as watched",
+                                        false => "Marked as unwatched",
+                                    },
+                                    cx,
+                                );
+                                if played && this.drops_from_resume(&id) {
+                                    this.drop_resume(&id, cx);
+                                }
+                            }
+                            Err(err) => Toasts::with_detail(
+                                Kind::Failed,
+                                "The mark did not stick",
+                                err.to_string(),
+                                cx,
+                            ),
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            Act::Refresh(id) => {
+                cx.spawn(async move |this, cx| {
+                    let answer = cx
+                        .background_executor()
+                        .spawn({
+                            let session = session.clone();
+                            let id = id.clone();
+                            async move {
+                                return match jellyfin::refresh(&session, &id) {
+                                    Ok(_) => jellyfin::item(&session, &id),
+                                    Err(err) => Err(err),
+                                };
+                            }
+                        })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        match answer {
+                            Ok(item) => {
+                                this.apply_state(
+                                    &id,
+                                    &|into| {
+                                        *into = item.clone();
+                                    },
+                                    cx,
+                                );
+                                Toasts::show(Kind::Success, "Metadata refreshed", cx);
+                            }
+                            Err(err) => Toasts::with_detail(
+                                Kind::Failed,
+                                "The metadata did not refresh",
+                                err.to_string(),
+                                cx,
+                            ),
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+        }
+    }
+
     fn on_card_event(
         _this: &mut Self,
         card: gpui::Entity<CardView>,
@@ -175,7 +390,11 @@ impl HomeView {
             CardEvent::ContextMenu { position } => {
                 let to = card.read(cx).destination().clone();
                 let item = card.read(cx).item().clone();
-                let dropdown = cards::dropdown(&item, *position, to);
+                let weak = cx.weak_entity();
+                let on_act = Rc::new(move |act: Act, cx: &mut App| {
+                    let _ = weak.update(cx, |this, cx| this.act(act, cx));
+                });
+                let dropdown = cards::dropdown(&item, *position, to, on_act);
                 let dropdown = cx.new(|_| dropdown);
                 cx.emit(HomeEvent::Dropdown(dropdown));
             }
@@ -306,7 +525,25 @@ impl HomeView {
                                 router::navigate(Destination::Watch, cx);
                             })),
                     )
-                    .child(Self::round("home-hero-favorite", "icons/heart.svg", "Add to favorites"))
+                    .child(
+                        Self::round(
+                            "home-hero-favorite",
+                            match item.favorite {
+                                true => "icons/heart-filled.svg",
+                                false => "icons/heart.svg",
+                            },
+                            match item.favorite {
+                                true => "Remove from favorites",
+                                false => "Add to favorites",
+                            },
+                        )
+                        .on_click(cx.listener({
+                            let id = item.id.clone();
+                            move |this, _event, _window, cx| {
+                                this.act(Act::Favorite(id.clone()), cx);
+                            }
+                        })),
+                    )
                     .child(
                         Self::round("home-hero-menu", "icons/ellipsis.svg", "More actions")
                             .on_click(cx.listener(|this, _event, window, cx| {
@@ -319,7 +556,11 @@ impl HomeView {
                                     return;
                                 };
                                 let item = item.clone();
-                                let dropdown = cards::dropdown(&item, at, Destination::Watch);
+                                let weak = cx.weak_entity();
+                                let on_act = Rc::new(move |act: Act, cx: &mut App| {
+                                    let _ = weak.update(cx, |this, cx| this.act(act, cx));
+                                });
+                                let dropdown = cards::dropdown(&item, at, Destination::Watch, on_act);
                                 let dropdown = cx.new(|_| dropdown);
                                 cx.emit(HomeEvent::Dropdown(dropdown));
                             })),

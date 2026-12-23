@@ -3,6 +3,8 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
+use std::rc::Rc;
+
 use gpui::{
     App, Context, ElementId, EventEmitter, FontWeight, Hsla, IntoElement, MouseButton,
     MouseDownEvent, Point, Pixels, Render, Window, div, prelude::*, px,
@@ -44,6 +46,18 @@ pub enum CardEvent {
 
 impl EventEmitter<CardEvent> for CardView {}
 
+/// The acts the card's menu performs on its item through the screen holding it, which
+/// answers them and draws what the server answers back.
+#[derive(Clone)]
+pub enum Act {
+    Favorite(String),
+    Watched(String),
+    Refresh(String),
+}
+
+/// The screen's answer to an act, carried by the menu's rows.
+pub type OnAct = Rc<dyn Fn(Act, &mut App)>;
+
 /// One piece of the library as a card: its artwork with the progress a stopped playback left,
 /// its name and the caption that places it, and the press and the right button the design
 /// gives it. The screens that lay cards out in rows build them and place them; the card
@@ -70,6 +84,13 @@ impl CardView {
     /// The item the card draws, which the screen reads to build its menu.
     pub fn item(&self) -> &Item {
         return &self.item;
+    }
+
+    /// Replaces the item the card draws, for the screen drawing a state the server just
+    /// answered back over it.
+    pub fn apply(&mut self, item: Item, cx: &mut Context<Self>) {
+        self.item = item;
+        cx.notify();
     }
 
     /// The page the card's press walks to.
@@ -250,12 +271,15 @@ fn edge_of(wide: bool) -> u32 {
 
 /// The dropdown a card's right button or the hero's more button opens: the acts the design
 /// gives a poster. The acts that walk — play, play from start — stand in with the watch or
-/// the detail page for the item; the acts that ask the server for something say so plainly
-/// until the read behind them exists, and the toast they carry is the one the real act will
-/// carry once it is hooked.
-// TODO: hook the favorite, watched, metadata and collection acts to their reads as those
-// arrive; the toast they show is the notice the real act owes the user.
-pub fn dropdown(item: &Item, at: Point<Pixels>, to: Destination) -> DropdownView {
+/// the detail page for the item; the acts that change the item go to the screen holding it,
+/// which answers them and draws the mark afterwards; the collection act waits on its
+/// submenu.
+pub fn dropdown(
+    item: &Item,
+    at: Point<Pixels>,
+    to: Destination,
+    on_act: OnAct,
+) -> DropdownView {
     let walk = item.clone();
     let walk_to = to.clone();
     let playback = move |cx: &mut App| {
@@ -268,9 +292,23 @@ pub fn dropdown(item: &Item, at: Point<Pixels>, to: Destination) -> DropdownView
         pick::set(from_to.clone(), from_start.clone(), cx);
         router::navigate(from_to.clone(), cx);
     };
-    let watched = match item.played {
+    let favorite = item.id.clone();
+    let watched = item.id.clone();
+    let refreshed = item.id.clone();
+    let act_favorite = on_act.clone();
+    let act_watched = on_act.clone();
+    let act_refresh = on_act.clone();
+    let watched_label = match item.played {
         true => "Mark as unwatched",
         false => "Mark as watched",
+    };
+    let favorite_label = match item.favorite {
+        true => "Remove from favorites",
+        false => "Add to favorites",
+    };
+    let favorite_icon = match item.favorite {
+        true => "icons/heart-filled.svg",
+        false => "icons/heart.svg",
     };
     return DropdownView::new(
         at,
@@ -279,20 +317,26 @@ pub fn dropdown(item: &Item, at: Point<Pixels>, to: Destination) -> DropdownView
             Row::act("Play from start", Some("icons/play.svg"), play_from_start),
             Row::rule(),
             Row::act(
-                "Add to favorites",
-                Some("icons/heart.svg"),
-                unhooked("Adding to favorites is not hooked yet."),
+                favorite_label,
+                Some(favorite_icon),
+                move |cx: &mut App| {
+                    (act_favorite)(Act::Favorite(favorite.clone()), cx);
+                },
             ),
             Row::act(
-                watched,
+                watched_label,
                 Some("icons/circle-check.svg"),
-                unhooked("Marking an item as watched is not hooked yet."),
+                move |cx: &mut App| {
+                    (act_watched)(Act::Watched(watched.clone()), cx);
+                },
             ),
             Row::rule(),
             Row::act(
                 "Refresh metadata",
                 Some("icons/refresh-cw.svg"),
-                unhooked("Refreshing metadata is not hooked yet."),
+                move |cx: &mut App| {
+                    (act_refresh)(Act::Refresh(refreshed.clone()), cx);
+                },
             ),
             Row::act(
                 "Add to collection",
