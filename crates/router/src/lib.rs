@@ -32,6 +32,10 @@ pub enum Destination {
     Favorites,
     Settings,
     Account,
+    /// The page playback would open an item in, stood in for until the player exists.
+    Watch,
+    /// The page an item's details would stand on, stood in for until the detail views exist.
+    Detail,
 }
 
 /// Which way the trail walked to reach a page: pushing a new one on, returning to one the
