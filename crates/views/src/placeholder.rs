@@ -8,6 +8,8 @@ use gpui::{Context, FontWeight, IntoElement, Render, Window, div, prelude::*};
 use router::Destination;
 use ui::{ActiveTheme as _, Label, Text};
 
+use crate::pick;
+
 /// A stand-in for a page whose view is not built yet: the page's name over one muted line,
 /// centered on the panel, so walking to the page and marking it open in the sidebar both
 /// work while the view waits.
@@ -39,6 +41,8 @@ impl PlaceholderView {
             Destination::Favorites => "Favorites",
             Destination::Settings => "Settings",
             Destination::Account => "Account",
+            Destination::Watch => "Watch",
+            Destination::Detail => "Series detail",
         }
     }
 }
@@ -46,6 +50,12 @@ impl PlaceholderView {
 impl Render for PlaceholderView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        // The page walked to for an item stands in for that item by name; the page walked to
+        // from the sidebar keeps its own name.
+        let title = match pick::current(&self.destination, cx) {
+            Some(item) => item.name.clone(),
+            None => self.title().into(),
+        };
         return div()
             .size_full()
             .flex()
@@ -54,7 +64,7 @@ impl Render for PlaceholderView {
             .items_center()
             .gap_2()
             .child(
-                Label::new(self.title())
+                Label::new(title)
                     .text_size(theme.text(Text::Large))
                     .font_weight(FontWeight::SEMIBOLD),
             )

@@ -3,74 +3,515 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
-use gpui::{Context, EventEmitter, IntoElement, Render, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, EventEmitter, FontWeight, Hsla, IntoElement, Render, Window, div,
+    prelude::*, px,
+};
 
-use crate::branding;
-use jellyfin::Session;
-use ui::{ActiveTheme as _, Button, Label};
+use jellyfin::{Item, Session};
+use router::Destination;
+use ui::{ActiveTheme as _, Button, CoverPalette, Label, Scroller, Scrollbar, Skeleton, Text};
+
+use crate::cards::{
+    self, POSTER_HEIGHT, POSTER_WIDTH, WIDE_HEIGHT, WIDE_WIDTH, CardEvent, CardView,
+};
+use crate::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
+use crate::dropdown::DropdownView;
+use crate::pick;
+
+/// The room the design leaves around the page's columns, in pixels.
+const PANEL_PAD: f32 = 32.0;
+/// The gap the sections leave between them, and the room a section title leaves above its
+/// row.
+const SECTION_GAP: f32 = 26.0;
+const SECTION_HEAD: f32 = 12.0;
+/// The gap the cards of one row leave between them.
+const ROW_GAP: f32 = 16.0;
+/// How far down the panel the wash reaches, the head the page's colours tint.
+const WASH_HEIGHT: f32 = 360.0;
+/// The share of each wash blob's colour that lays down, so the panel reads through it.
+const WASH_ALPHA: f32 = 0.5;
+/// The side the hero's round buttons stand at, and the gap the buttons leave between them.
+const ROUND_BUTTON: f32 = 40.0;
+const BUTTON_GAP: f32 = 10.0;
+/// How many items each row reads from the server.
+const RESUME_LIMIT: usize = 12;
+const RECENT_LIMIT: usize = 12;
+/// The edge the hero's cover is sampled at for the wash's hues.
+const PALETTE_EDGE: u32 = 300;
 
 /// What the home page tells the rest of the app.
 pub enum HomeEvent {
-    /// The user asked to leave the session, so the app can show the login page again.
-    SignedOut,
+    /// A right button or the more button opened the item's dropdown, which the shell draws
+    /// at the window's foot so it stands over whatever opened it.
+    Dropdown(gpui::Entity<DropdownView>),
 }
 
 impl EventEmitter<HomeEvent> for HomeView {}
 
-/// The first page after a sign-in, until the library views exist: it only confirms the
-/// session and offers signing out.
+/// What the home page has read so far: the rows on their way, the server's answer, or the
+/// failure that stopped them.
+enum Load {
+    Loading,
+    Failed(String),
+    Ready {
+        resume: Vec<Item>,
+        recent: Vec<Item>,
+    },
+}
+
+/// The first page after a sign-in: the hero of what the user left watching, the row it
+/// continues from, and the newest items the library carries. The hero's controls and the
+/// cards' own acts wait on playback, favorites and the detail pages; the page reads, lays
+/// out and answers the right button with the card's menu.
 pub struct HomeView {
     session: Session,
+    load: Load,
+    /// The palette of the hero's cover, sampled once the rows are in and the cover has
+    /// decoded small enough to read; its hues are the wash the panel's head wears.
+    tint: Option<CoverPalette>,
+    /// The scrollbar of the page's column, which the scroller draws beside it.
+    scrollbar: gpui::Entity<Scrollbar>,
+    /// The cards of the two rows, as the screen holds them so the right button can ask for
+    /// their menus.
+    resume_cards: Vec<gpui::Entity<CardView>>,
+    recent_cards: Vec<gpui::Entity<CardView>>,
 }
 
 impl HomeView {
-    pub fn new(session: Session) -> Self {
-        return Self { session };
+    pub fn new(session: Session, cx: &mut Context<Self>) -> Self {
+        let me = cx.entity_id();
+        let scrollbar =
+            cx.new(move |_| Scrollbar::new(gpui::ScrollHandle::new()).watching(me));
+        let mut this = Self {
+            session,
+            load: Load::Loading,
+            tint: None,
+            scrollbar,
+            resume_cards: Vec::new(),
+            recent_cards: Vec::new(),
+        };
+        this.fetch(cx);
+        return this;
     }
-}
 
-impl Render for HomeView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = *cx.theme();
-        let server = self
-            .session
-            .server_name
-            .clone()
-            .unwrap_or_else(|| return self.session.server.clone());
+    /// Asks the server for both rows on a task of its own, so the page keeps drawing while
+    /// the network answers, lays the cards out, and samples the hero's palette once they are
+    /// in.
+    fn fetch(&mut self, cx: &mut Context<Self>) {
+        self.load = Load::Loading;
+        self.tint = None;
+        let session = self.session.clone();
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move {
+                    let resume = jellyfin::resume(&session, RESUME_LIMIT);
+                    let recent = jellyfin::recent(&session, RECENT_LIMIT);
+                    return (resume, recent);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let (resume, recent) = match (read.0, read.1) {
+                    (Ok(resume), Ok(recent)) => (resume, recent),
+                    (Err(err), _) | (_, Err(err)) => {
+                        this.load = Load::Failed(err.to_string());
+                        return;
+                    }
+                };
+                let session = &this.session;
+                this.resume_cards = resume
+                    .iter()
+                    .map(|item| {
+                        Self::open_card(session, item, true, Destination::Watch, cx)
+                    })
+                    .collect();
+                this.recent_cards = recent
+                    .iter()
+                    .map(|item| {
+                        Self::open_card(session, item, false, Destination::Detail, cx)
+                    })
+                    .collect();
+                this.sample_tint(cx);
+                this.load = Load::Ready { resume, recent };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Builds one card of a row and signs the page up for the menu and the walk its right
+    /// button and press ask for.
+    fn open_card(
+        session: &Session,
+        item: &Item,
+        wide: bool,
+        to: Destination,
+        cx: &mut Context<Self>,
+    ) -> gpui::Entity<CardView> {
+        let card = cx.new(|_| return cards::card(session, item, wide, to));
+        cx.subscribe(&card, Self::on_card_event).detach();
+        return card;
+    }
+
+    fn on_card_event(
+        _this: &mut Self,
+        card: gpui::Entity<CardView>,
+        event: &CardEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            CardEvent::Press => {
+                let item = card.read(cx).item().clone();
+                let to = card.read(cx).destination().clone();
+                pick::set(to.clone(), item, cx);
+                router::navigate(to, cx);
+            }
+            CardEvent::ContextMenu { position } => {
+                let to = card.read(cx).destination().clone();
+                let item = card.read(cx).item().clone();
+                let dropdown = cards::dropdown(&item, *position, to);
+                let dropdown = cx.new(|_| dropdown);
+                cx.emit(HomeEvent::Dropdown(dropdown));
+            }
+        }
+    }
+
+    /// Samples the palette of the hero's cover, the colours the wash lays over the panel's
+    /// head. A hero without a cover tints nothing.
+    fn sample_tint(&self, cx: &mut Context<Self>) {
+        let url = match &self.load {
+            Load::Ready { resume, .. } => {
+                resume.first().and_then(|item| jellyfin::cover(&self.session, item, PALETTE_EDGE))
+            }
+            _ => return,
+        };
+        let Some(url) = url else {
+            return;
+        };
+        let palette = ui::palette(url, cx);
+        cx.spawn(async move |this, cx| {
+            let palette = palette.await;
+            let _ = this.update(cx, |this, cx| {
+                this.tint = Some(palette);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The wash over the panel's head: one blob per hue the hero's cover names, laid where
+    /// the design lays them. None while the palette has not answered or names no hue.
+    fn wash(&self) -> Option<AnyElement> {
+        let palette = self.tint?;
+        let mut wash = ui::Wash::new();
+        let mut blobs = 0;
+        if let Some(primary) = palette.primary {
+            wash = wash.blob(Hsla { a: WASH_ALPHA, ..primary }, [0.15, 0.20], [0.40, 0.70]);
+            blobs += 1;
+        }
+        if let Some(secondary) = palette.secondary {
+            wash = wash.blob(Hsla { a: WASH_ALPHA, ..secondary }, [0.55, 0.], [0.45, 0.80]);
+            blobs += 1;
+        }
+        if blobs == 0 {
+            return None;
+        }
+        return Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(WASH_HEIGHT))
+                .child(wash)
+                .into_any_element(),
+        );
+    }
+
+    /// The hero: the item playback left behind, named by what is left of it, its year, its
+    /// first genre and its run, and the row of controls the design gives it. The controls
+    /// wait on playback and favorites; for now they stand as the design lays them out and do
+    /// nothing.
+    // TODO: wire the hero's press to playback and favorites once those views exist.
+    fn hero(
+        &self,
+        item: &Item,
+        theme: &ui::Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let head = match item.remaining() {
+            Some(left) => format!("Continue watching · {} left", ui::runtime(left)),
+            None => "Continue watching".to_owned(),
+        };
+        let meta = [
+            item.year.map(|year| year.to_string()),
+            item.genres.first().cloned(),
+            item.runtime.map(|run| ui::runtime(run).to_string()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<String>>()
+        .join(" · ");
         return div()
-            .size_full()
             .flex()
-            .justify_center()
-            .items_center()
+            .flex_col()
+            .items_start()
+            .gap_1()
+            .child(
+                Label::new(head)
+                    .text_size(theme.text(Text::Label))
+                    .text_color(theme.muted_foreground),
+            )
+            .child(
+                Label::new(item.name.clone())
+                    .heading("home-hero-title", 1)
+                    .text_size(theme.text(Text::Display))
+                    .font_weight(FontWeight::BOLD),
+            )
+            .when(!meta.is_empty(), |this| {
+                return this.child(
+                    Label::new(meta)
+                        .text_size(theme.text(Text::Label))
+                        .text_color(theme.muted_foreground),
+                );
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(BUTTON_GAP))
+                    .pt(px(8.))
+                    .child(
+                        Button::new("home-hero-resume")
+                            .label("Resume")
+                            .reserve(["Resume"])
+                            .icon("icons/play-filled.svg")
+                            .primary()
+                            .on_click(cx.listener(|this, _event, _window, cx| {
+                                let hero = match &this.load {
+                                    Load::Ready { resume, .. } => resume.first(),
+                                    _ => None,
+                                };
+                                let Some(hero) = hero else {
+                                    return;
+                                };
+                                let hero = hero.clone();
+                                pick::set(Destination::Watch, hero, cx);
+                                router::navigate(Destination::Watch, cx);
+                            })),
+                    )
+                    .child(Self::round("home-hero-favorite", "icons/heart.svg", "Add to favorites"))
+                    .child(
+                        Self::round("home-hero-menu", "icons/ellipsis.svg", "More actions")
+                            .on_click(cx.listener(|this, _event, window, cx| {
+                                let at = window.mouse_position();
+                                let item = match &this.load {
+                                    Load::Ready { resume, .. } => resume.first(),
+                                    _ => None,
+                                };
+                                let Some(item) = item else {
+                                    return;
+                                };
+                                let item = item.clone();
+                                let dropdown = cards::dropdown(&item, at, Destination::Watch);
+                                let dropdown = cx.new(|_| dropdown);
+                                cx.emit(HomeEvent::Dropdown(dropdown));
+                            })),
+                    ),
+            );
+    }
+
+    /// One of the hero's round buttons: an icon and a name for screen readers, and no press
+    /// until the action behind it exists.
+    fn round(id: &'static str, icon: &'static str, name: &'static str) -> Button {
+        return Button::new(id)
+            .ghost()
+            .h(px(ROUND_BUTTON))
+            .w(px(ROUND_BUTTON))
+            .icon(icon)
+            .name(name);
+    }
+
+    /// One section of the page: its title over its row, the room the design leaves between
+    /// them.
+    fn section(
+        &self,
+        title: &'static str,
+        id: &'static str,
+        row: impl IntoElement,
+        theme: &ui::Theme,
+    ) -> impl IntoElement {
+        return div()
+            .flex()
+            .flex_col()
+            .gap(px(SECTION_HEAD))
+            .child(
+                Label::new(title)
+                    .heading(id, 2)
+                    .text_size(theme.text(Text::Title))
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
+            .child(row);
+    }
+
+    /// One row of cards: the cards laid out sideways in a region that scrolls sideways. The
+    /// vertical motion of a gesture passes through to the page, and the horizontal motion
+    /// only moves the row the gesture started over.
+    fn row(&self, id: &'static str, cards: &[gpui::Entity<CardView>]) -> impl IntoElement {
+        return div()
+            .id(id)
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .pb(px(4.))
+            .flex()
+            .gap(px(ROW_GAP))
+            .children(
+                cards
+                    .iter()
+                    .cloned()
+                    .map(|card| card.into_any_element()),
+            );
+    }
+
+    /// The page while the rows are on their way: the shape of the page in still covers.
+    fn skeleton(&self) -> impl IntoElement {
+        return div()
+            .flex()
+            .flex_col()
+            .gap(px(SECTION_GAP))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .items_center()
-                    .gap_4()
-                    .w(px(420.0))
-                    .p(px(28.0))
-                    .bg(theme.popover)
-                    .rounded(theme.radius)
-                    .border_1()
-                    .border_color(theme.border)
-                    .shadow_lg()
-                    .when_some(branding::mark(cx), |this, mark| {
-                        return this.child(gpui::img(mark).size(px(48.0)));
-                    })
-                    .child(Label::new(format!("Welcome, {}", self.session.username)).title())
-                    .child(
-                        Label::new(format!("Connected to {server}"))
-                            .text_color(theme.muted_foreground),
-                    )
-                    .child(
-                        Button::new("sign-out-button")
-                            .label("Sign out")
-                            .ghost()
-                            .on_click(cx.listener(|_this, _event, _window, cx| {
-                                cx.emit(HomeEvent::SignedOut);
-                            })),
+                    .gap_2()
+                    .child(Skeleton::new().w(px(320.)).h(px(14.)))
+                    .child(Skeleton::new().w(px(480.)).h(px(38.)))
+                    .child(Skeleton::new().w(px(260.)).h(px(14.)))
+                    .child(Skeleton::new().w(px(220.)).h(px(ROUND_BUTTON))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(ROW_GAP))
+                    .children(
+                        (0..3).map(|_| {
+                            return Skeleton::new()
+                                .w(px(WIDE_WIDTH))
+                                .h(px(WIDE_HEIGHT))
+                                .rounded(px(8.));
+                        }),
                     ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(ROW_GAP))
+                    .children(
+                        (0..5).map(|_| {
+                            return Skeleton::new()
+                                .w(px(POSTER_WIDTH))
+                                .h(px(POSTER_HEIGHT))
+                                .rounded(px(8.));
+                        }),
+                    ),
+            );
+    }
+
+    /// The page the server's answer did not arrive: what went wrong, and the way to ask
+    /// again.
+    fn failed(&self, err: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = *cx.theme();
+        return div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .child(Label::new("The library could not be read.").vacant())
+            .child(
+                Label::new(err.to_owned())
+                    .text_size(theme.text(Text::Label))
+                    .text_color(theme.muted_foreground),
+            )
+            .child(
+                Button::new("home-retry")
+                    .ghost()
+                    .label("Try again")
+                    .on_click(cx.listener(|this, _event, _window, cx| {
+                        this.fetch(cx);
+                    })),
+            );
+    }
+
+    /// The page as it stands once the rows are in: the hero, the row it continues from and
+    /// the newest items, or the quiet line of an empty library.
+    fn ready(
+        &self,
+        resume: &[Item],
+        recent: &[Item],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = *cx.theme();
+        let mut column = div().flex().flex_col().gap(px(SECTION_GAP));
+        if let Some(hero) = resume.first() {
+            column = column.child(self.hero(hero, &theme, cx));
+        }
+        if !resume.is_empty() {
+            column = column.child(
+                self.section(
+                    "Continue watching",
+                    "home-continue",
+                    self.row("home-resume-row", &self.resume_cards),
+                    &theme,
+                ),
+            );
+        }
+        if !recent.is_empty() {
+            column = column.child(
+                self.section(
+                    "Recently added",
+                    "home-recent",
+                    self.row("home-recent-row", &self.recent_cards),
+                    &theme,
+                ),
+            );
+        }
+        if resume.is_empty() && recent.is_empty() {
+            column = column.child(Label::new("Your library is empty.").vacant());
+        }
+        return column.into_any_element();
+    }
+}
+
+impl Render for HomeView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The narrow window's bar floats over the panel instead of standing above it, so the
+        // column leaves the bar's room itself where the wide window's bar does not.
+        let narrow = f32::from(window.bounds().size.width) < NARROW_WIDTH;
+        let head = match narrow {
+            true => PANEL_PAD + BAR_HEIGHT,
+            false => PANEL_PAD,
+        };
+        let body = match &self.load {
+            Load::Loading => self.skeleton().into_any_element(),
+            Load::Failed(err) => self.failed(err, cx).into_any_element(),
+            Load::Ready { resume, recent } => self.ready(resume, recent, cx),
+        };
+        return div()
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .children(self.wash())
+            .child(
+                Scroller::new("home-scroll", &self.scrollbar)
+                    .size_full()
+                    .px(px(PANEL_PAD))
+                    .pt(px(head))
+                    .pb(px(PANEL_PAD))
+                    .child(body),
             );
     }
 }

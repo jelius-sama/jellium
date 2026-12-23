@@ -18,9 +18,7 @@ const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// A signed-in Jellyfin session, as the login page hands it to the rest of the app. Every
 /// later request carries `token` inside the `MediaBrowser` authorization header built by
-/// [`header`]; nothing puts the token in a url. The user id and the device id are not read
-/// yet: the library views that ask for them are still to come.
-#[allow(dead_code)]
+/// [`header`]; nothing puts the token in a url.
 #[derive(Clone, Debug)]
 pub struct Session {
     /// The server address with a scheme and no trailing slash.
@@ -40,7 +38,7 @@ pub struct Session {
 /// is deprecated for its lack of post-quantum algorithms, but it is the one that builds
 /// without a C toolchain beyond a C compiler, so it is what the client asks for.
 #[allow(deprecated)]
-fn http_client(timeout: Duration) -> Result<Client, JellyfinError> {
+pub(crate) fn http_client(timeout: Duration) -> Result<Client, JellyfinError> {
     rustls::crypto::ring::default_provider()
         .install_default()
         .ok();
@@ -118,14 +116,9 @@ pub fn verify_session(session: &Session) -> Result<(), JellyfinError> {
         Ok(client) => client,
         Err(err) => return Err(err),
     };
-    let authorization = auth::header(
-        &auth::device_name(),
-        &session.device_id,
-        Some(&session.token),
-    );
     let response = client
         .get(format!("{}/Users/Me", session.server))
-        .header(AUTHORIZATION, authorization)
+        .header(AUTHORIZATION, authorization(session))
         .send();
     let response = match response {
         Ok(response) => response,
@@ -139,6 +132,11 @@ pub fn verify_session(session: &Session) -> Result<(), JellyfinError> {
         Ok(_) => Ok(()),
         Err(_) => Err(JellyfinError::InvalidAnswer("session check")),
     };
+}
+
+/// The `Authorization` header a signed-in request carries, built from the session's token.
+pub(crate) fn authorization(session: &Session) -> String {
+    return auth::header(&auth::device_name(), &session.device_id, Some(&session.token));
 }
 
 /// The public system info, read through a client that is already built.

@@ -179,4 +179,31 @@ mod tests {
             );
         }
     }
+
+    /// A pack's entries stand in name order, the order [`Pack::icon`] binary-searches in.
+    #[test]
+    fn every_pack_stands_in_name_order() {
+        for pack in super::packs() {
+            let stood: Vec<&str> = pack.icons().iter().map(|icon| icon.name).collect();
+            let mut sorted = stood.clone();
+            sorted.sort();
+            assert_eq!(stood, sorted, "{} does not stand in name order", pack.id);
+        }
+    }
+
+    /// Every icon a pack holds answers to a lookup by its name, so none stands out of
+    /// reach of the binary search the name order promises.
+    #[test]
+    fn every_icon_answers_to_its_name() {
+        for pack in super::packs() {
+            for icon in pack.icons() {
+                assert!(
+                    pack.icon(icon.name).is_some(),
+                    "{} loses {} to its own order",
+                    pack.id,
+                    icon.name
+                );
+            }
+        }
+    }
 }

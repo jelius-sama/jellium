@@ -54,8 +54,8 @@ pub fn header(device: &str, device_id: &str, token: Option<&str>) -> String {
     return header;
 }
 
-/// Percent-encodes one `Authorization` value.
-fn escape(value: &str) -> String {
+/// Percent-encodes one `Authorization` value, or any other value a url carries.
+pub(crate) fn escape(value: &str) -> String {
     return utf8_percent_encode(value, UNRESERVED).to_string();
 }
 

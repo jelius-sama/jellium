@@ -20,8 +20,10 @@ use crate::hyprland;
 use jellyfin::{JellyfinError, Session};
 use router::{Destination, Navigation, NavigationEvent};
 use ui::ActiveTheme as _;
+use views::account::{AccountEvent, AccountView};
 use views::chrome::toasts::ToastStack;
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH, TopBarEvent, TopBarView, search_scope};
+use views::dropdown::{DropdownEvent, DropdownView};
 use views::home::{HomeEvent, HomeView};
 use views::login::{LoginEvent, LoginView};
 use views::placeholder::PlaceholderView;
@@ -45,6 +47,7 @@ enum Screen {
     Splash(Entity<SplashView>),
     Login(Entity<LoginView>),
     Home(Entity<HomeView>),
+    Account(Entity<AccountView>),
     Placeholder(Entity<PlaceholderView>),
 }
 
@@ -55,6 +58,7 @@ impl Screen {
             Screen::Splash(splash) => splash.into(),
             Screen::Login(login) => login.into(),
             Screen::Home(home) => home.into(),
+            Screen::Account(account) => account.into(),
             Screen::Placeholder(placeholder) => placeholder.into(),
         }
     }
@@ -93,6 +97,9 @@ pub struct RootView {
     /// Whether the window is narrow enough for the sidebar to ride as a sheet.
     narrow: bool,
     stack: Entity<ToastStack>,
+    /// The dropdown a page opened for one of its items, drawn at the window's foot so it
+    /// stands over whatever opened it.
+    dropdown: Option<Entity<DropdownView>>,
     session: Option<Session>,
     opacity: f32,
 }
@@ -117,6 +124,7 @@ impl RootView {
             sheet: Sprung::at(0.),
             narrow: false,
             stack,
+            dropdown: None,
             session: None,
             opacity,
         };
@@ -125,6 +133,21 @@ impl RootView {
         // and the fade carries the page the session earned from there.
         this.watch_opacity(cx);
         this.restore_session(cx);
+        // Escape closes the dropdown the page opened, wherever the pointer stands, the way
+        // the ui menus close on it.
+        let weak = cx.weak_entity();
+        gpui::App::observe_keystrokes(&mut *cx, move |event, _window, cx| {
+            if event.keystroke.key != "escape" {
+                return;
+            }
+            let _ = weak.update(cx, |this, cx| {
+                if this.dropdown.is_some() {
+                    this.dropdown = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         return this;
     }
 
@@ -136,9 +159,14 @@ impl RootView {
         let incoming = match destination {
             Destination::Login if matches!(self.screen, Screen::Login(_)) => None,
             Destination::Home if matches!(self.screen, Screen::Home(_)) => None,
+            Destination::Account if matches!(self.screen, Screen::Account(_)) => None,
             Destination::Login => Some(Screen::Login(Self::open_login(cx))),
             Destination::Home => Some(match &self.session {
                 Some(session) => Screen::Home(Self::open_home(session, cx)),
+                None => Screen::Login(Self::open_login(cx)),
+            }),
+            Destination::Account => Some(match &self.session {
+                Some(session) => Screen::Account(Self::open_account(session, cx)),
                 None => Screen::Login(Self::open_login(cx)),
             }),
             _ if signed_in => {
@@ -192,6 +220,9 @@ impl RootView {
                 // The walk leaves the sheet behind, the way a drawer closes once its
                 // destination is chosen.
                 this.sheet_open = false;
+                // And the dropdown with it, since the page that opened it is no longer the
+                // page on show.
+                this.dropdown = None;
                 this.show(destination, *direction, cx);
             }
         }
@@ -210,11 +241,18 @@ impl RootView {
         return login;
     }
 
-    /// Builds the home page for a fresh session and signs the root up for signing out.
+    /// Builds the home page for a fresh session and signs the root up for its dropdowns.
     fn open_home(session: &Session, cx: &mut Context<Self>) -> Entity<HomeView> {
-        let home = cx.new(|_| return HomeView::new(session.clone()));
+        let home = cx.new(|cx| return HomeView::new(session.clone(), cx));
         cx.subscribe(&home, Self::on_home_event).detach();
         return home;
+    }
+
+    /// Builds the account page and signs the root up for signing out.
+    fn open_account(session: &Session, cx: &mut Context<Self>) -> Entity<AccountView> {
+        let account = cx.new(|_| return AccountView::new(session.clone()));
+        cx.subscribe(&account, Self::on_account_event).detach();
+        return account;
     }
 
     /// Builds the sidebar the shell walks the pages from, for a fresh session.
@@ -269,6 +307,7 @@ impl RootView {
                 Screen::Splash(splash) => splash.clone().into(),
                 Screen::Login(login) => login.clone().into(),
                 Screen::Home(home) => home.clone().into(),
+                Screen::Account(account) => account.clone().into(),
                 Screen::Placeholder(placeholder) => placeholder.clone().into(),
             };
         };
@@ -333,6 +372,11 @@ impl RootView {
                     self.screen = Screen::Home(Self::open_home(session, cx));
                 }
             }
+            Destination::Account => {
+                if let Some(session) = &self.session {
+                    self.screen = Screen::Account(Self::open_account(session, cx));
+                }
+            }
             _ if self.session.is_some() => {
                 self.screen = Screen::Placeholder(Self::open_placeholder(&destination, cx));
             }
@@ -395,7 +439,36 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         match event {
-            HomeEvent::SignedOut => {
+            HomeEvent::Dropdown(dropdown) => {
+                this.dropdown = Some(dropdown.clone());
+                cx.subscribe(dropdown, Self::on_dropdown_event).detach();
+                cx.notify();
+            }
+        }
+    }
+
+    fn on_dropdown_event(
+        this: &mut Self,
+        _dropdown: Entity<DropdownView>,
+        _event: &DropdownEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match _event {
+            DropdownEvent::Close => {
+                this.dropdown = None;
+                cx.notify();
+            }
+        }
+    }
+
+    fn on_account_event(
+        this: &mut Self,
+        _account: Entity<AccountView>,
+        event: &AccountEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            AccountEvent::SignedOut => {
                 cx.background_executor()
                     .spawn(async {
                         match storage::clear_session() {
@@ -630,6 +703,7 @@ impl Render for RootView {
                 .justify_center()
                 .items_center()
                 .child(page)
+                .child(ui::lingers())
                 .child(self.stack.clone()),
             // The rest walk in a shell: the bar over the body on the pages that carry a
             // search pill, the sidebar on the window's mantle, and the page in an inset
@@ -755,6 +829,12 @@ impl Render for RootView {
                                     }),
                             );
                     })
+                    // The dropdown a page opened stands over the walk at the window's foot,
+                    // the way the toast stack does.
+                    .when_some(self.dropdown.clone(), |this, dropdown| {
+                        return this.child(dropdown);
+                    })
+                    .child(ui::lingers())
                     .child(self.stack.clone())
             }
         };

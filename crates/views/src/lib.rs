@@ -10,10 +10,14 @@
 
 //! The pages and chrome the window shows.
 
+pub mod account;
 pub mod branding;
+pub mod cards;
 pub mod chrome;
+pub mod dropdown;
 pub mod home;
 pub mod login;
 pub mod placeholder;
+pub mod pick;
 pub mod sidebar;
 pub mod splash;
