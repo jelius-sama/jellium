@@ -1,0 +1,13 @@
+[package]
+name = "screens"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gpui.workspace = true
+jellyfin.workspace = true
+router.workspace = true
+state.workspace = true
+ui.workspace = true
+views.workspace = true

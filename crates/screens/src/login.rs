@@ -8,7 +8,7 @@ use gpui::{
     Window, accesskit::Role, div, prelude::*, px, rgba,
 };
 
-use crate::branding;
+use views::branding;
 use jellyfin::Session;
 use state::toast::{Kind, Toasts};
 use ui::{ActiveTheme as _, Button, Input, Label, Text, Wash};

@@ -5,7 +5,7 @@
 
 use gpui::{Context, EventEmitter, IntoElement, Render, Window, div, prelude::*, px};
 
-use crate::branding;
+use views::branding;
 use jellyfin::Session;
 use ui::{ActiveTheme as _, Button, Label};
 

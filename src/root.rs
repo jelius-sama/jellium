@@ -20,15 +20,15 @@ use crate::hyprland;
 use jellyfin::{JellyfinError, Session};
 use router::{Destination, Navigation, NavigationEvent};
 use ui::ActiveTheme as _;
-use views::account::{AccountEvent, AccountView};
+use screens::account::{AccountEvent, AccountView};
+use screens::home::{HomeEvent, HomeView};
+use screens::login::{LoginEvent, LoginView};
+use screens::placeholder::PlaceholderView;
+use screens::splash::SplashView;
 use views::chrome::toasts::ToastStack;
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH, TopBarEvent, TopBarView, search_scope};
 use views::dropdown::{DropdownEvent, DropdownView};
-use views::home::{HomeEvent, HomeView};
-use views::login::{LoginEvent, LoginView};
-use views::placeholder::PlaceholderView;
 use views::sidebar::SidebarView;
-use views::splash::SplashView;
 
 /// The gutter the design leaves between the window's edges and the panel, in pixels.
 const PANEL_MARGIN: f32 = 8.0;

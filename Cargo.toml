@@ -49,6 +49,7 @@ i18n = { path = "crates/i18n" }
 icons = { path = "crates/icons" }
 jellyfin = { path = "crates/jellyfin" }
 router = { path = "crates/router" }
+screens = { path = "crates/screens" }
 state = { path = "crates/state" }
 storage = { path = "crates/storage" }
 ui = { path = "crates/ui" }
@@ -70,6 +71,7 @@ jellyfin.workspace = true
 reqwest.workspace = true
 router.workspace = true
 rustls.workspace = true
+screens.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 state.workspace = true
