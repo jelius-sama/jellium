@@ -23,7 +23,7 @@ use ui::ActiveTheme as _;
 use views::account::{AccountEvent, AccountView};
 use views::chrome::toasts::ToastStack;
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH, TopBarEvent, TopBarView, search_scope};
-use views::home::{HomeEvent, HomeView};
+use views::home::HomeView;
 use views::login::{LoginEvent, LoginView};
 use views::placeholder::PlaceholderView;
 use views::sidebar::SidebarView;
@@ -218,10 +218,9 @@ impl RootView {
         return login;
     }
 
-    /// Builds the home page for a fresh session and signs the root up for signing out.
+    /// Builds the home page for a fresh session.
     fn open_home(session: &Session, cx: &mut Context<Self>) -> Entity<HomeView> {
-        let home = cx.new(|_| return HomeView::new(session.clone()));
-        cx.subscribe(&home, Self::on_home_event).detach();
+        let home = cx.new(|cx| return HomeView::new(session.clone(), cx));
         return home;
     }
 
@@ -405,28 +404,6 @@ impl RootView {
             }
             TopBarEvent::Refresh => {
                 this.refresh(cx);
-            }
-        }
-    }
-
-    fn on_home_event(
-        this: &mut Self,
-        _home: Entity<HomeView>,
-        event: &HomeEvent,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            HomeEvent::SignedOut => {
-                cx.background_executor()
-                    .spawn(async {
-                        match storage::clear_session() {
-                            Ok(_) => {}
-                            Err(err) => eprintln!("[storage] {}", err),
-                        }
-                    })
-                    .detach();
-                this.set_session(None, cx);
-                router::navigate(Destination::Login, cx);
             }
         }
     }
