@@ -296,6 +296,8 @@ impl Render for DropdownView {
             .shadow_lg()
             .children(rows)
             .popover_surface(cx)
+            // The panel's own ground takes the click away from the page beneath it.
+            .occlude()
             .rising("dropdown-rise");
         // A showing of the panel at another place is a new showing, so the one before it
         // lingers out where it stood.
@@ -345,6 +347,8 @@ impl Render for DropdownView {
                         }));
                 }))
                 .popover_surface(cx)
+                // The collections' ground takes the click away from the page beneath it.
+                .occlude()
                 .rising("collections-rise");
             // The collections linger with the menu that opened them.
             let turn = u64::from(f32::from(self.at.x).to_bits()) << 32
