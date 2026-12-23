@@ -3,29 +3,45 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
+use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FontWeight, Hsla, IntoElement, Pixels, Point, Render,
-    SharedString, Window, div, point, prelude::*, px,
+    App, Bounds, Context, Entity, EventEmitter, FontWeight, Hsla, IntoElement, Pixels, Point,
+    Render, SharedString, Window, div, point, prelude::*, px,
 };
 
 use jellyfin::Session;
 use state::toast::{Kind, Toasts};
 use ui::{ActiveTheme as _, Button, Glass as _, Input, Linger, Rising as _};
 
-/// One row of the dropdown: an act, the rule that separates two groups of them, or the
-/// entry that opens the collections.
+/// Grace period before closing the collections submenu after the pointer leaves both the trigger
+/// row and the submenu safe area, matching `crates/ui/src/menu.rs`.
+const SUBMENU_CLOSE_DELAY: Duration = Duration::from_millis(160);
+const SUBMENU_WIDTH: f32 = 220.0;
+const SUBMENU_GAP: f32 = 4.0;
+const SUBMENU_PAD_OUTER: f32 = 8.0;
+const SUBMENU_PAD_Y: f32 = 8.0;
+const WINDOW_MARGIN: f32 = 8.0;
+
+#[derive(Clone, Copy)]
+enum HoverPart {
+    Item,
+    Panel,
+}
+
+/// One row of the dropdown: an action, a divider rule, or the collections submenu trigger.
 pub enum Row {
-    /// An act: the name it carries, the icon before it, and what it runs.
+    /// An action row: label, optional icon path, and click handler.
     Act {
         label: SharedString,
         icon: Option<&'static str>,
         run: Rc<dyn Fn(&mut App)>,
     },
-    /// The rule between two groups of acts.
+    /// Horizontal separator between action groups.
     Rule,
-    /// The entry that opens the collections beside the menu.
+    /// Trigger row that opens the collections submenu beside the menu.
     Collection,
 }
 
@@ -47,33 +63,29 @@ impl Row {
     }
 }
 
-/// What the dropdown tells the shell holding it.
+/// Events emitted from the dropdown to the root shell.
 pub enum DropdownEvent {
-    /// The row ran or the pointer went outside it, so the dropdown closes.
+    /// An action ran or the user clicked outside the menu.
     Close,
 }
 
 impl EventEmitter<DropdownEvent> for DropdownView {}
 
-/// The menu a card's right button or the hero's more button opens: the rows laid out in a
-/// frosted panel at the place the pointer stands, over a shield that takes the click away
-/// and closes it, and the collections laid out beside it once the menu's collection entry
-/// opens them. The panel rises in the way the design's menus rise and lingers out when the
-/// shell stops drawing it. The shell draws it at the window's foot, the way it draws the
-/// toast stack, so the panel stands over whatever opened it.
+/// Context menu rendered at the root overlay layer above page content, with an optional
+/// collections submenu beside it.
 pub struct DropdownView {
     at: Point<Pixels>,
     rows: Vec<Row>,
-    /// The session and the item the collections acts on.
     session: Session,
     item: String,
-    /// The name a new collection takes, read when the row runs.
+    /// Filters existing collections and supplies the name for creating a new collection.
     filter: Entity<Input>,
-    /// Whether the collections stand beside the menu, stood up by the pointer resting on
-    /// the entry and taken away by a click away or the escape key.
     open: bool,
-    /// The collections the server holds, and whether the item rests in each of them,
-    /// fetched once the panel stands.
+    hover_item: bool,
+    hover_panel: bool,
+    hover_gen: u64,
+    submenu_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Server playlists and whether `item` is currently in each one.
     members: Vec<(jellyfin::Playlist, bool)>,
     fetched: bool,
 }
@@ -86,7 +98,13 @@ impl DropdownView {
         item: String,
         cx: &mut Context<Self>,
     ) -> Self {
-        let filter = cx.new(|cx| return Input::new("New collection name", cx));
+        let filter = cx.new(|cx| return Input::new("Filter or new collection", cx));
+        // Re-render the dropdown whenever the filter input changes so the collection list and
+        // create button stay in sync as the user types.
+        cx.observe(&filter, |_this, _input, cx| {
+            cx.notify();
+        })
+        .detach();
         return Self {
             at,
             rows,
@@ -94,25 +112,112 @@ impl DropdownView {
             item,
             filter,
             open: false,
+            hover_item: false,
+            hover_panel: false,
+            hover_gen: 0,
+            submenu_bounds: Rc::new(Cell::new(None)),
             members: Vec::new(),
             fetched: false,
         };
     }
 
-    /// The place the collections stand: beside the menu, clamped into the window like the
-    /// menu itself.
-    fn collections_at(&self, panel_w: f32, window: &Window) -> Point<Pixels> {
+    /// Updates hover state for either the trigger row or the submenu safe area. Opens immediately
+    /// on hover and closes after `SUBMENU_CLOSE_DELAY` once the pointer leaves both regions
+    /// (unless the filter field contains text).
+    fn set_hover(
+        &mut self,
+        part: HoverPart,
+        hovered: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let slot = match part {
+            HoverPart::Item => &mut self.hover_item,
+            HoverPart::Panel => &mut self.hover_panel,
+        };
+        if *slot == hovered {
+            return;
+        }
+        *slot = hovered;
+        self.hover_gen = self.hover_gen.wrapping_add(1);
+        let generation = self.hover_gen;
+
+        if self.hover_item || self.hover_panel {
+            if !self.open {
+                self.open = true;
+                cx.notify();
+            }
+            return;
+        }
+
+        if !self.open {
+            return;
+        }
+
+        let window_handle = window.window_handle();
+        let bounds = self.submenu_bounds.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SUBMENU_CLOSE_DELAY).await;
+            let inside = cx.update(|cx| {
+                return match cx.update_window(window_handle, |_, window, _| {
+                    return match bounds.get() {
+                        Some(rect) => rect.contains(&window.mouse_position()),
+                        None => false,
+                    };
+                }) {
+                    Ok(val) => val,
+                    Err(_) => false,
+                };
+            });
+            let _ = this.update(cx, |this, cx| {
+                let has_query = !this.filter.read(cx).text().trim().is_empty();
+                if this.hover_gen == generation
+                    && !this.hover_item
+                    && !this.hover_panel
+                    && !has_query
+                    && !inside
+                    && this.open
+                {
+                    this.open = false;
+                    this.submenu_bounds.set(None);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Computes the visible submenu origin beside the main panel and whether it flipped to the
+    /// left side to stay inside the window.
+    fn collections_at(
+        &self,
+        panel_left: f32,
+        panel_top: f32,
+        panel_w: f32,
+        window: &Window,
+    ) -> (Point<Pixels>, bool) {
         let size = window.bounds().size;
         let width: f32 = f32::from(size.width);
         let height: f32 = f32::from(size.height);
-        let left = f32::from(self.at.x) + panel_w;
-        let left = left.clamp(8.0, (width - 220.0 - 8.0).max(8.0));
-        let top = f32::from(self.at.y).clamp(8.0, (height - 200.0 - 8.0).max(8.0));
-        return point(px(left), px(top));
+        let fits_right =
+            panel_left + panel_w + SUBMENU_GAP + SUBMENU_WIDTH + WINDOW_MARGIN <= width;
+        let fits_left = panel_left - SUBMENU_GAP - SUBMENU_WIDTH >= WINDOW_MARGIN;
+        let flip_left = !fits_right && fits_left;
+        let left = match flip_left {
+            true => (panel_left - SUBMENU_GAP - SUBMENU_WIDTH).max(WINDOW_MARGIN),
+            false => (panel_left + panel_w + SUBMENU_GAP).clamp(
+                WINDOW_MARGIN,
+                (width - SUBMENU_WIDTH - WINDOW_MARGIN).max(WINDOW_MARGIN),
+            ),
+        };
+        let top = panel_top.clamp(
+            WINDOW_MARGIN,
+            (height - 200.0 - WINDOW_MARGIN).max(WINDOW_MARGIN),
+        );
+        return (point(px(left), px(top)), flip_left);
     }
 
-    /// Adds the item to a collection or takes it out, the way the row's state reads, and
-    /// closes the menu over the notice.
+    /// Adds or removes `self.item` from `playlist` and closes the menu with a toast.
     fn toggle(&mut self, playlist: &jellyfin::Playlist, held: bool, cx: &mut Context<Self>) {
         let session = self.session.clone();
         let item = self.item.clone();
@@ -125,9 +230,7 @@ impl DropdownView {
                     let playlist = playlist.clone();
                     async move {
                         return match held {
-                            true => {
-                                jellyfin::remove_from_playlist(&session, &playlist.id, &item)
-                            }
+                            true => jellyfin::remove_from_playlist(&session, &playlist.id, &item),
                             false => jellyfin::add_to_playlist(&session, &playlist.id, &item),
                         };
                     }
@@ -146,8 +249,8 @@ impl DropdownView {
                     Err(err) => Toasts::with_detail(
                         Kind::Failed,
                         match held {
-                            true => "The collection did not let the item go",
-                            false => "The collection did not take the item",
+                            true => "Failed to remove item from collection",
+                            false => "Failed to add item to collection",
                         },
                         err.to_string(),
                         cx,
@@ -160,8 +263,7 @@ impl DropdownView {
         .detach();
     }
 
-    /// Makes a collection of the name and puts the item in it, the way the menu's entry
-    /// promises.
+    /// Creates a new playlist named `name`, adds `self.item` to it, and closes the menu.
     fn create(&mut self, name: SharedString, cx: &mut Context<Self>) {
         let session = self.session.clone();
         let item = self.item.clone();
@@ -184,17 +286,17 @@ impl DropdownView {
                 .await;
             let _ = this.update(cx, |_this, cx| {
                 match answer {
-                    Ok(made) => Toasts::show(
-                        Kind::Success,
-                        format!("Added to {}", made.name),
-                        cx,
-                    ),
-                    Err(err) => Toasts::with_detail(
-                        Kind::Failed,
-                        "The collection did not take the item",
-                        err.to_string(),
-                        cx,
-                    ),
+                    Ok(made) => {
+                        Toasts::show(Kind::Success, format!("Added to {}", made.name), cx);
+                    }
+                    Err(err) => {
+                        Toasts::with_detail(
+                            Kind::Failed,
+                            "Failed to add item to collection",
+                            err.to_string(),
+                            cx,
+                        );
+                    }
                 }
                 cx.emit(DropdownEvent::Close);
                 cx.notify();
@@ -207,8 +309,6 @@ impl DropdownView {
 impl Render for DropdownView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
-        // The collections are fetched once the panel stands, the way a menu fetches what
-        // the frame that opens it can know.
         if !self.fetched {
             self.fetched = true;
             let session = self.session.clone();
@@ -244,19 +344,26 @@ impl Render for DropdownView {
             })
             .detach();
         }
-        // The panel stays inside the window: its size is known closely enough from the
-        // rows' labels and the theme's controls, and a right button near an edge would
-        // otherwise lay it out past the window's bounds.
+
         let mut widest: f32 = 0.0;
         for row in &self.rows {
-            if let Row::Act { label, .. } = row {
-                widest = widest.max(f32::from(ui::text_width(label.clone(), window)));
+            match row {
+                Row::Act { label, .. } => {
+                    widest = widest.max(f32::from(ui::text_width(label.clone(), window)));
+                }
+                Row::Collection => {
+                    widest = widest.max(f32::from(ui::text_width(
+                        SharedString::from("Add to collection"),
+                        window,
+                    )));
+                }
+                Row::Rule => {}
             }
         }
         let rules = self
             .rows
             .iter()
-            .filter(|row| matches!(row, Row::Rule))
+            .filter(|row| return matches!(row, Row::Rule))
             .count();
         let acts = self.rows.len() - rules;
         let panel_w: f32 = f32::max(230.0, widest + 56.0);
@@ -267,68 +374,72 @@ impl Render for DropdownView {
         let size = window.bounds().size;
         let width: f32 = f32::from(size.width);
         let height: f32 = f32::from(size.height);
-        let left = f32::from(self.at.x).clamp(8.0, (width - panel_w - 8.0).max(8.0));
-        let top = f32::from(self.at.y).clamp(8.0, (height - panel_h - 8.0).max(8.0));
+        let left = f32::from(self.at.x).clamp(
+            WINDOW_MARGIN,
+            (width - panel_w - WINDOW_MARGIN).max(WINDOW_MARGIN),
+        );
+        let top = f32::from(self.at.y).clamp(
+            WINDOW_MARGIN,
+            (height - panel_h - WINDOW_MARGIN).max(WINDOW_MARGIN),
+        );
+
         let rows: Vec<gpui::AnyElement> = self
             .rows
             .iter()
-            .map(|row| match row {
-                Row::Rule => div()
-                    .h(px(1.))
-                    .mx(px(6.))
-                    .my(px(4.))
-                    .bg(Hsla::white().opacity(0.1))
-                    .into_any_element(),
-                Row::Collection => {
-                    let button = Button::new("dropdown-collections")
-                        .ghost()
-                        .justify_start()
-                        .label("Add to collection")
-                        .icon("icons/list-plus.svg")
-                        .font_weight(FontWeight::NORMAL);
-                    // The pointer resting on the entry stands the collections up, the way
-                    // a menu's submenu stands, and they need no click to be asked for.
-                    // TODO: take the collections away again when the pointer leaves the
-                    // entry and the panel both, the way a submenu stands and falls; the
-                    // race with the panel's own rows needs a display to settle on.
-                    return div()
-                        .id("dropdown-collections-hover")
-                        .on_hover(cx.listener(|this, hovered, _window, cx| {
-                            if *hovered && !this.open {
-                                this.open = true;
-                                cx.notify();
-                            }
-                        }))
-                        .child(button)
-                        .into_any_element();
-                }
-                Row::Act { label, icon, run } => {
-                    let run = run.clone();
-                    let mut button = Button::new(format!("dropdown-{}", label))
-                        .ghost()
-                        .justify_start()
-                        .label(label.clone())
-                        .font_weight(FontWeight::NORMAL);
-                    if let Some(icon) = *icon {
-                        button = button.icon(icon);
+            .map(|row| {
+                return match row {
+                    Row::Rule => div()
+                        .h(px(1.))
+                        .mx(px(6.))
+                        .my(px(4.))
+                        .bg(Hsla::white().opacity(0.1))
+                        .into_any_element(),
+                    Row::Collection => {
+                        let button = Button::new("dropdown-collections")
+                            .ghost()
+                            .justify_start()
+                            .label("Add to collection")
+                            .icon("icons/list-plus.svg")
+                            .font_weight(FontWeight::NORMAL);
+                        div()
+                            .id("dropdown-collections-hover")
+                            .flex()
+                            .flex_col()
+                            .on_hover(cx.listener(|this, hovered, window, cx| {
+                                this.set_hover(HoverPart::Item, *hovered, window, cx);
+                            }))
+                            .child(button)
+                            .into_any_element()
                     }
-                    return button
-                        .on_click(cx.listener(move |_this, _event, _window, cx| {
-                            (run)(cx);
-                            cx.emit(DropdownEvent::Close);
-                        }))
-                        .into_any_element();
-                }
+                    Row::Act { label, icon, run } => {
+                        let run = run.clone();
+                        let mut button = Button::new(format!("dropdown-{}", label))
+                            .ghost()
+                            .justify_start()
+                            .label(label.clone())
+                            .font_weight(FontWeight::NORMAL);
+                        if let Some(icon) = *icon {
+                            button = button.icon(icon);
+                        }
+                        button
+                            .on_click(cx.listener(move |_this, _event, _window, cx| {
+                                (run)(cx);
+                                cx.emit(DropdownEvent::Close);
+                            }))
+                            .into_any_element()
+                    }
+                };
             })
             .collect();
+
         let panel = div()
             .absolute()
             .left(px(left))
             .top(px(top))
+            .w(px(panel_w))
             .flex()
             .flex_col()
             .gap(px(2.))
-            .min_w(px(230.))
             .p(px(6.))
             .rounded(theme.radius)
             .border_1()
@@ -336,25 +447,42 @@ impl Render for DropdownView {
             .shadow_lg()
             .children(rows)
             .popover_surface(cx)
-            // The panel's own ground takes the click away from the page beneath it.
             .occlude()
             .rising("dropdown-rise");
-        // A showing of the panel at another place is a new showing, so the one before it
-        // lingers out where it stood.
+
         let turn = u64::from(f32::from(self.at.x).to_bits()) << 32
             | u64::from(f32::from(self.at.y).to_bits());
         let panel = Linger::new("dropdown-linger", div().relative().child(panel)).turn(turn);
+
         let collections = self.open.then(|| {
-            let name = self.filter.read(cx).text();
-            let at = self.collections_at(panel_w, window);
-            let panel = div()
-                .absolute()
-                .left(at.x)
-                .top(at.y)
+            let raw = self.filter.read(cx).text();
+            let trimmed = raw.trim().to_owned();
+            let query = trimmed.to_lowercase();
+            let filtered: Vec<(jellyfin::Playlist, bool)> = self
+                .members
+                .iter()
+                .filter(|(playlist, _)| {
+                    return query.is_empty() || playlist.name.to_lowercase().contains(&query);
+                })
+                .cloned()
+                .collect();
+            let no_matches = !query.is_empty() && filtered.is_empty();
+
+            let (at, flip_left) = self.collections_at(left, top, panel_w, window);
+            let pad_left = match flip_left {
+                true => SUBMENU_PAD_OUTER,
+                false => SUBMENU_GAP,
+            };
+            let pad_right = match flip_left {
+                true => SUBMENU_GAP,
+                false => SUBMENU_PAD_OUTER,
+            };
+
+            let submenu_panel = div()
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .min_w(px(220.))
+                .min_w(px(SUBMENU_WIDTH))
                 .p(px(6.))
                 .rounded(theme.radius)
                 .border_1()
@@ -365,20 +493,33 @@ impl Render for DropdownView {
                     Button::new("dropdown-new-collection")
                         .ghost()
                         .justify_start()
-                        .label(match name.is_empty() {
+                        .label(match trimmed.is_empty() {
                             true => "New collection".to_owned(),
-                            false => format!("New collection \"{name}\""),
+                            false => format!("New collection \"{trimmed}\""),
                         })
                         .icon("icons/list-plus.svg")
-                        .disabled(name.is_empty())
+                        .disabled(trimmed.is_empty())
                         .on_click(cx.listener(|this, _event, _window, cx| {
-                            let name = SharedString::from(this.filter.read(cx).text());
+                            let raw = this.filter.read(cx).text();
+                            let trimmed = raw.trim();
+                            if trimmed.is_empty() {
+                                return;
+                            }
+                            let name = SharedString::from(trimmed.to_owned());
                             this.create(name, cx);
                         })),
                 )
-                .children(self.members.iter().map(|(playlist, held)| {
-                    let playlist = playlist.clone();
-                    let held = *held;
+                .when(no_matches, |this| {
+                    return this.child(
+                        div()
+                            .px(px(10.))
+                            .py(px(6.))
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child("No matching collections"),
+                    );
+                })
+                .children(filtered.into_iter().map(|(playlist, held)| {
                     return Button::new(format!("dropdown-playlist-{}", playlist.id))
                         .ghost()
                         .justify_start()
@@ -395,24 +536,47 @@ impl Render for DropdownView {
                         }));
                 }))
                 .popover_surface(cx)
-                // The collections' ground takes the click away from the page beneath it.
                 .occlude()
                 .rising("collections-rise");
-            // The collections linger with the menu that opened them.
-            let turn = u64::from(f32::from(self.at.x).to_bits()) << 32
-                | u64::from(f32::from(self.at.y).to_bits());
-            let panel =
-                Linger::new("collections-linger", div().relative().child(panel)).turn(turn);
-            return panel;
+
+            // Transparent hover wrapper bridging the 4px gap between the main menu and the
+            // submenu without occluding clicks outside the visible panel.
+            let safe_area = div()
+                .id("dropdown-collections-safe-area")
+                .absolute()
+                .left(at.x - px(pad_left))
+                .top(at.y - px(SUBMENU_PAD_Y))
+                .pl(px(pad_left))
+                .pr(px(pad_right))
+                .pt(px(SUBMENU_PAD_Y))
+                .pb(px(SUBMENU_PAD_Y))
+                .on_hover(cx.listener(|this, hovered, window, cx| {
+                    this.set_hover(HoverPart::Panel, *hovered, window, cx);
+                }))
+                .child(submenu_panel);
+
+            let bounds_cell = self.submenu_bounds.clone();
+            return Linger::new(
+                "collections-linger",
+                div()
+                    .relative()
+                    .on_children_prepainted(move |bounds, _window, _cx| {
+                        let combined = bounds
+                            .into_iter()
+                            .reduce(|one, other| return one.union(&other));
+                        bounds_cell.set(combined);
+                    })
+                    .child(safe_area),
+            )
+            .turn(turn);
         });
+
         return div()
             .absolute()
             .top_0()
             .left_0()
             .right_0()
             .bottom_0()
-            // The shield takes the click away from whatever stands under the dropdown and
-            // closes it, the way a menu's shield does.
             .child(
                 div()
                     .id("dropdown-shield")
