@@ -115,12 +115,13 @@ pub fn refresh(session: &Session, item: &str) -> Result<(), JellyfinError> {
     };
 }
 
-/// The collections the user keeps, the card's menu offering the item to them.
+/// The collections the user keeps, the card's menu offering the item to them. Playlists
+/// stand among the user's items, so they are read the way the user's items are read.
 pub fn playlists(session: &Session) -> Result<Vec<Playlist>, JellyfinError> {
     let items = match library::query(
         session,
-        "/Playlists".to_owned(),
-        &[("UserId", session.user_id.as_str())],
+        format!("/Users/{}/Items", session.user_id),
+        &[("IncludeItemTypes", "Playlist"), ("SortBy", "SortName")],
     ) {
         Ok(items) => items,
         Err(err) => return Err(err),
@@ -134,31 +135,77 @@ pub fn add_to_playlist(
     playlist: &str,
     item: &str,
 ) -> Result<(), JellyfinError> {
-    return match request(session, Method::POST, add_path(playlist), &[("Ids", item)]) {
+    return match request(session, Method::POST, add_path(playlist), &[("ids", item)]) {
+        Ok(_) => Ok(()),
+        Err(err) => Err(err),
+    };
+}
+
+/// Takes the item out of the collection, by the entry the playlist holds it under.
+pub fn remove_from_playlist(
+    session: &Session,
+    playlist: &str,
+    item: &str,
+) -> Result<(), JellyfinError> {
+    let entries = match playlist_entries(session, playlist) {
+        Ok(entries) => entries,
+        Err(err) => return Err(err),
+    };
+    let entry = entries
+        .iter()
+        .find(|entry| entry.id == item)
+        .and_then(|entry| entry.entry.clone())
+        .unwrap_or_else(|| item.to_owned());
+    return match request(
+        session,
+        Method::DELETE,
+        add_path(playlist),
+        &[("entryIds", entry.as_str())],
+    ) {
         Ok(_) => Ok(()),
         Err(err) => Err(err),
     };
 }
 
 /// Makes a new collection of the name holding nothing yet, and answers with it so the menu
-/// can offer the walk straight after.
+/// can offer the walk straight after. The server takes the name in the body and may answer
+/// the making with the collection or with silence, so the collection is looked for by name
+/// afterwards either way.
 pub fn create_playlist(session: &Session, name: &str) -> Result<Playlist, JellyfinError> {
-    let response = match request(session, Method::POST, create_path(&session.user_id, name), &[]) {
-        Ok(response) => response,
+    let client = match client::http_client(ACT_TIMEOUT) {
+        Ok(client) => client,
         Err(err) => return Err(err),
     };
-    let item: WireItem = match response.json() {
-        Ok(item) => item,
-        Err(_) => return Err(JellyfinError::InvalidAnswer("new collection")),
+    let response = client
+        .post(format!("{}{}", session.server, create_path()))
+        .header(AUTHORIZATION, client::authorization(session))
+        .json(&serde_json::json!({ "Name": name, "UserId": session.user_id }))
+        .send();
+    let response = match response {
+        Ok(response) => response,
+        Err(err) => return Err(JellyfinError::Unreachable(err)),
     };
-    return match WireItem::into_item(item) {
-        Some(item) => Ok(Playlist {
-            id: item.id,
-            name: item.name,
-            items: item.children,
-        }),
+    let status = response.status();
+    if !status.is_success() {
+        return Err(JellyfinError::Status(status));
+    }
+    let made = match playlists(session) {
+        Ok(playlists) => playlists,
+        Err(err) => return Err(err),
+    };
+    return match made.into_iter().find(|playlist| playlist.name == name) {
+        Some(playlist) => Ok(playlist),
         None => Err(JellyfinError::InvalidAnswer("new collection")),
     };
+}
+
+/// The items one collection holds, as the entries the playlist reads them by.
+pub fn playlist_entries(session: &Session, playlist: &str) -> Result<Vec<Item>, JellyfinError> {
+    return library::query(
+        session,
+        format!("/Playlists/{}/Items", auth::escape(playlist)),
+        &[],
+    );
 }
 
 /// One act on the server: the method, the path and the query it carries, answered with the
@@ -237,13 +284,9 @@ pub(crate) fn add_path(playlist: &str) -> String {
     return format!("/Playlists/{}/Items", auth::escape(playlist));
 }
 
-/// The route that makes a new collection of the name for the user.
-pub(crate) fn create_path(user: &str, name: &str) -> String {
-    return format!(
-        "/Playlists?Name={}&UserId={}",
-        auth::escape(name),
-        auth::escape(user),
-    );
+/// The route that makes a new collection, the name riding in the body.
+pub(crate) fn create_path() -> &'static str {
+    return "/Playlists";
 }
 
 #[cfg(test)]
@@ -262,11 +305,8 @@ mod tests {
     }
 
     #[test]
-    fn the_new_collection_route_carries_the_name_and_the_user() {
-        assert_eq!(
-            create_path("u1", "My movies"),
-            "/Playlists?Name=My%20movies&UserId=u1"
-        );
+    fn the_new_collection_route_carries_nothing_but_its_place() {
+        assert_eq!(create_path(), "/Playlists");
     }
 
     #[test]
@@ -297,6 +337,7 @@ mod tests {
             episode: None,
             children: 7,
             cover: None,
+            entry: None,
         };
         let playlist = playlist_of(item).expect("a collection stands");
         assert_eq!(playlist.id, "pl1");

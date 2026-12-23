@@ -51,6 +51,9 @@ pub struct Item {
     pub children: u32,
     /// The tag of the item's primary picture, when the server carries one.
     pub cover: Option<String>,
+    /// The id of the item's entry inside a playlist, when read as a playlist's entry: Jellyfin
+    /// names the entry apart from the item it holds, and removal asks by the entry.
+    pub entry: Option<String>,
 }
 
 impl Item {
@@ -203,6 +206,7 @@ pub(crate) struct WireItem {
     child_count: Option<i32>,
     image_tags: Option<WireImageTags>,
     user_data: Option<WireUserData>,
+    playlist_item_id: Option<String>,
 }
 
 /// The pictures an item carries by tag, of which only the primary is read so far.
@@ -270,6 +274,9 @@ impl WireItem {
                 .map(|episode| episode as u32),
             children: item.child_count.filter(|count| *count > 0).map_or(0, |count| count as u32),
             cover: item.image_tags.and_then(|tags| tags.primary),
+            entry: item
+                .playlist_item_id
+                .filter(|entry| !entry.is_empty()),
             id,
             name,
         });
@@ -364,6 +371,7 @@ mod tests {
             episode: None,
             children: 0,
             cover: None,
+            entry: None,
         };
         assert_eq!(item.progress(), Some(0.25));
 
@@ -400,6 +408,7 @@ mod tests {
             episode: None,
             children: 0,
             cover: Some("t 1".into()),
+            entry: None,
         };
         assert_eq!(
             cover(&session, &item, 320).as_deref(),
@@ -411,6 +420,7 @@ mod tests {
         );
         let bare = Item {
             cover: None,
+            entry: None,
             ..item.clone()
         };
         assert_eq!(cover(&session, &bare, 320), None);
