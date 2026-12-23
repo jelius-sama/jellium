@@ -67,8 +67,33 @@ impl DropdownView {
 }
 
 impl Render for DropdownView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
+        // The panel stays inside the window: its size is known closely enough from the
+        // rows' labels and the theme's controls, and a right button near an edge would
+        // otherwise lay it out past the window's bounds.
+        let mut widest: f32 = 0.0;
+        for row in &self.rows {
+            if let Row::Act { label, .. } = row {
+                widest = widest.max(f32::from(ui::text_width(label.clone(), window)));
+            }
+        }
+        let rules = self
+            .rows
+            .iter()
+            .filter(|row| matches!(row, Row::Rule))
+            .count();
+        let acts = self.rows.len() - rules;
+        let panel_w: f32 = f32::max(230.0, widest + 56.0);
+        let panel_h: f32 = 12.0
+            + acts as f32 * (f32::from(theme.metrics.control) + 2.0)
+            + rules as f32 * 9.0
+            + (acts.saturating_sub(1) as f32) * 2.0;
+        let size = window.bounds().size;
+        let width: f32 = f32::from(size.width);
+        let height: f32 = f32::from(size.height);
+        let left = f32::from(self.at.x).clamp(8.0, (width - panel_w - 8.0).max(8.0));
+        let top = f32::from(self.at.y).clamp(8.0, (height - panel_h - 8.0).max(8.0));
         let rows: Vec<gpui::AnyElement> = self
             .rows
             .iter()
@@ -100,8 +125,8 @@ impl Render for DropdownView {
             .collect();
         let panel = div()
             .absolute()
-            .left(self.at.x)
-            .top(self.at.y)
+            .left(px(left))
+            .top(px(top))
             .flex()
             .flex_col()
             .gap(px(2.))

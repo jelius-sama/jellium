@@ -49,6 +49,11 @@ pub enum HomeEvent {
 
 impl EventEmitter<HomeEvent> for HomeView {}
 
+/// The room the narrow column leaves above itself: the floating bar's height and the
+/// design's column padding, less the gutter the shell already leaves above the narrow
+/// panel, so the hero stands at the same height in both modes.
+const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
+
 /// What the home page has read so far: the rows on their way, the server's answer, or the
 /// failure that stopped them.
 enum Load {
@@ -491,7 +496,7 @@ impl Render for HomeView {
         // column leaves the bar's room itself where the wide window's bar does not.
         let narrow = f32::from(window.bounds().size.width) < NARROW_WIDTH;
         let head = match narrow {
-            true => PANEL_PAD + BAR_HEIGHT,
+            true => NARROW_HEAD,
             false => PANEL_PAD,
         };
         let body = match &self.load {
