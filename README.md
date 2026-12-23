@@ -26,6 +26,12 @@ compositor config reloads.
   its scheme
 - Sessions that survive a restart: the app comes back signed in, and asks
   again only when the server no longer knows the session
+- A shell that adapts to its window: the sidebar stands as a column on a wide
+  window and rides as a sheet on a narrow one, and search waits as a pill on a
+  wide window or as a button beside the refresh on a narrow one
+- Motion that reads as motion: springs on the walks between pages, on the
+  fold and on the sheet, and a dissolve when the startup hands over to the
+  page the session earned
 - A polished dark interface built on Catppuccin Mocha, drawn by the GPU from
   top to bottom
 
@@ -37,12 +43,20 @@ compositor config reloads.
 - Transcoding for when a file does not fit the connection
 - Motion throughout: springs and smooth transitions on every view, the way a
   native app moves
+- The command palette the search pill promises, scoped to the library on show
 - Keyboard navigation across the whole interface
 - Settings, including the switch to the light theme
 
 ## Screenshots
 
 > The interface is still taking shape. Screenshots land here as it settles.
+
+## Design
+
+[`DESIGN.html`](./DESIGN.html) in the repository root is the visual source of
+truth: the screens, their geometry, colors and motion. Its implementer notes
+are advisory — the code and [`AGENTS.md`](./AGENTS.md) carry the project's own
+decisions.
 
 ## Building
 
@@ -92,5 +106,9 @@ version — the full text is in [LICENSE](LICENSE).
 The icons in `assets/icons` come from the
 [Solar icon set](https://github.com/480-Design/Solar-Icon-Set) by
 480 Design (CC BY 4.0).
+
+The Inter faces in `assets/fonts` are bundled under the
+[SIL Open Font License](https://scripts.sil.org/OFL); their license travels
+beside them.
 
 Project logos and names are trademarks of Jelius Basumatary <personal@jelius.dev>; see [`TRADEMARKS.md`](./TRADEMARKS.md) for usage rules in forks and derivative works.

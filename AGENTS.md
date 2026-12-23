@@ -10,25 +10,26 @@ The goal is to ship a fast, visually polished native desktop client quickly—no
 
 The project is a Cargo workspace. `src/` holds only the binary's own bootstrap; everything
 reusable lives in a crate under `crates/`. Shared assets sit at the repository root in
-`assets/` (icon packs, theme files, the localization bundle, the brand mark) and are embedded
-at build time, never read from disk at runtime.
+`assets/` (icon packs, theme files, the localization bundle, the brand marks and the bundled
+Inter faces) and are embedded at build time, never read from disk at runtime.
 
 ```
 src/            the binary: main, the root shell, actions and their keys, the asset source,
                 the theme install, config constants and the Hyprland integration
 crates/
   ui/           the design system, copied from Sonora's ui crate: theme, buttons, fields,
-                tables, motion, the toast card, and the shaders three components draw with
+                tables, motion, the toast card, and the shaders four components draw with
   i18n/         Fluent localization: the `t!` macro, `lookup`, the locale list (English only)
   icons/        the icon packs: the registry build.rs generates from assets/icons, the active
                 pack, and the path resolution call sites go through
-  router/       the Destination enum, the navigation trail with back and forward, and the
-                `navigate` helpers views use
+  router/       the Destination enum, the navigation trail with back and forward, the walk's
+                Direction, the `Link` trait and the `navigate` helpers views use
   jellyfin/     the server's protocol: sign-in, the token header, the session check (no GPUI)
   storage/      the sqlite database under the XDG data directory that keeps the session
   state/        GPUI entities holding app state, such as the toast stack's state (no views)
-  views/        the pages and chrome: the sign-in, the home page, the toast stack, the
-                brand mark
+  views/        the pages and chrome: the sign-in, the splash, the home and placeholder pages,
+                the sidebar, the top bar with its search pill, the toast stack, and the
+                brand marks and bundled fonts
 ```
 
 Dependency direction is one-way: `views` → `state`, `router`, `jellyfin`, `storage`, `ui`;
@@ -40,6 +41,72 @@ bending the edge.
 `crates/ui`, `crates/i18n` and `crates/icons` came from Sonora verbatim and keep Sonora's
 own file forms (its error style, its implicit returns); the license section covers them.
 Everything else in the workspace follows the rules below.
+
+---
+
+## The Shell (src/root.rs)
+
+The root shell owns what a page does not: which page shows, and how the walks between
+pages read.
+
+- `Screen` is the page on show: the splash, the sign-in, the home page, or a placeholder
+  standing in for a page whose view is not built yet. The router's trail drives it, and
+  the trail's `Direction` tells the shell which way a walk reads, so a slide enters from
+  the edge the walk comes from.
+- Root holds the springs the shell walks with: the sidebar's fold, the bar's two modes
+  (the pill-having page and the pill-less one), and the narrow window's sheet. Each is a
+  `Sprung` from `ui::motion` with a shared config; a desktop that asks for stillness
+  (`cx.reduce_motion()`) jumps instead of walking.
+- A page slide travels the panel's own width, computed from the margins, the fold and the
+  narrow window's missing sidebar. Keep that computation in step with the real margins: a
+  row landing short of the panel shows as a snap when the swap settles.
+- Startup wears the splash until the kept session, if one is kept, is checked against the
+  server: a persisting loading toast stands up while the check runs and is discarded when
+  it answers. The page the session earned arrives under a dissolve (`FADE_SPAN`, the
+  `css_ease` curve, on gpui's animation clock), not a walk, and the trail is replaced so
+  Back never leads to a sign-in the app has outgrown.
+- Below `NARROW_WIDTH` the window is narrow: the sidebar rides as a sheet over the walk
+  (scrim and sliding panel, opened by the bar's fold entry, taken away by the scrim or by
+  the walk), and search rides as a button beside the refresh instead of the pill. The
+  bar's two modes belong to the wide window alone.
+- The bar's refresh entry rebuilds the page on show.
+
+## Motion
+
+- Walks, folds and sheets spring: a `Sprung` from `ui::motion` followed toward its target
+  each frame, `Springs::FLIGHT` for the travels and `Springs::RESPONSIVE` for the smaller
+  shifts. Reduce motion jumps to the end.
+- A dissolve over a view — the startup's handover, an entrance — rides gpui's animation
+  element (`AnimationExt::with_animation`), which steps only when it steps and renders its
+  end state at once under reduce motion. Easings live in `ui::motion` (`css_ease` and its
+  kin); spans are module consts in the view that owns them.
+- A spring driven inside an entity's own render does not always re-run across the shell's
+  frames; shell-level motion belongs in the root's draw, or on the animation element.
+- The new Android activity transition — the arriving page scaling up as it animates in —
+  is parked as a TODO in the root's page slide.
+
+## Branding and Fonts
+
+- `branding::install(cx)` runs once at startup and rasterizes the brand icon and the
+  wordmark from `assets/branding` with usvg; every view draws them through `branding`.
+- usvg draws svg text only from the fonts it is handed: the rasterizer loads the desktop's
+  fonts and the bundled Inter faces (`assets/fonts`, OFL, license beside them), so a mark
+  carrying text draws in the face the design chose on any desktop.
+- A `RenderImage` frame is BGRA, not RGBA: hand the rasterizer's pixels through
+  `gpui::swap_rgba_pa_to_bgra` before an `img`, or the colors arrive swapped.
+- `BAR_HEIGHT` and `NARROW_WIDTH` are published by `views::chrome::top_bar`; the shell and
+  the bar both read them, so the window's modes never disagree about the threshold.
+
+## Pitfalls that have bitten before
+
+- A wrapper drawn around an entity view must stretch — a flex row or a full size — or the
+  view's own full size and bottom-anchored foot collapse against a box shrunk to its
+  content. The startup fade, the sidebar's fold wrapper and the sheet's panel each broke
+  that chain once.
+- `window.bounds()` hands `Pixels`; arithmetic with plain floats wants `f32::from` first.
+- A toast that stands for work still running is posted persisting; `Toasts::post` hands
+  back its id so the work that raised it discards it when it answers. The others carry a
+  clock that takes them away.
 
 ---
 
