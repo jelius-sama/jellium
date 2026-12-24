@@ -14,6 +14,7 @@ mod client;
 mod detail;
 mod devices;
 mod library;
+mod playback;
 mod wire;
 
 use std::fmt;
@@ -25,6 +26,11 @@ pub use acts::{
 pub use auth::device_name;
 pub use client::{Session, sign_in, sign_out, verify_session};
 pub use devices::{RemoteDevice, devices, revoke_device};
+pub use playback::{
+    Chapter, MediaSegment, PlaybackInfo, SegmentKind, TrickplayInfo, duration_to_ticks,
+    media_segments, playback_info, report_playing, report_progress, report_stopped,
+    segments_from_chapters, ticks_to_duration, trickplay_tile,
+};
 pub use detail::{
     Episode, ItemDetail, MediaTrack, Person, Season, episodes, item_detail, next_up, person_image,
     seasons,

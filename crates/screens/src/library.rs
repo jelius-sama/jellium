@@ -679,10 +679,82 @@ impl LibraryView {
         cx.emit(LibraryEvent::Dropdown(dropdown));
     }
 
+    fn play_request_for(&self, item: &Item, from_start: bool) -> views::playback::PlayRequest {
+        let start_index = self
+            .items
+            .iter()
+            .position(|it| return it.id == item.id)
+            .unwrap_or(0);
+        let parent_id = self.scope.as_ref().map(|s| return s.id.clone());
+        let context = match self.kind {
+            LibraryKind::Movies => views::playback::QueueContext::LibraryPage {
+                kind: views::playback::QueueLibraryKind::Movies,
+                parent_id,
+                items: self.items.clone(),
+                start_index,
+                filter: match self.filter {
+                    LibraryFilter::Unwatched => MovieFilter::Unwatched,
+                    LibraryFilter::Favorites => MovieFilter::Favorites,
+                    _ => MovieFilter::All,
+                },
+                sort: self.sort,
+                order: self.order,
+                total: self.total,
+            },
+            LibraryKind::MusicVideos => views::playback::QueueContext::LibraryPage {
+                kind: views::playback::QueueLibraryKind::MusicVideos,
+                parent_id,
+                items: self.items.clone(),
+                start_index,
+                filter: match self.filter {
+                    LibraryFilter::Unwatched => MovieFilter::Unwatched,
+                    LibraryFilter::Favorites => MovieFilter::Favorites,
+                    _ => MovieFilter::All,
+                },
+                sort: self.sort,
+                order: self.order,
+                total: self.total,
+            },
+            LibraryKind::Shows => views::playback::QueueContext::ShowsLibrary {
+                parent_id,
+                shows: self.items.clone(),
+                start_show_index: start_index,
+                filter: match self.filter {
+                    LibraryFilter::Continuing => ShowFilter::Continuing,
+                    LibraryFilter::Unwatched => ShowFilter::Unwatched,
+                    LibraryFilter::Favorites => ShowFilter::Favorites,
+                    _ => ShowFilter::All,
+                },
+                sort: self.sort,
+                order: self.order,
+                total: self.total,
+                start_from_first: from_start,
+            },
+            LibraryKind::Favorites => views::playback::QueueContext::Favorites {
+                items: self.items.clone(),
+                start_index,
+                filter: match self.filter {
+                    LibraryFilter::Movies => FavoriteFilter::Movies,
+                    LibraryFilter::Shows => FavoriteFilter::Shows,
+                    LibraryFilter::Episodes => FavoriteFilter::Episodes,
+                    _ => FavoriteFilter::All,
+                },
+                sort: self.sort,
+                order: self.order,
+                total: self.total,
+            },
+        };
+        return views::playback::PlayRequest {
+            initial: item.clone(),
+            from_start,
+            context,
+        };
+    }
+
     fn open_dropdown_for(
         &self,
         item: &Item,
-        to: Destination,
+        _to: Destination,
         position: Point<Pixels>,
         keyboard: bool,
         cx: &mut Context<Self>,
@@ -691,7 +763,17 @@ impl LibraryView {
         let on_act = Rc::new(move |act: Act, cx: &mut App| {
             let _ = weak.update(cx, |this, cx| this.act(act, cx));
         });
-        let rows = cards::rows(item, to, on_act);
+        let weak_play = cx.weak_entity();
+        let play_item = item.clone();
+        let on_play: cards::OnPlay = Rc::new(move |from_start, cx| {
+            let req = weak_play
+                .update(cx, |this, _| return this.play_request_for(&play_item, from_start))
+                .unwrap_or_else(|_| {
+                    return views::playback::PlayRequest::single(play_item.clone(), from_start);
+                });
+            views::playback::launch(req, cx);
+        });
+        let rows = cards::rows_with_play(item, on_play, on_act);
         let session = self.session.clone();
         let item_id = item.id.clone();
         let dropdown = cx.new(|cx| {
@@ -866,6 +948,11 @@ impl LibraryView {
     }
 
     fn press(&self, item: &Item, to: &Destination, cx: &mut Context<Self>) {
+        if *to == Destination::Watch {
+            let req = self.play_request_for(item, false);
+            views::playback::launch(req, cx);
+            return;
+        }
         pick::set(to.clone(), item.clone(), cx);
         router::navigate(to.clone(), cx);
     }

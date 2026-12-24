@@ -11,4 +11,5 @@ pub mod chrome;
 pub mod dropdown;
 pub mod media_row;
 pub mod pick;
+pub mod playback;
 pub mod sidebar;

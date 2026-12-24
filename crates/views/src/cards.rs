@@ -17,6 +17,7 @@ use ui::{ActiveTheme as _, Artwork, Button, Label, PRESS_SCALE_CARD, Pressing as
 
 use crate::dropdown::Row;
 use crate::pick;
+use crate::playback::{self, PlayRequest};
 
 /// Artwork dimensions for Continue watching (16:9) and Recently added (2:3) cards.
 pub const WIDE_WIDTH: f32 = 272.0;
@@ -315,18 +316,32 @@ fn edge_of(wide: bool) -> u32 {
     };
 }
 
+/// Callback invoked by the context menu's Play (`from_start = false`) and
+/// Play from start (`from_start = true`) rows so each screen attaches its own queue context.
+pub type OnPlay = Rc<dyn Fn(bool, &mut App)>;
+
 pub fn rows(item: &Item, to: Destination, on_act: OnAct) -> Vec<Row> {
     let walk = item.clone();
     let walk_to = to.clone();
+    let on_play: OnPlay = Rc::new(move |from_start, cx| {
+        if walk_to == Destination::Watch {
+            playback::launch(PlayRequest::single(walk.clone(), from_start), cx);
+        } else {
+            pick::set(walk_to.clone(), walk.clone(), cx);
+            router::navigate(walk_to.clone(), cx);
+        }
+    });
+    return rows_with_play(item, on_play, on_act);
+}
+
+pub fn rows_with_play(item: &Item, on_play: OnPlay, on_act: OnAct) -> Vec<Row> {
+    let play_cb = on_play.clone();
     let playback = move |cx: &mut App| {
-        pick::set(walk_to.clone(), walk.clone(), cx);
-        router::navigate(walk_to.clone(), cx);
+        (play_cb)(false, cx);
     };
-    let from_start = item.clone();
-    let from_to = to.clone();
+    let start_cb = on_play;
     let play_from_start = move |cx: &mut App| {
-        pick::set(from_to.clone(), from_start.clone(), cx);
-        router::navigate(from_to.clone(), cx);
+        (start_cb)(true, cx);
     };
     let favorite = item.id.clone();
     let watched = item.id.clone();

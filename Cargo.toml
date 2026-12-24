@@ -33,6 +33,7 @@ usvg = "0.49"
 ashpd = { version = "0.13", default-features = false, features = [
     "async-io",
     "background",
+    "file_chooser",
     "inhibit",
     "settings",
 ] }
@@ -52,6 +53,7 @@ unic-langid = { version = "0.9", features = ["macros"] }
 i18n = { path = "crates/i18n" }
 icons = { path = "crates/icons" }
 jellyfin = { path = "crates/jellyfin" }
+mpv = { path = "crates/mpv" }
 router = { path = "crates/router" }
 screens = { path = "crates/screens" }
 state = { path = "crates/state" }
