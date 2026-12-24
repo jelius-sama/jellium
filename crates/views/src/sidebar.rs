@@ -4,14 +4,14 @@
  */
 
 use gpui::{
-    App, Context, FontWeight, Hsla, IntoElement, Render, SharedString, Window, div, prelude::*, px,
-    svg,
+    App, Context, Entity, FontWeight, Hsla, IntoElement, Render, ScrollHandle, SharedString,
+    Window, div, prelude::*, px, svg,
 };
 
 use i18n::{lookup, t};
-use jellyfin::Session;
+use jellyfin::{MediaLibrary, Session};
 use router::Destination;
-use ui::{ActiveTheme as _, Button, Label, Text};
+use ui::{ActiveTheme as _, Button, Label, Scrollbar, Scroller, Text};
 
 /// The geometry the design gives the sidebar, in pixels: its width and padding, the gap
 /// between its rows, the room an entry leaves around its icon and name, the room a section
@@ -101,11 +101,102 @@ const SETTINGS: Entry = Entry {
 /// draw time, and an entry's press walks the navigation itself.
 pub struct SidebarView {
     session: Session,
+    libraries: Vec<MediaLibrary>,
+    scrollbar: Entity<Scrollbar>,
 }
 
 impl SidebarView {
-    pub fn new(session: Session) -> Self {
-        return Self { session };
+    pub fn new(session: Session, cx: &mut Context<Self>) -> Self {
+        let me = cx.entity_id();
+        let scrollbar = cx.new(move |_| Scrollbar::new(ScrollHandle::new()).watching(me));
+        let mut this = Self {
+            session,
+            libraries: Vec::new(),
+            scrollbar,
+        };
+        this.fetch_libraries(cx);
+        return this;
+    }
+
+    fn fetch_libraries(&mut self, cx: &mut Context<Self>) {
+        let session = self.session.clone();
+        cx.spawn(async move |this, cx| {
+            let answer = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::media_libraries(&session);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match answer {
+                    Ok(libraries) => {
+                        this.libraries = libraries;
+                        cx.notify();
+                    }
+                    Err(err) => {
+                        eprintln!("[sidebar] failed to load media libraries: {err}");
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn library_icon(collection_type: Option<&str>) -> &'static str {
+        return match collection_type {
+            Some("movies") => "icons/disc-3.svg",
+            Some("tvshows") => "icons/tv.svg",
+            Some("music") | Some("musicvideos") => "icons/music.svg",
+            Some("homevideos") | Some("photos") => "icons/image.svg",
+            _ => "icons/folder.svg",
+        };
+    }
+
+    fn media_entry(
+        &self,
+        library: &MediaLibrary,
+        current: &Destination,
+        cx: &App,
+    ) -> impl IntoElement {
+        let theme = cx.theme();
+        let destination = Destination::Library {
+            id: library.id.clone(),
+            name: library.name.clone(),
+        };
+        let on = *current == destination;
+        let icon = Self::library_icon(library.collection_type.as_deref());
+        return Button::new(format!("sidebar-media-{}", library.id))
+            .ghost()
+            .fill(
+                match on {
+                    true => theme.secondary,
+                    false => Hsla::transparent_black(),
+                },
+                theme.secondary_hover,
+            )
+            .w_full()
+            .justify_start()
+            .gap(px(ENTRY_GAP))
+            .px(px(ENTRY_PAD_X))
+            .h(px(ENTRY_HEIGHT))
+            .tint(match on {
+                true => theme.foreground,
+                false => theme.muted_foreground,
+            })
+            .on_click(move |_, _, cx| {
+                router::navigate(destination.clone(), cx);
+            })
+            .leading(
+                svg()
+                    .path(icons::path(icon))
+                    .size(px(ENTRY_ICON))
+                    .flex_none()
+                    .text_color(match on {
+                        true => theme.primary,
+                        false => theme.muted_foreground,
+                    }),
+            )
+            .label(library.name.clone());
     }
 
     /// One walking entry: its icon, its name, and the fill and colors of the page it marks
@@ -238,31 +329,61 @@ impl Render for SidebarView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let current = router::trail(cx).read(cx).current();
         let theme = cx.theme();
-        // The head leaves the bar room the shell's walk eases in and out, so the sidebar
-        // keeps its own padding and the room above it rides with the walk.
-        return div()
-            .w(px(SIDEBAR_WIDTH))
+        let nav_items = div()
             .flex()
             .flex_col()
             .gap(px(SIDEBAR_GAP))
             .pt(px(SIDEBAR_PAD_TOP))
             .px(px(SIDEBAR_PAD_SIDE))
             .pb(px(SIDEBAR_PAD_BOTTOM))
-            .flex_none()
             .children(WALK.iter().map(|entry| self.entry(entry, &current, cx)))
             .child(self.section(t!("sidebar-library"), cx))
             .children(LIBRARY.iter().map(|entry| self.entry(entry, &current, cx)))
+            .when(!self.libraries.is_empty(), |this| {
+                return this
+                    .child(self.section(t!("sidebar-media"), cx))
+                    .children(
+                        self.libraries
+                            .iter()
+                            .map(|library| return self.media_entry(library, &current, cx)),
+                    );
+            });
+        // Keep top navigation scrollable while Settings and Account remain pinned at the foot.
+        return div()
+            .w(px(SIDEBAR_WIDTH))
+            .h_full()
+            .flex()
+            .flex_col()
+            .flex_none()
             .child(
                 div()
-                    .mt_auto()
-                    .flex()
-                    .flex_col()
-                    .gap(px(SIDEBAR_GAP))
-                    .border_t_1()
-                    .border_color(theme.sidebar_border)
-                    .pt(px(ACCOUNT_PAD_Y))
-                    .child(self.entry(&SETTINGS, &current, cx))
-                    .child(self.account(&current, cx)),
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        Scroller::new("sidebar-rows", &self.scrollbar)
+                            .fade_scrolled(theme.metrics.inset)
+                            .fade_remaining(theme.metrics.inset)
+                            .size_full()
+                            .child(nav_items),
+                    ),
+            )
+            .child(
+                div()
+                    .px(px(SIDEBAR_PAD_SIDE))
+                    .pb(px(SIDEBAR_PAD_BOTTOM))
+                    .flex_none()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(SIDEBAR_GAP))
+                            .border_t_1()
+                            .border_color(theme.sidebar_border)
+                            .pt(px(ACCOUNT_PAD_Y))
+                            .child(self.entry(&SETTINGS, &current, cx))
+                            .child(self.account(&current, cx)),
+                    ),
             );
     }
 }

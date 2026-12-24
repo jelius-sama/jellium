@@ -299,7 +299,7 @@ impl RootView {
 
     /// Builds the sidebar the shell walks the pages from, for a fresh session.
     fn open_sidebar(session: &Session, cx: &mut Context<Self>) -> Entity<SidebarView> {
-        let sidebar = cx.new(|_| return SidebarView::new(session.clone()));
+        let sidebar = cx.new(|cx| return SidebarView::new(session.clone(), cx));
         return sidebar;
     }
 
@@ -848,7 +848,7 @@ impl Render for RootView {
                     .flex()
                     .flex_col()
                     .size_full()
-                    .bg(with_opacity(theme.sidebar, self.opacity))
+                    .bg(theme.sidebar)
                     .text_color(theme.foreground)
                     .font_family("Inter")
                     // The room the column leaves for the bar while the body runs under it.
