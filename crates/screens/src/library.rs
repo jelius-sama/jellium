@@ -25,7 +25,8 @@ use ui::{
 };
 
 use views::cards::{
-    self, Act, CARD_FOCUS_INSET, CardEvent, CardView, POSTER_HEIGHT, POSTER_WIDTH,
+    self, Act, CARD_FOCUS_INSET, CardEvent, CardView, POSTER_HEIGHT, POSTER_WIDTH, WIDE_HEIGHT,
+    WIDE_WIDTH,
 };
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
 use views::dropdown::{DropdownView, Row};
@@ -55,14 +56,27 @@ pub enum LibraryKind {
     Movies,
     Shows,
     Favorites,
+    MusicVideos,
 }
 
 impl LibraryKind {
+    fn wide(self) -> bool {
+        return matches!(self, LibraryKind::MusicVideos);
+    }
+
+    fn card_size(self) -> (f32, f32) {
+        return match self.wide() {
+            true => (WIDE_WIDTH, WIDE_HEIGHT),
+            false => (POSTER_WIDTH, POSTER_HEIGHT),
+        };
+    }
+
     fn root_id(self) -> &'static str {
         return match self {
             LibraryKind::Movies => "movies-root",
             LibraryKind::Shows => "shows-root",
             LibraryKind::Favorites => "favorites-root",
+            LibraryKind::MusicVideos => "music-videos-root",
         };
     }
 
@@ -71,6 +85,7 @@ impl LibraryKind {
             LibraryKind::Movies => "movies-scroll",
             LibraryKind::Shows => "shows-scroll",
             LibraryKind::Favorites => "favorites-scroll",
+            LibraryKind::MusicVideos => "music-videos-scroll",
         };
     }
 
@@ -79,6 +94,7 @@ impl LibraryKind {
             LibraryKind::Movies => "movies-title",
             LibraryKind::Shows => "shows-title",
             LibraryKind::Favorites => "favorites-title",
+            LibraryKind::MusicVideos => "music-videos-title",
         };
     }
 
@@ -87,6 +103,7 @@ impl LibraryKind {
             LibraryKind::Movies => "movies-filter",
             LibraryKind::Shows => "shows-filter",
             LibraryKind::Favorites => "favorites-filter",
+            LibraryKind::MusicVideos => "music-videos-filter",
         };
     }
 
@@ -95,6 +112,7 @@ impl LibraryKind {
             LibraryKind::Movies => "movies-sort",
             LibraryKind::Shows => "shows-sort",
             LibraryKind::Favorites => "favorites-sort",
+            LibraryKind::MusicVideos => "music-videos-sort",
         };
     }
 
@@ -103,6 +121,7 @@ impl LibraryKind {
             LibraryKind::Movies => "movies-retry",
             LibraryKind::Shows => "shows-retry",
             LibraryKind::Favorites => "favorites-retry",
+            LibraryKind::MusicVideos => "music-videos-retry",
         };
     }
 
@@ -111,6 +130,7 @@ impl LibraryKind {
             LibraryKind::Movies => "movies-load-more-retry",
             LibraryKind::Shows => "shows-load-more-retry",
             LibraryKind::Favorites => "favorites-load-more-retry",
+            LibraryKind::MusicVideos => "music-videos-load-more-retry",
         };
     }
 
@@ -119,6 +139,7 @@ impl LibraryKind {
             LibraryKind::Movies => t!("movies-title"),
             LibraryKind::Shows => t!("shows-title"),
             LibraryKind::Favorites => t!("favorites-title"),
+            LibraryKind::MusicVideos => t!("music-videos-title"),
         };
     }
 
@@ -127,6 +148,7 @@ impl LibraryKind {
             LibraryKind::Movies => t!("movies-count", count = count),
             LibraryKind::Shows => t!("shows-count", count = count),
             LibraryKind::Favorites => t!("favorites-count", count = count),
+            LibraryKind::MusicVideos => t!("music-videos-count", count = count),
         };
     }
 
@@ -135,6 +157,7 @@ impl LibraryKind {
             LibraryKind::Movies => t!("movies-load-failed"),
             LibraryKind::Shows => t!("shows-load-failed"),
             LibraryKind::Favorites => t!("favorites-load-failed"),
+            LibraryKind::MusicVideos => t!("music-videos-load-failed"),
         };
     }
 
@@ -143,6 +166,7 @@ impl LibraryKind {
             LibraryKind::Movies => t!("movies-load-more-failed"),
             LibraryKind::Shows => t!("shows-load-more-failed"),
             LibraryKind::Favorites => t!("favorites-load-more-failed"),
+            LibraryKind::MusicVideos => t!("music-videos-load-more-failed"),
         };
     }
 
@@ -169,6 +193,11 @@ impl LibraryKind {
                 (LibraryFilter::Shows, t!("favorites-filter-shows")),
                 (LibraryFilter::Episodes, t!("favorites-filter-episodes")),
             ],
+            LibraryKind::MusicVideos => vec![
+                (LibraryFilter::All, t!("music-videos-filter-all")),
+                (LibraryFilter::Unwatched, t!("music-videos-filter-unwatched")),
+                (LibraryFilter::Favorites, t!("music-videos-filter-favorites")),
+            ],
         };
     }
 
@@ -185,6 +214,13 @@ impl LibraryKind {
             (LibraryKind::Favorites, LibraryFilter::Shows) => t!("favorites-empty-shows"),
             (LibraryKind::Favorites, LibraryFilter::Episodes) => t!("favorites-empty-episodes"),
             (LibraryKind::Favorites, _) => t!("favorites-empty"),
+            (LibraryKind::MusicVideos, LibraryFilter::Unwatched) => {
+                t!("music-videos-empty-unwatched")
+            }
+            (LibraryKind::MusicVideos, LibraryFilter::Favorites) => {
+                t!("music-videos-empty-favorites")
+            }
+            (LibraryKind::MusicVideos, _) => t!("music-videos-empty"),
         };
     }
 }
@@ -256,6 +292,22 @@ fn fetch_page(session: &Session, query: PageQuery<'_>) -> Result<LibraryPage, Je
             jellyfin::favorites(
                 session,
                 favorite_filter,
+                query.sort,
+                query.order,
+                query.start,
+                query.limit,
+            )
+        }
+        LibraryKind::MusicVideos => {
+            let video_filter = match query.filter {
+                LibraryFilter::Unwatched => MovieFilter::Unwatched,
+                LibraryFilter::Favorites => MovieFilter::Favorites,
+                _ => MovieFilter::All,
+            };
+            jellyfin::music_videos_in(
+                session,
+                query.parent_id,
+                video_filter,
                 query.sort,
                 query.order,
                 query.start,
@@ -521,7 +573,7 @@ impl LibraryView {
         cx: &mut Context<Self>,
     ) -> Entity<CardView> {
         let to = match item.kind {
-            jellyfin::Kind::Episode => Destination::Watch,
+            jellyfin::Kind::Episode | jellyfin::Kind::MusicVideo => Destination::Watch,
             jellyfin::Kind::Series => Destination::Detail {
                 id: item.id.clone(),
                 kind: router::DetailKind::Series,
@@ -531,8 +583,9 @@ impl LibraryView {
                 kind: router::DetailKind::Movie,
             },
         };
+        let wide = kind.wide();
         let card = cx.new(|_| {
-            let card = cards::card(session, item, false, to);
+            let card = cards::card(session, item, wide, to);
             return match kind.show_favorite_button() {
                 true => card.with_favorite_button(),
                 false => card,
@@ -720,7 +773,8 @@ impl LibraryView {
         let cols = self.last_cols.get().max(1);
         let row_idx = idx / cols;
         let col_idx = idx % cols;
-        let outer_w = POSTER_WIDTH + CARD_FOCUS_INSET * 2.0;
+        let (card_w, _) = self.kind.card_size();
+        let outer_w = card_w + CARD_FOCUS_INSET * 2.0;
         let col_gap = (GRID_GAP - CARD_FOCUS_INSET * 2.0).max(4.0);
         if let Some(row_rect) = self.row_bounds.borrow().get(row_idx).copied() {
             let x = row_rect.origin.x + px(col_idx as f32 * (outer_w + col_gap) + 16.0);
@@ -1167,6 +1221,7 @@ impl LibraryView {
 
     fn skeleton_grid(&self, cols: usize) -> impl IntoElement {
         let col_gap = (GRID_GAP - CARD_FOCUS_INSET * 2.0).max(4.0);
+        let (card_w, card_h) = self.kind.card_size();
         return div()
             .flex()
             .flex_col()
@@ -1178,8 +1233,8 @@ impl LibraryView {
                         .flex_none()
                         .child(
                             Skeleton::new()
-                                .w(px(POSTER_WIDTH))
-                                .h(px(POSTER_HEIGHT))
+                                .w(px(card_w))
+                                .h(px(card_h))
                                 .rounded(px(8.0)),
                         );
                 }));
@@ -1188,14 +1243,15 @@ impl LibraryView {
 
     fn loading_more_row(&self, cols: usize) -> impl IntoElement {
         let col_gap = (GRID_GAP - CARD_FOCUS_INSET * 2.0).max(4.0);
+        let (card_w, card_h) = self.kind.card_size();
         return div().flex().gap(px(col_gap)).children((0..cols).map(|_| {
             return div()
                 .p(px(CARD_FOCUS_INSET))
                 .flex_none()
                 .child(
                     Skeleton::new()
-                        .w(px(POSTER_WIDTH))
-                        .h(px(POSTER_HEIGHT))
+                        .w(px(card_w))
+                        .h(px(card_h))
                         .rounded(px(8.0)),
                 );
         }));
@@ -1291,10 +1347,10 @@ impl LibraryView {
     }
 }
 
-/// Computes how many poster columns fit inside `panel_width` (excluding outer panel padding).
-fn grid_columns(panel_width: f32) -> usize {
+/// Computes how many cards of width `card_width` fit inside `panel_width` (excluding padding).
+fn grid_columns(panel_width: f32, card_width: f32) -> usize {
     let available = (panel_width - PANEL_PAD * 2.0).max(0.0);
-    let outer_w = POSTER_WIDTH + CARD_FOCUS_INSET * 2.0;
+    let outer_w = card_width + CARD_FOCUS_INSET * 2.0;
     let col_gap = (GRID_GAP - CARD_FOCUS_INSET * 2.0).max(4.0);
     let fit = ((available + col_gap) / (outer_w + col_gap)).floor();
     return (fit as usize).max(1);
@@ -1328,7 +1384,8 @@ impl Render for LibraryView {
             Some(bounds) if f32::from(bounds.size.width) > 0.0 => f32::from(bounds.size.width),
             _ => window_width,
         };
-        let cols = grid_columns(panel_width);
+        let (card_w, _) = self.kind.card_size();
+        let cols = grid_columns(panel_width, card_w);
         self.last_cols.set(cols);
 
         // Trigger infinite scroll once the current page has been laid out and measured.
@@ -1407,10 +1464,12 @@ mod tests {
 
     #[test]
     fn grid_columns_scales_with_panel_width() {
-        assert_eq!(grid_columns(100.0), 1);
-        assert_eq!(grid_columns(400.0), 2);
+        assert_eq!(grid_columns(100.0, POSTER_WIDTH), 1);
+        assert_eq!(grid_columns(400.0, POSTER_WIDTH), 2);
         // 7 posters fit around 1200px+ wide (minus 64px panel padding).
-        assert_eq!(grid_columns(1280.0), 7);
+        assert_eq!(grid_columns(1280.0, POSTER_WIDTH), 7);
+        // Fewer 16:9 wide cards fit per row than posters.
+        assert_eq!(grid_columns(1280.0, WIDE_WIDTH), 4);
     }
 
     #[test]

@@ -83,6 +83,7 @@ fn media_kind(collection_type: Option<&str>) -> Option<LibraryKind> {
     return match collection_type {
         Some("movies") => Some(LibraryKind::Movies),
         Some("tvshows") => Some(LibraryKind::Shows),
+        Some("musicvideos") => Some(LibraryKind::MusicVideos),
         _ => None,
     };
 }

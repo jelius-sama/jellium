@@ -149,6 +149,21 @@ movies-load-failed = Movies could not be loaded.
 movies-load-more-failed = Failed to load more movies
 movies-title = Movies
 
+# Music videos screen
+music-videos-count = { $count ->
+    [one] { $count } video
+   *[other] { $count } videos
+}
+music-videos-empty = No music videos found.
+music-videos-empty-favorites = No favorite music videos yet.
+music-videos-empty-unwatched = All music videos are watched.
+music-videos-filter-all = All
+music-videos-filter-favorites = Favorites
+music-videos-filter-unwatched = Unwatched
+music-videos-load-failed = Music videos could not be loaded.
+music-videos-load-more-failed = Failed to load more music videos
+music-videos-title = Music videos
+
 # Shows screen
 shows-count = { $count ->
     [one] { $count } show
