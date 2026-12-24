@@ -31,10 +31,13 @@ pub const MPV_END_FILE_REASON_EOF: c_int = 0;
 pub type mpv_render_param_type = c_int;
 pub const MPV_RENDER_PARAM_INVALID: mpv_render_param_type = 0;
 pub const MPV_RENDER_PARAM_API_TYPE: mpv_render_param_type = 1;
+pub const MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME: mpv_render_param_type = 12;
 pub const MPV_RENDER_PARAM_SW_SIZE: mpv_render_param_type = 17;
 pub const MPV_RENDER_PARAM_SW_FORMAT: mpv_render_param_type = 18;
 pub const MPV_RENDER_PARAM_SW_STRIDE: mpv_render_param_type = 19;
 pub const MPV_RENDER_PARAM_SW_POINTER: mpv_render_param_type = 20;
+
+pub const MPV_RENDER_UPDATE_FRAME: u64 = 1 << 0;
 
 pub const MPV_RENDER_API_TYPE_SW: &[u8] = b"sw\0";
 pub const MPV_SW_FORMAT_BGRA: &[u8] = b"bgra\0";
@@ -119,6 +122,7 @@ unsafe extern "C" {
         callback: mpv_render_update_fn,
         callback_ctx: *mut c_void,
     );
+    pub fn mpv_render_context_update(ctx: *mut mpv_render_context) -> u64;
     pub fn mpv_render_context_render(
         ctx: *mut mpv_render_context,
         params: *mut mpv_render_param,

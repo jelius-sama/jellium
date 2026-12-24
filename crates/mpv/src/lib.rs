@@ -4,8 +4,8 @@
  */
 
 //! Safe wrapper around `libmpv` using the software render API (`MPV_RENDER_API_TYPE_SW`)
-//! so video frames render directly into BGRA buffers inside GPUI without requiring an
-//! OpenGL/Vulkan context handoff.
+//! on a dedicated render thread so video plays at full frame rate inside GPUI without
+//! blocking the UI thread or requiring an OpenGL/Vulkan context handoff.
 
 #[cfg(feature = "mpv")]
 mod ffi;
@@ -31,6 +31,13 @@ pub struct TrackInfo {
     pub channels: Option<u32>,
     pub selected: bool,
     pub external: bool,
+}
+
+/// One rendered BGRA video frame ready to hand straight to GPUI without copying.
+pub struct RenderedFrame {
+    pub width: u32,
+    pub height: u32,
+    pub bytes: Vec<u8>,
 }
 
 /// Snapshot of playback telemetry exposed by mpv.
@@ -84,15 +91,35 @@ pub struct SubtitleOptions {
     pub ass_override: bool,
 }
 
+/// Computes the target software-render dimensions: fits inside `(max_w, max_h)` while
+/// never upscaling beyond the native `(video_w, video_h)` on the CPU.
+pub fn fit_frame_size(video_w: u32, video_h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
+    let max_w = max_w.clamp(320, 1920);
+    let max_h = max_h.clamp(180, 1080);
+    if video_w == 0 || video_h == 0 {
+        return (max_w & !1, max_h & !1);
+    }
+    let scale_w = f64::from(max_w) / f64::from(video_w);
+    let scale_h = f64::from(max_h) / f64::from(video_h);
+    let scale = scale_w.min(scale_h).min(1.0);
+    let w = ((f64::from(video_w) * scale).round() as u32).max(2) & !1;
+    let h = ((f64::from(video_h) * scale).round() as u32).max(2) & !1;
+    return (w, h);
+}
+
 #[cfg(feature = "mpv")]
 mod backend {
     use std::ffi::{CStr, CString, c_int, c_void};
     use std::ptr;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::thread::{self, JoinHandle};
 
     use crate::ffi;
-    use crate::{MpvError, PlayerSnapshot, SubtitleOptions, TrackInfo, TrackKind};
+    use crate::{
+        MpvError, PlayerSnapshot, RenderedFrame, SubtitleOptions, TrackInfo, TrackKind,
+        fit_frame_size,
+    };
 
     const OBS_TIME_POS: u64 = 1;
     const OBS_DURATION: u64 = 2;
@@ -102,17 +129,143 @@ mod backend {
     const OBS_MUTE: u64 = 6;
     const OBS_SPEED: u64 = 7;
 
+    struct WakeState {
+        dirty: bool,
+        stop: bool,
+        max_w: u32,
+        max_h: u32,
+        video_w: u32,
+        video_h: u32,
+    }
+
+    struct RenderShared {
+        wake: Mutex<WakeState>,
+        cvar: Condvar,
+        mailbox: Mutex<Option<RenderedFrame>>,
+        recycle: Mutex<Option<Vec<u8>>>,
+        has_frame: AtomicBool,
+    }
+
+    struct SendRenderPtr(*mut ffi::mpv_render_context);
+    unsafe impl Send for SendRenderPtr {}
+
     unsafe extern "C" fn on_render_update(ctx: *mut c_void) {
         if !ctx.is_null() {
-            let flag = unsafe { &*(ctx as *const AtomicBool) };
-            flag.store(true, Ordering::Release);
+            let shared = unsafe { &*(ctx as *const RenderShared) };
+            if let Ok(mut state) = shared.wake.lock() {
+                state.dirty = true;
+            }
+            shared.cvar.notify_one();
+        }
+    }
+
+    fn run_render_thread(render_ptr: SendRenderPtr, shared: Arc<RenderShared>) {
+        let render = render_ptr.0;
+        let mut scratch: Vec<u8> = Vec::new();
+        loop {
+            let (max_w, max_h, video_w, video_h) = {
+                let mut state = match shared.wake.lock() {
+                    Ok(guard) => guard,
+                    Err(_) => break,
+                };
+                while !state.dirty && !state.stop {
+                    state = match shared.cvar.wait(state) {
+                        Ok(guard) => guard,
+                        Err(_) => return,
+                    };
+                }
+                if state.stop {
+                    break;
+                }
+                state.dirty = false;
+                (state.max_w, state.max_h, state.video_w, state.video_h)
+            };
+
+            let flags = unsafe { ffi::mpv_render_context_update(render) };
+            if flags & ffi::MPV_RENDER_UPDATE_FRAME == 0 {
+                continue;
+            }
+
+            let (width, height) = fit_frame_size(video_w, video_h, max_w, max_h);
+            let stride = (width as usize) * 4;
+            let needed = stride * (height as usize);
+            if scratch.len() != needed {
+                // Prefer reusing a recycled buffer from the UI thread before allocating.
+                let recycled = shared
+                    .recycle
+                    .lock()
+                    .ok()
+                    .and_then(|mut r| return r.take());
+                match recycled {
+                    Some(mut buf) => {
+                        buf.resize(needed, 0);
+                        scratch = buf;
+                    }
+                    None => {
+                        scratch = vec![0u8; needed];
+                    }
+                }
+            }
+
+            let mut size = [width as c_int, height as c_int];
+            let mut stride_c = stride;
+            let mut block: c_int = 0;
+            let mut params = [
+                ffi::mpv_render_param {
+                    kind: ffi::MPV_RENDER_PARAM_SW_SIZE,
+                    data: size.as_mut_ptr() as *mut c_void,
+                },
+                ffi::mpv_render_param {
+                    kind: ffi::MPV_RENDER_PARAM_SW_FORMAT,
+                    data: ffi::MPV_SW_FORMAT_BGRA.as_ptr() as *mut c_void,
+                },
+                ffi::mpv_render_param {
+                    kind: ffi::MPV_RENDER_PARAM_SW_STRIDE,
+                    data: (&mut stride_c) as *mut usize as *mut c_void,
+                },
+                ffi::mpv_render_param {
+                    kind: ffi::MPV_RENDER_PARAM_SW_POINTER,
+                    data: scratch.as_mut_ptr() as *mut c_void,
+                },
+                ffi::mpv_render_param {
+                    kind: ffi::MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
+                    data: (&mut block) as *mut c_int as *mut c_void,
+                },
+                ffi::mpv_render_param {
+                    kind: ffi::MPV_RENDER_PARAM_INVALID,
+                    data: ptr::null_mut(),
+                },
+            ];
+            let status = unsafe { ffi::mpv_render_context_render(render, params.as_mut_ptr()) };
+            if status < 0 {
+                continue;
+            }
+
+            // Move the rendered buffer into the single-slot mailbox and reclaim any older
+            // unconsumed frame buffer straight into `scratch` (zero allocation!).
+            let delivered = std::mem::take(&mut scratch);
+            if let Ok(mut slot) = shared.mailbox.lock() {
+                if let Some(stale) = slot.replace(RenderedFrame {
+                    width,
+                    height,
+                    bytes: delivered,
+                }) {
+                    scratch = stale.bytes;
+                }
+                shared.has_frame.store(true, Ordering::Release);
+            }
+        }
+
+        unsafe {
+            ffi::mpv_render_context_set_update_callback(render, None, ptr::null_mut());
+            ffi::mpv_render_context_free(render);
         }
     }
 
     pub struct MpvPlayer {
         handle: *mut ffi::mpv_handle,
-        render: *mut ffi::mpv_render_context,
-        frame_dirty: Box<AtomicBool>,
+        shared: Arc<RenderShared>,
+        render_thread: Option<JoinHandle<()>>,
         snapshot: PlayerSnapshot,
     }
 
@@ -133,6 +286,11 @@ mod backend {
             };
             set_opt("vo", "libmpv");
             set_opt("hwdec", hwdec);
+            set_opt("hwdec-codecs", "all");
+            set_opt("vd-lavc-threads", "0");
+            set_opt("sws-fast", "yes");
+            set_opt("sws-scaler", "fast-bilinear");
+            set_opt("video-sync", "audio");
             set_opt("keep-open", "yes");
             set_opt("idle", "yes");
             set_opt("ytdl", "no");
@@ -150,7 +308,6 @@ mod backend {
                 return Err(MpvError::Init(err));
             }
 
-            let frame_dirty = Box::new(AtomicBool::new(false));
             let mut render: *mut ffi::mpv_render_context = ptr::null_mut();
             let mut params = [
                 ffi::mpv_render_param {
@@ -169,13 +326,37 @@ mod backend {
                 unsafe { ffi::mpv_terminate_destroy(handle) };
                 return Err(MpvError::Init(format!("render context: {err}")));
             }
+
+            let shared = Arc::new(RenderShared {
+                wake: Mutex::new(WakeState {
+                    dirty: false,
+                    stop: false,
+                    max_w: 1280,
+                    max_h: 720,
+                    video_w: 0,
+                    video_h: 0,
+                }),
+                cvar: Condvar::new(),
+                mailbox: Mutex::new(None),
+                recycle: Mutex::new(None),
+                has_frame: AtomicBool::new(false),
+            });
+
+            // The Arc pointer stays valid because we join the render thread (which clears the
+            // update callback and frees `render`) before `MpvPlayer` finishes dropping.
+            let cb_ctx = Arc::as_ptr(&shared) as *mut c_void;
             unsafe {
-                ffi::mpv_render_context_set_update_callback(
-                    render,
-                    Some(on_render_update),
-                    (&*frame_dirty) as *const AtomicBool as *mut c_void,
-                );
+                ffi::mpv_render_context_set_update_callback(render, Some(on_render_update), cb_ctx);
             }
+
+            let thread_shared = Arc::clone(&shared);
+            let render_ptr = SendRenderPtr(render);
+            let render_thread = thread::Builder::new()
+                .name("mpv-render".to_owned())
+                .spawn(move || {
+                    run_render_thread(render_ptr, thread_shared);
+                })
+                .ok();
 
             let observe = |id: u64, name: &str, fmt: ffi::mpv_format| {
                 if let Ok(c_name) = CString::new(name) {
@@ -194,8 +375,8 @@ mod backend {
 
             return Ok(Self {
                 handle,
-                render,
-                frame_dirty,
+                shared,
+                render_thread,
                 snapshot: PlayerSnapshot {
                     volume,
                     muted,
@@ -203,6 +384,38 @@ mod backend {
                     ..PlayerSnapshot::default()
                 },
             });
+        }
+
+        /// Updates the viewport bounds used by the background software render thread.
+        pub fn set_viewport(&self, max_w: u32, max_h: u32) {
+            if let Ok(mut state) = self.shared.wake.lock()
+                && (state.max_w != max_w || state.max_h != max_h)
+            {
+                state.max_w = max_w;
+                state.max_h = max_h;
+                state.dirty = true;
+                self.shared.cvar.notify_one();
+            }
+        }
+
+        /// Takes the newest rendered BGRA frame, if one is ready (zero-copy).
+        pub fn take_frame(&self) -> Option<RenderedFrame> {
+            if !self.shared.has_frame.swap(false, Ordering::AcqRel) {
+                return None;
+            }
+            return self
+                .shared
+                .mailbox
+                .lock()
+                .ok()
+                .and_then(|mut slot| return slot.take());
+        }
+
+        /// Returns a spent frame buffer back to the render thread to avoid reallocations.
+        pub fn recycle_buffer(&self, bytes: Vec<u8>) {
+            if let Ok(mut slot) = self.shared.recycle.lock() {
+                *slot = Some(bytes);
+            }
         }
 
         pub fn load_url(
@@ -216,7 +429,13 @@ mod backend {
             self.snapshot.position = start_secs.max(0.0);
             self.snapshot.duration = 0.0;
             self.snapshot.cache_time = 0.0;
+            self.snapshot.video_width = 0;
+            self.snapshot.video_height = 0;
             self.snapshot.tracks.clear();
+            if let Ok(mut state) = self.shared.wake.lock() {
+                state.video_w = 0;
+                state.video_h = 0;
+            }
 
             if !auth_header.is_empty() {
                 self.set_string_prop("http-header-fields", &format!("Authorization: {auth_header}"));
@@ -342,6 +561,7 @@ mod backend {
             return self.command(&["sub-add", path, "select"]);
         }
 
+        /// Lightweight event drain safe to call at 60 Hz without querying string properties.
         pub fn poll(&mut self) -> (PlayerSnapshot, bool) {
             let mut tracks_dirty = false;
             let mut eof_now = false;
@@ -359,6 +579,18 @@ mod backend {
                         self.snapshot.file_loaded = true;
                         self.snapshot.eof_reached = false;
                         tracks_dirty = true;
+                        let vw = self.get_i64_prop("width").unwrap_or(0).max(0) as u32;
+                        let vh = self.get_i64_prop("height").unwrap_or(0).max(0) as u32;
+                        if vw > 0 && vh > 0 {
+                            self.snapshot.video_width = i64::from(vw);
+                            self.snapshot.video_height = i64::from(vh);
+                            if let Ok(mut state) = self.shared.wake.lock() {
+                                state.video_w = vw;
+                                state.video_h = vh;
+                                state.dirty = true;
+                                self.shared.cvar.notify_one();
+                            }
+                        }
                     }
                     ffi::MPV_EVENT_END_FILE => {
                         if !ev.data.is_null() {
@@ -372,25 +604,43 @@ mod backend {
                     ffi::MPV_EVENT_PROPERTY_CHANGE if !ev.data.is_null() => {
                         let prop = unsafe { &*(ev.data as *const ffi::mpv_event_property) };
                         match ev.reply_userdata {
-                            OBS_TIME_POS if prop.format == ffi::MPV_FORMAT_DOUBLE && !prop.data.is_null() => {
-                                self.snapshot.position = unsafe { *(prop.data as *const f64) }.max(0.0);
+                            OBS_TIME_POS
+                                if prop.format == ffi::MPV_FORMAT_DOUBLE && !prop.data.is_null() =>
+                            {
+                                self.snapshot.position =
+                                    unsafe { *(prop.data as *const f64) }.max(0.0);
                             }
-                            OBS_DURATION if prop.format == ffi::MPV_FORMAT_DOUBLE && !prop.data.is_null() => {
-                                self.snapshot.duration = unsafe { *(prop.data as *const f64) }.max(0.0);
+                            OBS_DURATION
+                                if prop.format == ffi::MPV_FORMAT_DOUBLE && !prop.data.is_null() =>
+                            {
+                                self.snapshot.duration =
+                                    unsafe { *(prop.data as *const f64) }.max(0.0);
                             }
-                            OBS_CACHE_END if prop.format == ffi::MPV_FORMAT_DOUBLE && !prop.data.is_null() => {
-                                self.snapshot.cache_time = unsafe { *(prop.data as *const f64) }.max(0.0);
+                            OBS_CACHE_END
+                                if prop.format == ffi::MPV_FORMAT_DOUBLE && !prop.data.is_null() =>
+                            {
+                                self.snapshot.cache_time =
+                                    unsafe { *(prop.data as *const f64) }.max(0.0);
                             }
-                            OBS_PAUSE if prop.format == ffi::MPV_FORMAT_FLAG && !prop.data.is_null() => {
-                                self.snapshot.paused = unsafe { *(prop.data as *const c_int) } != 0;
+                            OBS_PAUSE
+                                if prop.format == ffi::MPV_FORMAT_FLAG && !prop.data.is_null() =>
+                            {
+                                self.snapshot.paused =
+                                    unsafe { *(prop.data as *const c_int) } != 0;
                             }
-                            OBS_VOLUME if prop.format == ffi::MPV_FORMAT_DOUBLE && !prop.data.is_null() => {
+                            OBS_VOLUME
+                                if prop.format == ffi::MPV_FORMAT_DOUBLE && !prop.data.is_null() =>
+                            {
                                 self.snapshot.volume = unsafe { *(prop.data as *const f64) };
                             }
-                            OBS_MUTE if prop.format == ffi::MPV_FORMAT_FLAG && !prop.data.is_null() => {
+                            OBS_MUTE
+                                if prop.format == ffi::MPV_FORMAT_FLAG && !prop.data.is_null() =>
+                            {
                                 self.snapshot.muted = unsafe { *(prop.data as *const c_int) } != 0;
                             }
-                            OBS_SPEED if prop.format == ffi::MPV_FORMAT_DOUBLE && !prop.data.is_null() => {
+                            OBS_SPEED
+                                if prop.format == ffi::MPV_FORMAT_DOUBLE && !prop.data.is_null() =>
+                            {
                                 self.snapshot.speed = unsafe { *(prop.data as *const f64) };
                             }
                             _ => {}
@@ -403,68 +653,42 @@ mod backend {
             if tracks_dirty {
                 self.snapshot.tracks = self.read_tracks();
             }
-            if self.snapshot.file_loaded {
-                self.snapshot.hwdec_current =
-                    self.get_string_prop("hwdec-current").unwrap_or_default();
-                self.snapshot.video_codec = self.get_string_prop("video-codec");
-                self.snapshot.video_width = self.get_i64_prop("width").unwrap_or(0);
-                self.snapshot.video_height = self.get_i64_prop("height").unwrap_or(0);
-                self.snapshot.video_bitrate = self.get_i64_prop("video-bitrate");
-                self.snapshot.audio_codec = self.get_string_prop("audio-codec-name");
-                self.snapshot.audio_channels =
-                    self.get_i64_prop("audio-params/channel-count").unwrap_or(0);
-                self.snapshot.dropped_frames =
-                    self.get_i64_prop("frame-drop-count").unwrap_or(0);
+            if self.snapshot.file_loaded && self.snapshot.video_width == 0 {
+                let vw = self.get_i64_prop("width").unwrap_or(0).max(0) as u32;
+                let vh = self.get_i64_prop("height").unwrap_or(0).max(0) as u32;
+                if vw > 0 && vh > 0 {
+                    self.snapshot.video_width = i64::from(vw);
+                    self.snapshot.video_height = i64::from(vh);
+                    if let Ok(mut state) = self.shared.wake.lock() {
+                        state.video_w = vw;
+                        state.video_h = vh;
+                        state.dirty = true;
+                        self.shared.cvar.notify_one();
+                    }
+                }
             }
             return (self.snapshot.clone(), eof_now);
+        }
+
+        /// Queries heavier playback stats strings (call only when stats overlay is open).
+        pub fn refresh_stats(&mut self) {
+            if !self.snapshot.file_loaded {
+                return;
+            }
+            self.snapshot.hwdec_current = self.get_string_prop("hwdec-current").unwrap_or_default();
+            self.snapshot.video_codec = self.get_string_prop("video-codec");
+            self.snapshot.video_bitrate = self.get_i64_prop("video-bitrate");
+            self.snapshot.audio_codec = self.get_string_prop("audio-codec-name");
+            self.snapshot.audio_channels = self
+                .get_i64_prop("audio-params/channel-count")
+                .unwrap_or(0);
+            self.snapshot.dropped_frames = self.get_i64_prop("frame-drop-count").unwrap_or(0);
         }
 
         /// Re-reads the mpv track list (call after adding an external subtitle or switching tracks).
         pub fn refresh_tracks(&mut self) -> Vec<TrackInfo> {
             self.snapshot.tracks = self.read_tracks();
             return self.snapshot.tracks.clone();
-        }
-
-        /// Renders the latest video frame into a tightly-packed BGRA buffer when mpv has a
-        /// new frame ready. Returns `None` when nothing changed.
-        pub fn render_frame(&mut self, width: u32, height: u32) -> Option<Arc<Vec<u8>>> {
-            if width == 0 || height == 0 {
-                return None;
-            }
-            if !self.frame_dirty.swap(false, Ordering::AcqRel) {
-                return None;
-            }
-            let stride = (width as usize) * 4;
-            let mut buffer = vec![0u8; stride * (height as usize)];
-            let mut size = [width as c_int, height as c_int];
-            let mut stride_c = stride;
-            let mut params = [
-                ffi::mpv_render_param {
-                    kind: ffi::MPV_RENDER_PARAM_SW_SIZE,
-                    data: size.as_mut_ptr() as *mut c_void,
-                },
-                ffi::mpv_render_param {
-                    kind: ffi::MPV_RENDER_PARAM_SW_FORMAT,
-                    data: ffi::MPV_SW_FORMAT_BGRA.as_ptr() as *mut c_void,
-                },
-                ffi::mpv_render_param {
-                    kind: ffi::MPV_RENDER_PARAM_SW_STRIDE,
-                    data: (&mut stride_c) as *mut usize as *mut c_void,
-                },
-                ffi::mpv_render_param {
-                    kind: ffi::MPV_RENDER_PARAM_SW_POINTER,
-                    data: buffer.as_mut_ptr() as *mut c_void,
-                },
-                ffi::mpv_render_param {
-                    kind: ffi::MPV_RENDER_PARAM_INVALID,
-                    data: ptr::null_mut(),
-                },
-            ];
-            let status = unsafe { ffi::mpv_render_context_render(self.render, params.as_mut_ptr()) };
-            if status < 0 {
-                return None;
-            }
-            return Some(Arc::new(buffer));
         }
 
         fn command(&self, args: &[&str]) -> Result<(), MpvError> {
@@ -566,7 +790,9 @@ mod backend {
                     Some("sub") => TrackKind::Sub,
                     _ => continue,
                 };
-                let id = self.get_i64_prop(&format!("{prefix}/id")).unwrap_or(idx + 1);
+                let id = self
+                    .get_i64_prop(&format!("{prefix}/id"))
+                    .unwrap_or(idx + 1);
                 let title = self
                     .get_string_prop(&format!("{prefix}/title"))
                     .unwrap_or_default();
@@ -601,16 +827,12 @@ mod backend {
 
     impl Drop for MpvPlayer {
         fn drop(&mut self) {
-            if !self.render.is_null() {
-                unsafe {
-                    ffi::mpv_render_context_set_update_callback(
-                        self.render,
-                        None,
-                        ptr::null_mut(),
-                    );
-                    ffi::mpv_render_context_free(self.render);
-                }
-                self.render = ptr::null_mut();
+            if let Ok(mut state) = self.shared.wake.lock() {
+                state.stop = true;
+            }
+            self.shared.cvar.notify_all();
+            if let Some(handle) = self.render_thread.take() {
+                let _ = handle.join();
             }
             if !self.handle.is_null() {
                 unsafe {
@@ -634,9 +856,7 @@ mod backend {
 
 #[cfg(not(feature = "mpv"))]
 mod backend {
-    use std::sync::Arc;
-
-    use crate::{MpvError, PlayerSnapshot, SubtitleOptions, TrackInfo};
+    use crate::{MpvError, PlayerSnapshot, RenderedFrame, SubtitleOptions, TrackInfo};
 
     pub struct MpvPlayer {
         snapshot: PlayerSnapshot,
@@ -654,6 +874,11 @@ mod backend {
             });
         }
 
+        pub fn set_viewport(&self, _max_w: u32, _max_h: u32) {}
+        pub fn take_frame(&self) -> Option<RenderedFrame> {
+            return None;
+        }
+        pub fn recycle_buffer(&self, _bytes: Vec<u8>) {}
         pub fn load_url(
             &mut self,
             _url: &str,
@@ -664,7 +889,6 @@ mod backend {
             self.snapshot.file_loaded = false;
             return Err(MpvError::Init("built without libmpv feature".to_owned()));
         }
-
         pub fn stop(&mut self) {}
         pub fn set_paused(&mut self, paused: bool) {
             self.snapshot.paused = paused;
@@ -701,13 +925,24 @@ mod backend {
         pub fn poll(&mut self) -> (PlayerSnapshot, bool) {
             return (self.snapshot.clone(), false);
         }
+        pub fn refresh_stats(&mut self) {}
         pub fn refresh_tracks(&mut self) -> Vec<TrackInfo> {
             return Vec::new();
-        }
-        pub fn render_frame(&mut self, _width: u32, _height: u32) -> Option<Arc<Vec<u8>>> {
-            return None;
         }
     }
 }
 
 pub use backend::MpvPlayer;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fit_frame_size_caps_to_native_and_window_even_dims() {
+        assert_eq!(fit_frame_size(1280, 720, 1920, 1080), (1280, 720));
+        assert_eq!(fit_frame_size(3840, 2160, 1280, 720), (1280, 720));
+        assert_eq!(fit_frame_size(1920, 1080, 1920, 1080), (1920, 1080));
+        assert_eq!(fit_frame_size(0, 0, 1280, 720), (1280, 720));
+    }
+}
