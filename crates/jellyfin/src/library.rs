@@ -352,9 +352,31 @@ pub fn movies(
     start: usize,
     limit: usize,
 ) -> Result<LibraryPage, JellyfinError> {
+    return movies_in(session, None, filter, sort, order, start, limit);
+}
+
+/// Fetches a page of movies scoped to `parent_id` when provided.
+pub fn movies_in(
+    session: &Session,
+    parent_id: Option<&str>,
+    filter: MovieFilter,
+    sort: SortField,
+    order: SortOrder,
+    start: usize,
+    limit: usize,
+) -> Result<LibraryPage, JellyfinError> {
     let start_s = start.to_string();
     let limit_s = limit.to_string();
-    let params = library_params("Movie", filter.params(), sort, order, &start_s, &limit_s);
+    let escaped_parent = parent_id.map(auth::escape);
+    let params = library_params(
+        "Movie",
+        escaped_parent.as_deref(),
+        filter.params(),
+        sort,
+        order,
+        &start_s,
+        &limit_s,
+    );
     return query_page(
         session,
         format!("/Users/{}/Items", session.user_id),
@@ -371,9 +393,31 @@ pub fn shows(
     start: usize,
     limit: usize,
 ) -> Result<LibraryPage, JellyfinError> {
+    return shows_in(session, None, filter, sort, order, start, limit);
+}
+
+/// Fetches a page of series (shows) scoped to `parent_id` when provided.
+pub fn shows_in(
+    session: &Session,
+    parent_id: Option<&str>,
+    filter: ShowFilter,
+    sort: SortField,
+    order: SortOrder,
+    start: usize,
+    limit: usize,
+) -> Result<LibraryPage, JellyfinError> {
     let start_s = start.to_string();
     let limit_s = limit.to_string();
-    let params = library_params("Series", filter.params(), sort, order, &start_s, &limit_s);
+    let escaped_parent = parent_id.map(auth::escape);
+    let params = library_params(
+        "Series",
+        escaped_parent.as_deref(),
+        filter.params(),
+        sort,
+        order,
+        &start_s,
+        &limit_s,
+    );
     return query_page(
         session,
         format!("/Users/{}/Items", session.user_id),
@@ -394,6 +438,7 @@ pub fn favorites(
     let limit_s = limit.to_string();
     let params = library_params(
         filter.item_types(),
+        None,
         Some(("Filters", "IsFavorite")),
         sort,
         order,
@@ -409,6 +454,7 @@ pub fn favorites(
 
 fn library_params<'a>(
     item_type: &'static str,
+    parent_id: Option<&'a str>,
     filter: Option<(&'static str, &'static str)>,
     sort: SortField,
     order: SortOrder,
@@ -424,6 +470,9 @@ fn library_params<'a>(
         ("StartIndex", start),
         ("Limit", limit),
     ];
+    if let Some(parent_id) = parent_id {
+        params.push(("ParentId", parent_id));
+    }
     if let Some(pair) = filter {
         params.push(pair);
     }
@@ -714,6 +763,7 @@ mod tests {
     fn movies_query_carries_filter_sort_and_paging() {
         let all = library_params(
             "Movie",
+            None,
             MovieFilter::All.params(),
             SortField::DateAdded,
             SortOrder::Descending,
@@ -726,15 +776,18 @@ mod tests {
         assert!(all.contains(&("StartIndex", "0")));
         assert!(all.contains(&("Limit", "35")));
         assert!(!all.iter().any(|(key, _)| return *key == "Filters"));
+        assert!(!all.iter().any(|(key, _)| return *key == "ParentId"));
 
         let unwatched = library_params(
             "Movie",
+            Some("lib-movies"),
             MovieFilter::Unwatched.params(),
             SortField::Title,
             SortOrder::Ascending,
             "35",
             "35",
         );
+        assert!(unwatched.contains(&("ParentId", "lib-movies")));
         assert!(unwatched.contains(&("Filters", "IsUnplayed")));
         assert!(unwatched.contains(&("SortBy", "SortName")));
         assert!(unwatched.contains(&("SortOrder", "Ascending")));
@@ -742,6 +795,7 @@ mod tests {
 
         let favorites = library_params(
             "Movie",
+            None,
             MovieFilter::Favorites.params(),
             SortField::Year,
             SortOrder::Descending,
@@ -756,6 +810,7 @@ mod tests {
     fn shows_query_carries_filter_sort_and_paging() {
         let continuing = library_params(
             "Series",
+            Some("lib-anime"),
             ShowFilter::Continuing.params(),
             SortField::DateAdded,
             SortOrder::Descending,
@@ -763,11 +818,13 @@ mod tests {
             "35",
         );
         assert!(continuing.contains(&("IncludeItemTypes", "Series")));
+        assert!(continuing.contains(&("ParentId", "lib-anime")));
         assert!(continuing.contains(&("SeriesStatus", "Continuing")));
         assert!(!continuing.iter().any(|(key, _)| return *key == "Filters"));
 
         let unwatched = library_params(
             "Series",
+            None,
             ShowFilter::Unwatched.params(),
             SortField::Title,
             SortOrder::Ascending,
@@ -779,6 +836,7 @@ mod tests {
 
         let favorites = library_params(
             "Series",
+            None,
             ShowFilter::Favorites.params(),
             SortField::Year,
             SortOrder::Descending,
@@ -792,6 +850,7 @@ mod tests {
     fn favorites_query_carries_type_filter_sort_and_paging() {
         let all = library_params(
             FavoriteFilter::All.item_types(),
+            None,
             Some(("Filters", "IsFavorite")),
             SortField::DateAdded,
             SortOrder::Descending,
@@ -803,6 +862,7 @@ mod tests {
 
         let movies = library_params(
             FavoriteFilter::Movies.item_types(),
+            None,
             Some(("Filters", "IsFavorite")),
             SortField::Title,
             SortOrder::Ascending,
@@ -813,6 +873,7 @@ mod tests {
 
         let shows = library_params(
             FavoriteFilter::Shows.item_types(),
+            None,
             Some(("Filters", "IsFavorite")),
             SortField::Year,
             SortOrder::Descending,
@@ -823,6 +884,7 @@ mod tests {
 
         let episodes = library_params(
             FavoriteFilter::Episodes.item_types(),
+            None,
             Some(("Filters", "IsFavorite")),
             SortField::DatePlayed,
             SortOrder::Descending,
