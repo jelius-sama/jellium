@@ -128,6 +128,7 @@ mod backend {
     const OBS_VOLUME: u64 = 5;
     const OBS_MUTE: u64 = 6;
     const OBS_SPEED: u64 = 7;
+    const OBS_EOF_REACHED: u64 = 8;
 
     struct WakeState {
         dirty: bool,
@@ -372,6 +373,7 @@ mod backend {
             observe(OBS_VOLUME, "volume", ffi::MPV_FORMAT_DOUBLE);
             observe(OBS_MUTE, "mute", ffi::MPV_FORMAT_FLAG);
             observe(OBS_SPEED, "speed", ffi::MPV_FORMAT_DOUBLE);
+            observe(OBS_EOF_REACHED, "eof-reached", ffi::MPV_FORMAT_FLAG);
 
             return Ok(Self {
                 handle,
@@ -642,6 +644,15 @@ mod backend {
                                 if prop.format == ffi::MPV_FORMAT_DOUBLE && !prop.data.is_null() =>
                             {
                                 self.snapshot.speed = unsafe { *(prop.data as *const f64) };
+                            }
+                            OBS_EOF_REACHED
+                                if prop.format == ffi::MPV_FORMAT_FLAG && !prop.data.is_null() =>
+                            {
+                                let eof = unsafe { *(prop.data as *const c_int) } != 0;
+                                if eof && self.snapshot.file_loaded && !self.snapshot.eof_reached {
+                                    eof_now = true;
+                                }
+                                self.snapshot.eof_reached = eof;
                             }
                             _ => {}
                         }
