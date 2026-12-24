@@ -184,6 +184,27 @@ impl ShowFilter {
     }
 }
 
+/// Filter tabs shown on the Favorites library screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FavoriteFilter {
+    #[default]
+    All,
+    Movies,
+    Shows,
+    Episodes,
+}
+
+impl FavoriteFilter {
+    fn item_types(self) -> &'static str {
+        return match self {
+            FavoriteFilter::All => "Movie,Series,Episode",
+            FavoriteFilter::Movies => "Movie",
+            FavoriteFilter::Shows => "Series",
+            FavoriteFilter::Episodes => "Episode",
+        };
+    }
+}
+
 /// Sort fields supported by Jellyfin library queries.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SortField {
@@ -280,6 +301,32 @@ pub fn shows(
     let start_s = start.to_string();
     let limit_s = limit.to_string();
     let params = library_params("Series", filter.params(), sort, order, &start_s, &limit_s);
+    return query_page(
+        session,
+        format!("/Users/{}/Items", session.user_id),
+        &params,
+    );
+}
+
+/// Fetches a page of favorite items matching `filter`, ordered by `sort` and `order`.
+pub fn favorites(
+    session: &Session,
+    filter: FavoriteFilter,
+    sort: SortField,
+    order: SortOrder,
+    start: usize,
+    limit: usize,
+) -> Result<LibraryPage, JellyfinError> {
+    let start_s = start.to_string();
+    let limit_s = limit.to_string();
+    let params = library_params(
+        filter.item_types(),
+        Some(("Filters", "IsFavorite")),
+        sort,
+        order,
+        &start_s,
+        &limit_s,
+    );
     return query_page(
         session,
         format!("/Users/{}/Items", session.user_id),
@@ -666,6 +713,51 @@ mod tests {
             "35",
         );
         assert!(favorites.contains(&("Filters", "IsFavorite")));
+    }
+
+    #[test]
+    fn favorites_query_carries_type_filter_sort_and_paging() {
+        let all = library_params(
+            FavoriteFilter::All.item_types(),
+            Some(("Filters", "IsFavorite")),
+            SortField::DateAdded,
+            SortOrder::Descending,
+            "0",
+            "35",
+        );
+        assert!(all.contains(&("IncludeItemTypes", "Movie,Series,Episode")));
+        assert!(all.contains(&("Filters", "IsFavorite")));
+
+        let movies = library_params(
+            FavoriteFilter::Movies.item_types(),
+            Some(("Filters", "IsFavorite")),
+            SortField::Title,
+            SortOrder::Ascending,
+            "0",
+            "35",
+        );
+        assert!(movies.contains(&("IncludeItemTypes", "Movie")));
+
+        let shows = library_params(
+            FavoriteFilter::Shows.item_types(),
+            Some(("Filters", "IsFavorite")),
+            SortField::Year,
+            SortOrder::Descending,
+            "0",
+            "35",
+        );
+        assert!(shows.contains(&("IncludeItemTypes", "Series")));
+
+        let episodes = library_params(
+            FavoriteFilter::Episodes.item_types(),
+            Some(("Filters", "IsFavorite")),
+            SortField::DatePlayed,
+            SortOrder::Descending,
+            "35",
+            "35",
+        );
+        assert!(episodes.contains(&("IncludeItemTypes", "Episode")));
+        assert!(episodes.contains(&("StartIndex", "35")));
     }
 
     #[test]
