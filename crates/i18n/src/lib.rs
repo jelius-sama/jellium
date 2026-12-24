@@ -310,6 +310,19 @@ mod tests {
         assert_eq!(t!("shows-count", count = 64).as_ref(), "64 shows");
         assert_eq!(t!("favorites-count", count = 1).as_ref(), "1 item");
         assert_eq!(t!("favorites-count", count = 18).as_ref(), "18 items");
+        assert_eq!(t!("detail-episodes-count", count = 1).as_ref(), "1 episode");
+        assert_eq!(
+            t!("detail-episodes-count", count = 28).as_ref(),
+            "28 episodes"
+        );
+        assert_eq!(
+            t!("detail-resume-at", position = "1:19:00").as_ref(),
+            "Resume from 1:19:00"
+        );
+        assert_eq!(
+            t!("detail-resume-episode", season = 2, episode = 4).as_ref(),
+            "Resume S2 · E4"
+        );
         assert_eq!(
             t!("library-sort-button", field = "Date added").as_ref(),
             "Sort: Date added"

@@ -56,6 +56,26 @@ account-connected = Connected to { $server }
 account-sign-out = Sign out
 account-welcome = Welcome, { $username }
 
+# Detail screens
+detail-audio = Audio
+detail-cast = Cast
+detail-episodes-count = { $count ->
+    [one] { $count } episode
+   *[other] { $count } episodes
+}
+detail-episodes-empty = No episodes in this season.
+detail-episodes-failed = Episodes could not be loaded.
+detail-load-failed = Details could not be loaded.
+detail-play = Play
+detail-play-episode = Play S{ $season } · E{ $episode }
+detail-play-from-start = Play from start
+detail-resume-at = Resume from { $position }
+detail-resume-episode = Resume S{ $season } · E{ $episode }
+detail-seasons-empty = No seasons found.
+detail-subtitles = Subtitles
+detail-subtitles-off = Off
+detail-watched = Watched
+
 # Favorites screen
 favorites-count = { $count ->
     [one] { $count } item

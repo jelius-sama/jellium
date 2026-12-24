@@ -18,9 +18,10 @@ use views::sidebar::SIDEBAR_WIDTH;
 use crate::config::TARGET_OPACITY;
 use crate::hyprland;
 use jellyfin::{JellyfinError, Session};
-use router::{Destination, Navigation, NavigationEvent};
+use router::{Destination, DetailKind, Navigation, NavigationEvent};
 use ui::ActiveTheme as _;
 use screens::account::{AccountEvent, AccountView};
+use screens::detail::{DetailEvent, DetailView};
 use screens::home::{HomeEvent, HomeView};
 use screens::library::{LibraryEvent, LibraryKind, LibraryScope, LibraryView};
 use screens::login::{LoginEvent, LoginView};
@@ -52,6 +53,7 @@ enum Screen {
     Shows(Entity<LibraryView>),
     Favorites(Entity<LibraryView>),
     Library(Entity<LibraryView>),
+    Detail(Entity<DetailView>),
     Account(Entity<AccountView>),
     Placeholder(Entity<PlaceholderView>),
 }
@@ -67,6 +69,7 @@ impl Screen {
             Screen::Shows(shows) => shows.into(),
             Screen::Favorites(favorites) => favorites.into(),
             Screen::Library(library) => library.into(),
+            Screen::Detail(detail) => detail.into(),
             Screen::Account(account) => account.into(),
             Screen::Placeholder(placeholder) => placeholder.into(),
         }
@@ -243,6 +246,25 @@ impl RootView {
                 }
                 (None, _) => Some(Screen::Login(Self::open_login(cx))),
             },
+            Destination::Detail { id, kind } => match &self.session {
+                Some(session) => {
+                    let keep = match &self.screen {
+                        Screen::Detail(detail) => detail.read(cx).item_id() == id.as_str(),
+                        _ => false,
+                    };
+                    if keep {
+                        None
+                    } else {
+                        Some(Screen::Detail(Self::open_detail(
+                            session,
+                            id.clone(),
+                            *kind,
+                            cx,
+                        )))
+                    }
+                }
+                None => Some(Screen::Login(Self::open_login(cx))),
+            },
             Destination::Account => Some(match &self.session {
                 Some(session) => Screen::Account(Self::open_account(session, cx)),
                 None => Screen::Login(Self::open_login(cx)),
@@ -349,6 +371,18 @@ impl RootView {
         return library;
     }
 
+    /// Builds a movie or show detail screen and subscribes to its dropdown events.
+    fn open_detail(
+        session: &Session,
+        id: String,
+        kind: DetailKind,
+        cx: &mut Context<Self>,
+    ) -> Entity<DetailView> {
+        let detail = cx.new(|cx| return DetailView::new(session.clone(), id, kind, cx));
+        cx.subscribe(&detail, Self::on_detail_event).detach();
+        return detail;
+    }
+
     /// Builds the account page and signs the root up for signing out.
     fn open_account(session: &Session, cx: &mut Context<Self>) -> Entity<AccountView> {
         let account = cx.new(|_| return AccountView::new(session.clone()));
@@ -412,6 +446,7 @@ impl RootView {
                 Screen::Shows(shows) => shows.clone().into(),
                 Screen::Favorites(favorites) => favorites.clone().into(),
                 Screen::Library(library) => library.clone().into(),
+                Screen::Detail(detail) => detail.clone().into(),
                 Screen::Account(account) => account.clone().into(),
                 Screen::Placeholder(placeholder) => placeholder.clone().into(),
             };
@@ -517,6 +552,11 @@ impl RootView {
                     };
                 }
             }
+            Destination::Detail { id, kind } => {
+                if let Some(session) = &self.session {
+                    self.screen = Screen::Detail(Self::open_detail(session, id, kind, cx));
+                }
+            }
             Destination::Account => {
                 if let Some(session) = &self.session {
                     self.screen = Screen::Account(Self::open_account(session, cx));
@@ -600,6 +640,21 @@ impl RootView {
     ) {
         match event {
             LibraryEvent::Dropdown(dropdown) => {
+                this.dropdown = Some(dropdown.clone());
+                cx.subscribe(dropdown, Self::on_dropdown_event).detach();
+                cx.notify();
+            }
+        }
+    }
+
+    fn on_detail_event(
+        this: &mut Self,
+        _detail: Entity<DetailView>,
+        event: &DetailEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            DetailEvent::Dropdown(dropdown) => {
                 this.dropdown = Some(dropdown.clone());
                 cx.subscribe(dropdown, Self::on_dropdown_event).detach();
                 cx.notify();
@@ -802,6 +857,12 @@ impl Render for RootView {
                 }
                 Screen::Library(library) => {
                     let handle = library.read(cx).focus_handle(cx);
+                    window.defer(cx, move |window, cx| {
+                        window.focus(&handle, cx);
+                    });
+                }
+                Screen::Detail(detail) => {
+                    let handle = detail.read(cx).focus_handle(cx);
                     window.defer(cx, move |window, cx| {
                         window.focus(&handle, cx);
                     });

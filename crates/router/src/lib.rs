@@ -13,6 +13,13 @@ use gpui::{
     App, AppContext as _, Context, Div, Entity, EventEmitter, Global, Stateful, prelude::*,
 };
 
+/// Which kind of item a [`Destination::Detail`] route displays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetailKind {
+    Movie,
+    Series,
+}
+
 /// Where the app can be. The map grows as the views do: the sign-in, the home page, the
 /// walking lists and libraries of the sidebar, the settings, and the account the sidebar's
 /// foot opens.
@@ -35,8 +42,11 @@ pub enum Destination {
     Account,
     /// The page playback would open an item in, stood in for until the player exists.
     Watch,
-    /// The page an item's details would stand on, stood in for until the detail views exist.
-    Detail,
+    /// Movie or series detail screen, addressed directly so Back/Forward keep the item.
+    Detail {
+        id: String,
+        kind: DetailKind,
+    },
 }
 
 /// Which way the trail walked to reach a page: pushing a new one on, returning to one the

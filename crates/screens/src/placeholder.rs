@@ -44,7 +44,7 @@ impl PlaceholderView {
             Destination::Settings => lookup("nav-settings", None),
             Destination::Account => lookup("nav-account", None),
             Destination::Watch => lookup("nav-watch", None),
-            Destination::Detail => lookup("nav-detail", None),
+            Destination::Detail { .. } => lookup("nav-detail", None),
         };
     }
 }

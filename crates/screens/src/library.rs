@@ -522,7 +522,14 @@ impl LibraryView {
     ) -> Entity<CardView> {
         let to = match item.kind {
             jellyfin::Kind::Episode => Destination::Watch,
-            _ => Destination::Detail,
+            jellyfin::Kind::Series => Destination::Detail {
+                id: item.id.clone(),
+                kind: router::DetailKind::Series,
+            },
+            _ => Destination::Detail {
+                id: item.id.clone(),
+                kind: router::DetailKind::Movie,
+            },
         };
         let card = cx.new(|_| {
             let card = cards::card(session, item, false, to);

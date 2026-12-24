@@ -154,7 +154,20 @@ impl HomeView {
                 this.recent_cards = recent
                     .iter()
                     .map(|item| {
-                        return Self::open_card(session, item, false, Destination::Detail, cx);
+                        let kind = match item.kind {
+                            jellyfin::Kind::Series => router::DetailKind::Series,
+                            _ => router::DetailKind::Movie,
+                        };
+                        return Self::open_card(
+                            session,
+                            item,
+                            false,
+                            Destination::Detail {
+                                id: item.id.clone(),
+                                kind,
+                            },
+                            cx,
+                        );
                     })
                     .collect();
                 this.sample_tint(cx);
