@@ -37,7 +37,10 @@ const TICK_INTERVAL: Duration = Duration::from_millis(16);
 const STATS_INTERVAL: Duration = Duration::from_secs(1);
 const SEEK_DRAG_INTERVAL: Duration = Duration::from_millis(50);
 const UP_NEXT_LEAD: Duration = Duration::from_secs(30);
+const UP_NEXT_MIN_DURATION: f64 = 180.0;
 const UP_NEXT_COUNTDOWN_SECS: f64 = 10.0;
+const MAX_OVERVIEW_CHARS: usize = 220;
+const MAX_OVERVIEW_LINES: usize = 3;
 const OSD_LIFETIME: Duration = Duration::from_millis(1600);
 const UNDO_LIFETIME: Duration = Duration::from_secs(5);
 const QUEUE_WIDTH: f32 = 340.0;
@@ -712,6 +715,7 @@ impl PlayerView {
     }
 
     fn emit_exit(&mut self, cx: &mut Context<Self>) {
+        cx.show_cursor();
         if let Some(old) = self.frame.take() {
             cx.drop_image(old, None);
         }
@@ -855,8 +859,9 @@ impl PlayerView {
         // Handle intro/outro segment skipping.
         self.handle_segments(now, cx);
 
-        // Handle Up Next countdown when near end of item; freezes while paused!
-        if self.duration > 0.0 {
+        // Handle Up Next countdown when near end of item; freezes while paused.
+        // Skip the card for short videos (< 3 min) and just advance cleanly on EOF.
+        if self.duration >= UP_NEXT_MIN_DURATION {
             let remaining = self.duration - self.position;
             let in_outro = self
                 .active_skip_segment()
@@ -878,6 +883,9 @@ impl PlayerView {
                 self.up_next_remaining = Some(UP_NEXT_COUNTDOWN_SECS);
                 dirty = true;
             }
+        } else if self.up_next_remaining.is_some() {
+            self.up_next_remaining = None;
+            dirty = true;
         }
         if !self.paused
             && let Some(rem) = self.up_next_remaining.as_mut()
@@ -904,7 +912,7 @@ impl PlayerView {
             return;
         }
 
-        // Auto-hide controls after 3 seconds of idle while playing (and no drag/popover/queue).
+        // Auto-hide controls and cursor after 3 seconds of idle while playing.
         if self.controls_visible
             && !self.paused
             && !self.dragging_seek
@@ -915,7 +923,16 @@ impl PlayerView {
         {
             self.controls_visible = false;
             self.hover_fraction = None;
+            cx.hide_cursor();
             dirty = true;
+        } else if self.controls_visible
+            || self.paused
+            || self.dragging_seek
+            || self.dragging_volume
+            || self.popover != Popover::None
+            || self.queue_open
+        {
+            cx.show_cursor();
         }
 
         // Expire transient OSDs.
@@ -2757,7 +2774,11 @@ impl PlayerView {
 
     fn pause_veil(&self, item: &Item, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let (title, subtitle) = Self::title_parts(item);
-        let overview = self.info.as_ref().and_then(|i| return i.overview.clone());
+        let overview = self
+            .info
+            .as_ref()
+            .and_then(|i| return i.overview.clone())
+            .filter(|text| return should_show_overview(text));
         return div()
             .absolute()
             .inset_0()
@@ -3073,6 +3094,7 @@ impl Render for PlayerView {
                     }
                 }
                 if was_hidden {
+                    cx.show_cursor();
                     cx.notify();
                 }
             }))
@@ -3459,4 +3481,27 @@ fn format_speed(speed: f64) -> String {
         return format!("{:.1}×", speed);
     }
     return format!("{speed:.2}×");
+}
+
+fn should_show_overview(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    return trimmed.chars().count() <= MAX_OVERVIEW_CHARS
+        && trimmed.lines().count() <= MAX_OVERVIEW_LINES;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overview_filter_hides_long_or_multiline_descriptions() {
+        assert!(!should_show_overview(""));
+        assert!(should_show_overview("A short episode summary."));
+        assert!(!should_show_overview("line 1\nline 2\nline 3\nline 4"));
+        let long = "a".repeat(MAX_OVERVIEW_CHARS + 1);
+        assert!(!should_show_overview(&long));
+    }
 }
