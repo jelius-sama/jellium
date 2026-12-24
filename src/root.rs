@@ -23,6 +23,7 @@ use ui::ActiveTheme as _;
 use screens::account::{AccountEvent, AccountView};
 use screens::home::{HomeEvent, HomeView};
 use screens::login::{LoginEvent, LoginView};
+use screens::movies::{MoviesEvent, MoviesView};
 use screens::placeholder::PlaceholderView;
 use screens::splash::SplashView;
 use views::chrome::toasts::ToastStack;
@@ -47,6 +48,7 @@ enum Screen {
     Splash(Entity<SplashView>),
     Login(Entity<LoginView>),
     Home(Entity<HomeView>),
+    Movies(Entity<MoviesView>),
     Account(Entity<AccountView>),
     Placeholder(Entity<PlaceholderView>),
 }
@@ -58,6 +60,7 @@ impl Screen {
             Screen::Splash(splash) => splash.into(),
             Screen::Login(login) => login.into(),
             Screen::Home(home) => home.into(),
+            Screen::Movies(movies) => movies.into(),
             Screen::Account(account) => account.into(),
             Screen::Placeholder(placeholder) => placeholder.into(),
         }
@@ -162,10 +165,15 @@ impl RootView {
         let incoming = match destination {
             Destination::Login if matches!(self.screen, Screen::Login(_)) => None,
             Destination::Home if matches!(self.screen, Screen::Home(_)) => None,
+            Destination::Movies if matches!(self.screen, Screen::Movies(_)) => None,
             Destination::Account if matches!(self.screen, Screen::Account(_)) => None,
             Destination::Login => Some(Screen::Login(Self::open_login(cx))),
             Destination::Home => Some(match &self.session {
                 Some(session) => Screen::Home(Self::open_home(session, cx)),
+                None => Screen::Login(Self::open_login(cx)),
+            }),
+            Destination::Movies => Some(match &self.session {
+                Some(session) => Screen::Movies(Self::open_movies(session, cx)),
                 None => Screen::Login(Self::open_login(cx)),
             }),
             Destination::Account => Some(match &self.session {
@@ -251,6 +259,13 @@ impl RootView {
         return home;
     }
 
+    /// Builds the movies library page and subscribes to its dropdown events.
+    fn open_movies(session: &Session, cx: &mut Context<Self>) -> Entity<MoviesView> {
+        let movies = cx.new(|cx| return MoviesView::new(session.clone(), cx));
+        cx.subscribe(&movies, Self::on_movies_event).detach();
+        return movies;
+    }
+
     /// Builds the account page and signs the root up for signing out.
     fn open_account(session: &Session, cx: &mut Context<Self>) -> Entity<AccountView> {
         let account = cx.new(|_| return AccountView::new(session.clone()));
@@ -310,6 +325,7 @@ impl RootView {
                 Screen::Splash(splash) => splash.clone().into(),
                 Screen::Login(login) => login.clone().into(),
                 Screen::Home(home) => home.clone().into(),
+                Screen::Movies(movies) => movies.clone().into(),
                 Screen::Account(account) => account.clone().into(),
                 Screen::Placeholder(placeholder) => placeholder.clone().into(),
             };
@@ -373,6 +389,11 @@ impl RootView {
             Destination::Home => {
                 if let Some(session) = &self.session {
                     self.screen = Screen::Home(Self::open_home(session, cx));
+                }
+            }
+            Destination::Movies => {
+                if let Some(session) = &self.session {
+                    self.screen = Screen::Movies(Self::open_movies(session, cx));
                 }
             }
             Destination::Account => {
@@ -443,6 +464,21 @@ impl RootView {
     ) {
         match event {
             HomeEvent::Dropdown(dropdown) => {
+                this.dropdown = Some(dropdown.clone());
+                cx.subscribe(dropdown, Self::on_dropdown_event).detach();
+                cx.notify();
+            }
+        }
+    }
+
+    fn on_movies_event(
+        this: &mut Self,
+        _movies: Entity<MoviesView>,
+        event: &MoviesEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            MoviesEvent::Dropdown(dropdown) => {
                 this.dropdown = Some(dropdown.clone());
                 cx.subscribe(dropdown, Self::on_dropdown_event).detach();
                 cx.notify();
@@ -618,11 +654,20 @@ impl Render for RootView {
         // restore focus once the dropdown is gone
         if self.refocus_screen && self.dropdown.is_none() {
             self.refocus_screen = false;
-            if let Screen::Home(home) = &self.screen {
-                let handle = home.read(cx).focus_handle(cx);
-                window.defer(cx, move |window, cx| {
-                    window.focus(&handle, cx);
-                });
+            match &self.screen {
+                Screen::Home(home) => {
+                    let handle = home.read(cx).focus_handle(cx);
+                    window.defer(cx, move |window, cx| {
+                        window.focus(&handle, cx);
+                    });
+                }
+                Screen::Movies(movies) => {
+                    let handle = movies.read(cx).focus_handle(cx);
+                    window.defer(cx, move |window, cx| {
+                        window.focus(&handle, cx);
+                    });
+                }
+                _ => {}
             }
         }
 

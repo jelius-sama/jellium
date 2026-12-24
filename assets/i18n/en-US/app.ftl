@@ -78,6 +78,37 @@ login-username = Username
 login-username-placeholder = username
 login-username-required = Enter a username
 
+# Movies screen
+movies-count = { $count ->
+    [one] { $count } title
+   *[other] { $count } titles
+}
+movies-empty = No movies found.
+movies-empty-favorites = No favorite movies yet.
+movies-empty-unwatched = All movies are watched.
+movies-filter-all = All
+movies-filter-favorites = Favorites
+movies-filter-unwatched = Unwatched
+movies-load-failed = Movies could not be loaded.
+movies-load-more-failed = Failed to load more movies
+movies-retry = Try again
+movies-sort-ascending = Oldest first
+movies-sort-button = Sort: { $field }
+movies-sort-date-added = Date added
+movies-sort-date-played = Date watched
+movies-sort-descending = Newest first
+movies-sort-highest = Highest first
+movies-sort-longest = Longest first
+movies-sort-lowest = Lowest first
+movies-sort-rating = Rating
+movies-sort-runtime = Runtime
+movies-sort-shortest = Shortest first
+movies-sort-title = Title
+movies-sort-title-asc = A–Z
+movies-sort-title-desc = Z–A
+movies-sort-year = Year
+movies-title = Movies
+
 # Placeholder screen
 placeholder-body = This page is a stand-in until its view is built.
 
