@@ -22,7 +22,7 @@ use router::{Destination, Navigation, NavigationEvent};
 use ui::ActiveTheme as _;
 use screens::account::{AccountEvent, AccountView};
 use screens::home::{HomeEvent, HomeView};
-use screens::library::{LibraryEvent, LibraryKind, LibraryView};
+use screens::library::{LibraryEvent, LibraryKind, LibraryScope, LibraryView};
 use screens::login::{LoginEvent, LoginView};
 use screens::placeholder::PlaceholderView;
 use screens::splash::SplashView;
@@ -51,6 +51,7 @@ enum Screen {
     Movies(Entity<LibraryView>),
     Shows(Entity<LibraryView>),
     Favorites(Entity<LibraryView>),
+    Library(Entity<LibraryView>),
     Account(Entity<AccountView>),
     Placeholder(Entity<PlaceholderView>),
 }
@@ -65,10 +66,19 @@ impl Screen {
             Screen::Movies(movies) => movies.into(),
             Screen::Shows(shows) => shows.into(),
             Screen::Favorites(favorites) => favorites.into(),
+            Screen::Library(library) => library.into(),
             Screen::Account(account) => account.into(),
             Screen::Placeholder(placeholder) => placeholder.into(),
         }
     }
+}
+
+fn media_kind(collection_type: Option<&str>) -> Option<LibraryKind> {
+    return match collection_type {
+        Some("movies") => Some(LibraryKind::Movies),
+        Some("tvshows") => Some(LibraryKind::Shows),
+        _ => None,
+    };
 }
 
 /// One run of a page swap: the page leaving, which way the walk reads between them, and the
@@ -196,6 +206,43 @@ impl RootView {
                 }
                 None => Screen::Login(Self::open_login(cx)),
             }),
+            Destination::Library {
+                id,
+                name,
+                collection_type,
+            } => match (&self.session, media_kind(collection_type.as_deref())) {
+                (Some(session), Some(kind)) => {
+                    let keep = match &self.screen {
+                        Screen::Library(library) => library.read(cx).scope_id() == Some(id.as_str()),
+                        _ => false,
+                    };
+                    if keep {
+                        None
+                    } else {
+                        let scope = LibraryScope {
+                            id: id.clone(),
+                            name: name.clone(),
+                        };
+                        Some(Screen::Library(Self::open_scoped_library(
+                            kind, scope, session, cx,
+                        )))
+                    }
+                }
+                (Some(_), None) => {
+                    let keep = match &self.screen {
+                        Screen::Placeholder(placeholder) => {
+                            placeholder.read(cx).destination() == destination
+                        }
+                        _ => false,
+                    };
+                    if keep {
+                        None
+                    } else {
+                        Some(Screen::Placeholder(Self::open_placeholder(destination, cx)))
+                    }
+                }
+                (None, _) => Some(Screen::Login(Self::open_login(cx))),
+            },
             Destination::Account => Some(match &self.session {
                 Some(session) => Screen::Account(Self::open_account(session, cx)),
                 None => Screen::Login(Self::open_login(cx)),
@@ -279,13 +326,25 @@ impl RootView {
         return home;
     }
 
-    /// Builds a library grid screen (Movies or Shows) and subscribes to its dropdown events.
+    /// Builds a library grid screen (Movies, Shows, or Favorites) and subscribes to its dropdown events.
     fn open_library(
         kind: LibraryKind,
         session: &Session,
         cx: &mut Context<Self>,
     ) -> Entity<LibraryView> {
         let library = cx.new(|cx| return LibraryView::new(kind, session.clone(), cx));
+        cx.subscribe(&library, Self::on_library_event).detach();
+        return library;
+    }
+
+    /// Builds a library grid screen scoped to a specific server media library.
+    fn open_scoped_library(
+        kind: LibraryKind,
+        scope: LibraryScope,
+        session: &Session,
+        cx: &mut Context<Self>,
+    ) -> Entity<LibraryView> {
+        let library = cx.new(|cx| return LibraryView::new_scoped(kind, scope, session.clone(), cx));
         cx.subscribe(&library, Self::on_library_event).detach();
         return library;
     }
@@ -352,6 +411,7 @@ impl RootView {
                 Screen::Movies(movies) => movies.clone().into(),
                 Screen::Shows(shows) => shows.clone().into(),
                 Screen::Favorites(favorites) => favorites.clone().into(),
+                Screen::Library(library) => library.clone().into(),
                 Screen::Account(account) => account.clone().into(),
                 Screen::Placeholder(placeholder) => placeholder.clone().into(),
             };
@@ -433,6 +493,28 @@ impl RootView {
                 if let Some(session) = &self.session {
                     self.screen =
                         Screen::Favorites(Self::open_library(LibraryKind::Favorites, session, cx));
+                }
+            }
+            Destination::Library {
+                id,
+                name,
+                collection_type,
+            } => {
+                if let Some(session) = &self.session {
+                    self.screen = match media_kind(collection_type.as_deref()) {
+                        Some(kind) => {
+                            let scope = LibraryScope { id, name };
+                            Screen::Library(Self::open_scoped_library(kind, scope, session, cx))
+                        }
+                        None => Screen::Placeholder(Self::open_placeholder(
+                            &Destination::Library {
+                                id,
+                                name,
+                                collection_type,
+                            },
+                            cx,
+                        )),
+                    };
                 }
             }
             Destination::Account => {
@@ -714,6 +796,12 @@ impl Render for RootView {
                 }
                 Screen::Favorites(favorites) => {
                     let handle = favorites.read(cx).focus_handle(cx);
+                    window.defer(cx, move |window, cx| {
+                        window.focus(&handle, cx);
+                    });
+                }
+                Screen::Library(library) => {
+                    let handle = library.read(cx).focus_handle(cx);
                     window.defer(cx, move |window, cx| {
                         window.focus(&handle, cx);
                     });

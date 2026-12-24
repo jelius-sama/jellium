@@ -162,6 +162,7 @@ impl SidebarView {
         let destination = Destination::Library {
             id: library.id.clone(),
             name: library.name.clone(),
+            collection_type: library.collection_type.clone(),
         };
         let on = *current == destination;
         let icon = Self::library_icon(library.collection_type.as_deref());

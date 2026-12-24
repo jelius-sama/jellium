@@ -43,6 +43,13 @@ const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
 const PAGE_SIZE: usize = 35;
 const LOAD_MORE_MARGIN: f32 = 450.0;
 
+/// Scopes a [`LibraryView`] to a specific server media library (by `ParentId`).
+#[derive(Clone, Debug)]
+pub struct LibraryScope {
+    pub id: String,
+    pub name: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LibraryKind {
     Movies,
@@ -194,41 +201,66 @@ enum LibraryFilter {
     Episodes,
 }
 
-fn fetch_page(
+struct PageQuery<'a> {
     kind: LibraryKind,
-    session: &Session,
+    parent_id: Option<&'a str>,
     filter: LibraryFilter,
     sort: SortField,
     order: SortOrder,
     start: usize,
     limit: usize,
-) -> Result<LibraryPage, JellyfinError> {
-    return match kind {
+}
+
+fn fetch_page(session: &Session, query: PageQuery<'_>) -> Result<LibraryPage, JellyfinError> {
+    return match query.kind {
         LibraryKind::Movies => {
-            let movie_filter = match filter {
+            let movie_filter = match query.filter {
                 LibraryFilter::Unwatched => MovieFilter::Unwatched,
                 LibraryFilter::Favorites => MovieFilter::Favorites,
                 _ => MovieFilter::All,
             };
-            jellyfin::movies(session, movie_filter, sort, order, start, limit)
+            jellyfin::movies_in(
+                session,
+                query.parent_id,
+                movie_filter,
+                query.sort,
+                query.order,
+                query.start,
+                query.limit,
+            )
         }
         LibraryKind::Shows => {
-            let show_filter = match filter {
+            let show_filter = match query.filter {
                 LibraryFilter::Continuing => ShowFilter::Continuing,
                 LibraryFilter::Unwatched => ShowFilter::Unwatched,
                 LibraryFilter::Favorites => ShowFilter::Favorites,
                 _ => ShowFilter::All,
             };
-            jellyfin::shows(session, show_filter, sort, order, start, limit)
+            jellyfin::shows_in(
+                session,
+                query.parent_id,
+                show_filter,
+                query.sort,
+                query.order,
+                query.start,
+                query.limit,
+            )
         }
         LibraryKind::Favorites => {
-            let favorite_filter = match filter {
+            let favorite_filter = match query.filter {
                 LibraryFilter::Movies => FavoriteFilter::Movies,
                 LibraryFilter::Shows => FavoriteFilter::Shows,
                 LibraryFilter::Episodes => FavoriteFilter::Episodes,
                 _ => FavoriteFilter::All,
             };
-            jellyfin::favorites(session, favorite_filter, sort, order, start, limit)
+            jellyfin::favorites(
+                session,
+                favorite_filter,
+                query.sort,
+                query.order,
+                query.start,
+                query.limit,
+            )
         }
     };
 }
@@ -247,6 +279,7 @@ enum Load {
 
 pub struct LibraryView {
     kind: LibraryKind,
+    scope: Option<LibraryScope>,
     session: Session,
     filter: LibraryFilter,
     sort: SortField,
@@ -278,10 +311,33 @@ impl Focusable for LibraryView {
 
 impl LibraryView {
     pub fn new(kind: LibraryKind, session: Session, cx: &mut Context<Self>) -> Self {
+        return Self::build(kind, None, session, cx);
+    }
+
+    pub fn new_scoped(
+        kind: LibraryKind,
+        scope: LibraryScope,
+        session: Session,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        return Self::build(kind, Some(scope), session, cx);
+    }
+
+    pub fn scope_id(&self) -> Option<&str> {
+        return self.scope.as_ref().map(|scope| return scope.id.as_str());
+    }
+
+    fn build(
+        kind: LibraryKind,
+        scope: Option<LibraryScope>,
+        session: Session,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let me = cx.entity_id();
         let scrollbar = cx.new(move |_| Scrollbar::new(ScrollHandle::new()).watching(me));
         let mut this = Self {
             kind,
+            scope,
             session,
             filter: LibraryFilter::default(),
             sort: SortField::default(),
@@ -328,6 +384,7 @@ impl LibraryView {
             .set_offset(point(px(0.0), px(0.0)));
 
         let kind = self.kind;
+        let parent_id = self.scope.as_ref().map(|scope| return scope.id.clone());
         let session = self.session.clone();
         let filter = self.filter;
         let sort = self.sort;
@@ -336,7 +393,18 @@ impl LibraryView {
             let read = cx
                 .background_executor()
                 .spawn(async move {
-                    return fetch_page(kind, &session, filter, sort, order, 0, PAGE_SIZE);
+                    return fetch_page(
+                        &session,
+                        PageQuery {
+                            kind,
+                            parent_id: parent_id.as_deref(),
+                            filter,
+                            sort,
+                            order,
+                            start: 0,
+                            limit: PAGE_SIZE,
+                        },
+                    );
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -380,6 +448,7 @@ impl LibraryView {
         let generation = self.load_gen;
         let start = self.items.len();
         let kind = self.kind;
+        let parent_id = self.scope.as_ref().map(|scope| return scope.id.clone());
         let session = self.session.clone();
         let filter = self.filter;
         let sort = self.sort;
@@ -388,7 +457,18 @@ impl LibraryView {
             let read = cx
                 .background_executor()
                 .spawn(async move {
-                    return fetch_page(kind, &session, filter, sort, order, start, PAGE_SIZE);
+                    return fetch_page(
+                        &session,
+                        PageQuery {
+                            kind,
+                            parent_id: parent_id.as_deref(),
+                            filter,
+                            sort,
+                            order,
+                            start,
+                            limit: PAGE_SIZE,
+                        },
+                    );
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -1020,6 +1100,10 @@ impl LibraryView {
             Load::Ready => Some(self.kind.count_label(self.total)),
             _ => None,
         };
+        let title = match &self.scope {
+            Some(scope) => SharedString::from(scope.name.clone()),
+            None => self.kind.title(),
+        };
         return div()
             .flex()
             .flex_col()
@@ -1030,7 +1114,7 @@ impl LibraryView {
                     .items_baseline()
                     .gap(px(TITLE_GAP))
                     .child(
-                        Label::new(self.kind.title())
+                        Label::new(title)
                             .heading(self.kind.title_id(), 1)
                             .text_size(theme.text(Text::Display))
                             .font_weight(FontWeight::BOLD),
