@@ -324,6 +324,17 @@ mod tests {
             "Resume S2 · E4"
         );
         assert_eq!(
+            t!(
+                "recents-episode-subtitle",
+                season = 2,
+                episode = 4,
+                title = "The Tide Table"
+            )
+            .as_ref(),
+            "S2 · E4 · The Tide Table"
+        );
+        assert_eq!(t!("recents-movie-year", year = 2024).as_ref(), "Movie · 2024");
+        assert_eq!(
             t!("library-sort-button", field = "Date added").as_ref(),
             "Sort: Date added"
         );

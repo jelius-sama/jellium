@@ -26,6 +26,7 @@ use screens::home::{HomeEvent, HomeView};
 use screens::library::{LibraryEvent, LibraryKind, LibraryScope, LibraryView};
 use screens::login::{LoginEvent, LoginView};
 use screens::placeholder::PlaceholderView;
+use screens::recents::{RecentsEvent, RecentsView};
 use screens::splash::SplashView;
 use views::chrome::toasts::ToastStack;
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH, TopBarEvent, TopBarView, search_scope};
@@ -52,6 +53,7 @@ enum Screen {
     Movies(Entity<LibraryView>),
     Shows(Entity<LibraryView>),
     Favorites(Entity<LibraryView>),
+    Recents(Entity<RecentsView>),
     Library(Entity<LibraryView>),
     Detail(Entity<DetailView>),
     Account(Entity<AccountView>),
@@ -68,6 +70,7 @@ impl Screen {
             Screen::Movies(movies) => movies.into(),
             Screen::Shows(shows) => shows.into(),
             Screen::Favorites(favorites) => favorites.into(),
+            Screen::Recents(recents) => recents.into(),
             Screen::Library(library) => library.into(),
             Screen::Detail(detail) => detail.into(),
             Screen::Account(account) => account.into(),
@@ -185,6 +188,7 @@ impl RootView {
             Destination::Movies if matches!(self.screen, Screen::Movies(_)) => None,
             Destination::Shows if matches!(self.screen, Screen::Shows(_)) => None,
             Destination::Favorites if matches!(self.screen, Screen::Favorites(_)) => None,
+            Destination::Recents if matches!(self.screen, Screen::Recents(_)) => None,
             Destination::Account if matches!(self.screen, Screen::Account(_)) => None,
             Destination::Login => Some(Screen::Login(Self::open_login(cx))),
             Destination::Home => Some(match &self.session {
@@ -207,6 +211,10 @@ impl RootView {
                 Some(session) => {
                     Screen::Favorites(Self::open_library(LibraryKind::Favorites, session, cx))
                 }
+                None => Screen::Login(Self::open_login(cx)),
+            }),
+            Destination::Recents => Some(match &self.session {
+                Some(session) => Screen::Recents(Self::open_recents(session, cx)),
                 None => Screen::Login(Self::open_login(cx)),
             }),
             Destination::Library {
@@ -371,6 +379,13 @@ impl RootView {
         return library;
     }
 
+    /// Builds the recents screen and subscribes to its dropdown events.
+    fn open_recents(session: &Session, cx: &mut Context<Self>) -> Entity<RecentsView> {
+        let recents = cx.new(|cx| return RecentsView::new(session.clone(), cx));
+        cx.subscribe(&recents, Self::on_recents_event).detach();
+        return recents;
+    }
+
     /// Builds a movie or show detail screen and subscribes to its dropdown events.
     fn open_detail(
         session: &Session,
@@ -445,6 +460,7 @@ impl RootView {
                 Screen::Movies(movies) => movies.clone().into(),
                 Screen::Shows(shows) => shows.clone().into(),
                 Screen::Favorites(favorites) => favorites.clone().into(),
+                Screen::Recents(recents) => recents.clone().into(),
                 Screen::Library(library) => library.clone().into(),
                 Screen::Detail(detail) => detail.clone().into(),
                 Screen::Account(account) => account.clone().into(),
@@ -528,6 +544,11 @@ impl RootView {
                 if let Some(session) = &self.session {
                     self.screen =
                         Screen::Favorites(Self::open_library(LibraryKind::Favorites, session, cx));
+                }
+            }
+            Destination::Recents => {
+                if let Some(session) = &self.session {
+                    self.screen = Screen::Recents(Self::open_recents(session, cx));
                 }
             }
             Destination::Library {
@@ -640,6 +661,21 @@ impl RootView {
     ) {
         match event {
             LibraryEvent::Dropdown(dropdown) => {
+                this.dropdown = Some(dropdown.clone());
+                cx.subscribe(dropdown, Self::on_dropdown_event).detach();
+                cx.notify();
+            }
+        }
+    }
+
+    fn on_recents_event(
+        this: &mut Self,
+        _recents: Entity<RecentsView>,
+        event: &RecentsEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            RecentsEvent::Dropdown(dropdown) => {
                 this.dropdown = Some(dropdown.clone());
                 cx.subscribe(dropdown, Self::on_dropdown_event).detach();
                 cx.notify();
@@ -851,6 +887,12 @@ impl Render for RootView {
                 }
                 Screen::Favorites(favorites) => {
                     let handle = favorites.read(cx).focus_handle(cx);
+                    window.defer(cx, move |window, cx| {
+                        window.focus(&handle, cx);
+                    });
+                }
+                Screen::Recents(recents) => {
+                    let handle = recents.read(cx).focus_handle(cx);
                     window.defer(cx, move |window, cx| {
                         window.focus(&handle, cx);
                     });

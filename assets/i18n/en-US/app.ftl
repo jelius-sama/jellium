@@ -169,6 +169,20 @@ shows-title = Shows
 # Placeholder screen
 placeholder-body = This page is a stand-in until its view is built.
 
+# Recents screen
+recents-earlier = Earlier
+recents-empty = Nothing watched or started yet.
+recents-episode-subtitle = S{ $season } · E{ $episode } · { $title }
+recents-load-failed = Recents could not be loaded.
+recents-load-more-failed = Failed to load more recents
+recents-movie = Movie
+recents-movie-year = Movie · { $year }
+recents-subtitle = Watched and started
+recents-title = Recents
+recents-today = Today
+recents-watched = Watched ✓
+recents-yesterday = Yesterday
+
 # Action toasts
 toast-collection-add-failed = Failed to add item to collection
 toast-collection-added = Added to { $name }
