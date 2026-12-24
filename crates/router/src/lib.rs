@@ -135,6 +135,21 @@ impl Navigation {
         self.arrive(destination, Direction::InPlace, cx);
     }
 
+    /// Leaves the current destination (such as the player), removing it and any forward
+    /// entries from history so Forward cannot reopen it.
+    pub fn exit_discard(&mut self, cx: &mut Context<Self>) {
+        if self.at > 0 {
+            self.trail.truncate(self.at);
+            self.at = self.trail.len() - 1;
+            let destination = self.trail[self.at].clone();
+            self.arrive(destination, Direction::Back, cx);
+        } else {
+            self.trail = vec![Destination::Home];
+            self.at = 0;
+            self.arrive(Destination::Home, Direction::Back, cx);
+        }
+    }
+
     fn arrive(&mut self, destination: Destination, direction: Direction, cx: &mut Context<Self>) {
         cx.emit(NavigationEvent::Moved {
             destination,
@@ -176,6 +191,12 @@ pub fn back(cx: &mut App) {
 
 pub fn forward(cx: &mut App) {
     trail(cx).update(cx, |navigation, cx| navigation.forward(cx));
+}
+
+/// Leaves the current route and discards it (along with any forward history), so pressing
+/// Forward cannot reopen a screen whose transient state has been destroyed.
+pub fn exit_discard(cx: &mut App) {
+    trail(cx).update(cx, |navigation, cx| navigation.exit_discard(cx));
 }
 
 /// Makes any stateful div a link to a destination. The role alone makes the link a node; its
