@@ -11,4 +11,5 @@ pub mod home;
 pub mod library;
 pub mod login;
 pub mod placeholder;
+pub mod recents;
 pub mod splash;

@@ -344,6 +344,7 @@ mod tests {
             children: 7,
             cover: None,
             entry: None,
+            last_played: None,
         };
         let playlist = playlist_of(item).expect("a collection stands");
         assert_eq!(playlist.id, "pl1");

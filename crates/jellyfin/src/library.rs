@@ -54,6 +54,8 @@ pub struct Item {
     /// The id of the item's entry inside a playlist, when read as a playlist's entry: Jellyfin
     /// names the entry apart from the item it holds, and removal asks by the entry.
     pub entry: Option<String>,
+    /// ISO-8601 timestamp when the user last played the item, when reported by Jellyfin.
+    pub last_played: Option<String>,
 }
 
 impl Item {
@@ -105,6 +107,35 @@ pub fn resume(session: &Session, limit: usize) -> Result<Vec<Item>, JellyfinErro
             ("Limit", limit.as_str()),
         ],
     );
+}
+
+/// Fetches a page of played movies and episodes ordered by last played date, newest first.
+pub fn played_history(
+    session: &Session,
+    start: usize,
+    limit: usize,
+) -> Result<LibraryPage, JellyfinError> {
+    let start_s = start.to_string();
+    let limit_s = limit.to_string();
+    let params = played_history_params(&start_s, &limit_s);
+    return query_page(
+        session,
+        format!("/Users/{}/Items", session.user_id),
+        &params,
+    );
+}
+
+fn played_history_params<'a>(start: &'a str, limit: &'a str) -> Vec<(&'static str, &'a str)> {
+    return vec![
+        ("Recursive", "true"),
+        ("IncludeItemTypes", "Movie,Episode"),
+        ("Filters", "IsPlayed"),
+        ("SortBy", "DatePlayed,SortName"),
+        ("SortOrder", "Descending"),
+        ("Fields", "Genres"),
+        ("StartIndex", start),
+        ("Limit", limit),
+    ];
 }
 
 /// The newest items the library carries, movies and series together, newest first: the row
@@ -593,6 +624,7 @@ pub(crate) struct WireUserData {
     pub(crate) played: bool,
     pub(crate) playback_position_ticks: u64,
     pub(crate) is_favorite: bool,
+    pub(crate) last_played_date: Option<String>,
 }
 
 impl WireItem {
@@ -652,6 +684,10 @@ impl WireItem {
             entry: item
                 .playlist_item_id
                 .filter(|entry| !entry.is_empty()),
+            last_played: item
+                .user_data
+                .and_then(|data| return data.last_played_date)
+                .filter(|date| return !date.is_empty()),
             id,
             name,
         });
@@ -748,6 +784,7 @@ mod tests {
             children: 0,
             cover: None,
             entry: None,
+            last_played: None,
         };
         assert_eq!(item.progress(), Some(0.25));
 
@@ -916,6 +953,17 @@ mod tests {
     }
 
     #[test]
+    fn played_history_query_carries_played_sort_and_paging() {
+        let params = played_history_params("25", "25");
+        assert!(params.contains(&("IncludeItemTypes", "Movie,Episode")));
+        assert!(params.contains(&("Filters", "IsPlayed")));
+        assert!(params.contains(&("SortBy", "DatePlayed,SortName")));
+        assert!(params.contains(&("SortOrder", "Descending")));
+        assert!(params.contains(&("StartIndex", "25")));
+        assert!(params.contains(&("Limit", "25")));
+    }
+
+    #[test]
     fn a_cover_url_carries_the_tag_and_the_edge() {
         let session = Session {
             server: "https://jf.example.org".into(),
@@ -941,6 +989,7 @@ mod tests {
             children: 0,
             cover: Some("t 1".into()),
             entry: None,
+            last_played: None,
         };
         assert_eq!(
             cover(&session, &item, 320).as_deref(),
