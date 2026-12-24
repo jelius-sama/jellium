@@ -26,6 +26,7 @@ use screens::home::{HomeEvent, HomeView};
 use screens::library::{LibraryEvent, LibraryKind, LibraryScope, LibraryView};
 use screens::login::{LoginEvent, LoginView};
 use screens::placeholder::PlaceholderView;
+use screens::player::{PlayerEvent, PlayerView};
 use screens::recents::{RecentsEvent, RecentsView};
 use screens::settings::{SettingsEvent, SettingsView};
 use screens::splash::SplashView;
@@ -57,6 +58,7 @@ enum Screen {
     Recents(Entity<RecentsView>),
     Library(Entity<LibraryView>),
     Detail(Entity<DetailView>),
+    Watch(Entity<PlayerView>),
     Settings(Entity<SettingsView>),
     Account(Entity<AccountView>),
     Placeholder(Entity<PlaceholderView>),
@@ -75,6 +77,7 @@ impl Screen {
             Screen::Recents(recents) => recents.into(),
             Screen::Library(library) => library.into(),
             Screen::Detail(detail) => detail.into(),
+            Screen::Watch(player) => player.into(),
             Screen::Settings(settings) => settings.into(),
             Screen::Account(account) => account.into(),
             Screen::Placeholder(placeholder) => placeholder.into(),
@@ -278,6 +281,24 @@ impl RootView {
                 }
                 None => Some(Screen::Login(Self::open_login(false, cx))),
             },
+            Destination::Watch => match &self.session {
+                Some(session) => {
+                    let request = views::playback::take(cx).or_else(|| {
+                        return views::pick::current(&Destination::Watch, cx).map(|item| {
+                            return views::playback::PlayRequest::single(item, false);
+                        });
+                    });
+                    match request {
+                        Some(req) => Some(Screen::Watch(Self::open_player(session, req, cx))),
+                        None => {
+                            // Never leave the player open without a fresh playback context.
+                            router::exit_discard(cx);
+                            return;
+                        }
+                    }
+                }
+                None => Some(Screen::Login(Self::open_login(false, cx))),
+            },
             Destination::Settings => Some(match &self.session {
                 Some(session) => Screen::Settings(Self::open_settings(session, cx)),
                 None => Screen::Login(Self::open_login(false, cx)),
@@ -307,6 +328,14 @@ impl RootView {
         let Some(incoming) = incoming else {
             return;
         };
+        // Dropping the outgoing Watch screen destroys its PlayerView, queue, and mpv handle.
+        if matches!(self.screen, Screen::Watch(_)) && !matches!(incoming, Screen::Watch(_)) {
+            views::playback::clear(cx);
+            self.screen = incoming;
+            self.swap = None;
+            cx.notify();
+            return;
+        }
         if cx.reduce_motion() {
             self.screen = incoming;
             cx.notify();
@@ -407,6 +436,31 @@ impl RootView {
         return detail;
     }
 
+    /// Builds the full-window player screen and subscribes to its exit event.
+    fn open_player(
+        session: &Session,
+        request: views::playback::PlayRequest,
+        cx: &mut Context<Self>,
+    ) -> Entity<PlayerView> {
+        let player = cx.new(|cx| return PlayerView::new(session.clone(), request, cx));
+        cx.subscribe(&player, Self::on_player_event).detach();
+        return player;
+    }
+
+    fn on_player_event(
+        _this: &mut Self,
+        _player: Entity<PlayerView>,
+        event: &PlayerEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            PlayerEvent::Exit => {
+                views::playback::clear(cx);
+                router::exit_discard(cx);
+            }
+        }
+    }
+
     /// Builds the settings screen and subscribes to its dropdown events.
     fn open_settings(session: &Session, cx: &mut Context<Self>) -> Entity<SettingsView> {
         let settings = cx.new(|cx| return SettingsView::new(session.clone(), cx));
@@ -479,6 +533,7 @@ impl RootView {
                 Screen::Recents(recents) => recents.clone().into(),
                 Screen::Library(library) => library.clone().into(),
                 Screen::Detail(detail) => detail.clone().into(),
+                Screen::Watch(player) => player.clone().into(),
                 Screen::Settings(settings) => settings.clone().into(),
                 Screen::Account(account) => account.clone().into(),
                 Screen::Placeholder(placeholder) => placeholder.clone().into(),
@@ -1086,14 +1141,23 @@ impl Render for RootView {
                         window.focus(&handle, cx);
                     });
                 }
+                Screen::Watch(player) => {
+                    let handle = player.read(cx).focus_handle(cx);
+                    window.defer(cx, move |window, cx| {
+                        window.focus(&handle, cx);
+                    });
+                }
                 _ => {}
             }
         }
 
         let theme = *cx.theme();
         let destination = router::trail(cx).read(cx).current();
-        // The sign-in and the splash wear the whole window; the rest walk in the shell.
-        let full = matches!(self.screen, Screen::Login(_) | Screen::Splash(_));
+        // The sign-in, splash, and video player wear the whole window; the rest walk in the shell.
+        let full = matches!(
+            self.screen,
+            Screen::Login(_) | Screen::Splash(_) | Screen::Watch(_)
+        );
         // A slide travels the width the page itself wears: the whole window on the sign-in,
         // and the panel's own where the margins and the sidebar's fold leave it less, the
         // gutter at the panel's left easing out with the fold itself.

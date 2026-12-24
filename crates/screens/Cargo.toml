@@ -8,9 +8,12 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+ashpd.workspace = true
 gpui.workspace = true
 i18n.workspace = true
+image.workspace = true
 jellyfin.workspace = true
+mpv.workspace = true
 router.workspace = true
 state.workspace = true
 storage.workspace = true
