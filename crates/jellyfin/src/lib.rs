@@ -11,6 +11,7 @@
 mod acts;
 mod auth;
 mod client;
+mod detail;
 mod library;
 mod wire;
 
@@ -21,6 +22,10 @@ pub use acts::{
     playlists, refresh, remove_from_playlist,
 };
 pub use client::{Session, sign_in, verify_session};
+pub use detail::{
+    Episode, ItemDetail, MediaTrack, Person, Season, episodes, item_detail, next_up, person_image,
+    seasons,
+};
 pub use library::{
     FavoriteFilter, Item, Kind, LibraryPage, MediaLibrary, MovieFilter, ShowFilter, SortField,
     SortOrder, cover, favorites, media_libraries, movies, movies_in, recent, resume, shows,
