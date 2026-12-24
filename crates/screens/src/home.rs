@@ -695,6 +695,10 @@ impl HomeView {
                 let item = card.read(cx).item().clone();
                 this.open_dropdown_for(&item, to, *position, false, cx);
             }
+            CardEvent::ToggleFavorite => {
+                let id = card.read(cx).item().id.clone();
+                this.act(Act::Favorite(id), cx);
+            }
         }
     }
 
