@@ -8,6 +8,7 @@ mod settings;
 
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 
 use rusqlite::Connection;
 
@@ -106,13 +107,32 @@ fn open_at(path: &PathBuf) -> Result<Connection, StorageError> {
     return Ok(connection);
 }
 
-/// Opens the app's database.
-fn open() -> Result<Connection, StorageError> {
-    let path = match database_path() {
-        Ok(path) => path,
-        Err(err) => return Err(err),
+/// Opens the app's database once and reuses the migrated connection across callers.
+fn with_db<T>(f: impl FnOnce(&mut Connection) -> Result<T, StorageError>) -> Result<T, StorageError> {
+    static DB: OnceLock<Mutex<Connection>> = OnceLock::new();
+    let mutex = match DB.get() {
+        Some(mutex) => mutex,
+        None => {
+            let path = match database_path() {
+                Ok(path) => path,
+                Err(err) => return Err(err),
+            };
+            let connection = match open_at(&path) {
+                Ok(connection) => connection,
+                Err(err) => return Err(err),
+            };
+            let _ = DB.set(Mutex::new(connection));
+            match DB.get() {
+                Some(mutex) => mutex,
+                None => return Err(StorageError::NoDataDir),
+            }
+        }
     };
-    return open_at(&path);
+    let mut guard = match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    return f(&mut guard);
 }
 
 /// The active sign-in the app kept, if any. A database that cannot be read counts as none,
@@ -123,88 +143,58 @@ pub fn load_session() -> Option<Session> {
 
 /// The active sign-in record including database id and sign-in date, if any.
 pub fn load_active_session() -> Option<StoredSession> {
-    let connection = match open() {
-        Ok(connection) => connection,
-        Err(_) => return None,
-    };
-    return sessions::read_active_session(&connection);
+    return with_db(|connection| return Ok(sessions::read_active_session(connection)))
+        .ok()
+        .flatten();
 }
 
 /// All saved sessions, with the active session first.
 pub fn load_sessions() -> Vec<StoredSession> {
-    let connection = match open() {
-        Ok(connection) => connection,
-        Err(_) => return Vec::new(),
-    };
-    return sessions::read_all_sessions(&connection);
+    return with_db(|connection| return Ok(sessions::read_all_sessions(connection)))
+        .unwrap_or_default();
 }
 
 /// Keeps a sign-in for the next time the app comes up, updating any existing row for the
 /// same `(server, user_id)` and marking it as the sole active session.
 pub fn store_session(session: &Session) -> Result<(), StorageError> {
-    let mut connection = match open() {
-        Ok(connection) => connection,
-        Err(err) => return Err(err),
-    };
     let date = sessions::today_iso();
-    return match sessions::write_session(&mut connection, session, &date) {
-        Ok(_) => Ok(()),
-        Err(err) => Err(err),
-    };
+    return with_db(|connection| {
+        return match sessions::write_session(connection, session, &date) {
+            Ok(_) => Ok(()),
+            Err(err) => Err(err),
+        };
+    });
 }
 
 /// Switches the active session to the saved row identified by `id`.
 pub fn set_active_session(id: i64) -> Result<Option<StoredSession>, StorageError> {
-    let mut connection = match open() {
-        Ok(connection) => connection,
-        Err(err) => return Err(err),
-    };
-    return sessions::activate_session(&mut connection, id);
+    return with_db(|connection| return sessions::activate_session(connection, id));
 }
 
 /// Forgets the currently active sign-in while preserving any other saved sessions.
 pub fn clear_session() -> Result<(), StorageError> {
-    let connection = match open() {
-        Ok(connection) => connection,
-        Err(err) => return Err(err),
-    };
-    return sessions::forget_active_session(&connection);
+    return with_db(|connection| return sessions::forget_active_session(connection));
 }
 
 /// Deletes a specific saved session row by database id.
 pub fn delete_session(id: i64) -> Result<(), StorageError> {
-    let connection = match open() {
-        Ok(connection) => connection,
-        Err(err) => return Err(err),
-    };
-    return sessions::remove_session(&connection, id);
+    return with_db(|connection| return sessions::remove_session(connection, id));
 }
 
 /// Loads persisted user settings, falling back to defaults for any missing values.
 pub fn load_settings() -> Settings {
-    let connection = match open() {
-        Ok(connection) => connection,
-        Err(_) => return Settings::default(),
-    };
-    return settings::read_settings(&connection);
+    return with_db(|connection| return Ok(settings::read_settings(connection)))
+        .unwrap_or_default();
 }
 
 /// Persists a single setting key/value pair into the SQLite database.
 pub fn set_setting(key: &str, value: &str) -> Result<(), StorageError> {
-    let connection = match open() {
-        Ok(connection) => connection,
-        Err(err) => return Err(err),
-    };
-    return settings::write_setting(&connection, key, value);
+    return with_db(|connection| return settings::write_setting(connection, key, value));
 }
 
 /// Deletes all stored settings so defaults apply again.
 pub fn reset_settings() -> Result<(), StorageError> {
-    let connection = match open() {
-        Ok(connection) => connection,
-        Err(err) => return Err(err),
-    };
-    return settings::clear_settings(&connection);
+    return with_db(|connection| return settings::clear_settings(connection));
 }
 
 #[cfg(test)]

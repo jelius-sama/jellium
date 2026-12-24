@@ -493,6 +493,10 @@ impl RootView {
         // TODO: replace the slide with the new Android activity transition — the arriving
         // page starting a little scaled down and scaling up as it animates in, the leaving
         // one scaling down with it — instead of sliding edge to edge.
+        // TODO(perf): Swap lays out and renders both full pages (including Wash shaders and
+        // cover artwork) with opacity on every spring frame; consider caching the outgoing
+        // page or simplifying transitions to eliminate navigation stutter. Also note dev
+        // builds leave image/fast_image_resize/resvg unoptimized (only gpui uses opt-level = 3).
         if swap.spring.resting() && progress >= 1. {
             // The slide has landed: the leaving page goes and the arriving one stands alone.
             self.swap = None;
