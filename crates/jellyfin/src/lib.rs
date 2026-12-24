@@ -12,6 +12,7 @@ mod acts;
 mod auth;
 mod client;
 mod detail;
+mod devices;
 mod library;
 mod wire;
 
@@ -21,7 +22,9 @@ pub use acts::{
     ItemState, Playlist, add_to_playlist, create_playlist, favorite, item, played, playlist_entries,
     playlists, refresh, remove_from_playlist,
 };
-pub use client::{Session, sign_in, verify_session};
+pub use auth::device_name;
+pub use client::{Session, sign_in, sign_out, verify_session};
+pub use devices::{RemoteDevice, devices, revoke_device};
 pub use detail::{
     Episode, ItemDetail, MediaTrack, Person, Season, episodes, item_detail, next_up, person_image,
     seasons,

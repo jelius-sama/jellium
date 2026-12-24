@@ -19,12 +19,14 @@ const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(15);
 /// A signed-in Jellyfin session, as the login page hands it to the rest of the app. Every
 /// later request carries `token` inside the `MediaBrowser` authorization header built by
 /// [`header`]; nothing puts the token in a url.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Session {
     /// The server address with a scheme and no trailing slash.
     pub server: String,
     /// The name the server goes by on its dashboard, when it says one.
     pub server_name: Option<String>,
+    /// The Jellyfin version reported by `/System/Info/Public`, when available.
+    pub server_version: Option<String>,
     pub user_id: String,
     pub username: String,
     /// The access token every signed-in request carries. The password is never kept.
@@ -98,6 +100,7 @@ pub fn sign_in(server_raw: &str, username: &str, password: &str) -> Result<Sessi
     };
     return Ok(Session {
         server_name: info.server_name.filter(|name| !name.trim().is_empty()),
+        server_version: info.version.filter(|version| !version.trim().is_empty()),
         server,
         user_id,
         username: user
@@ -107,6 +110,27 @@ pub fn sign_in(server_raw: &str, username: &str, password: &str) -> Result<Sessi
         token,
         device_id,
     });
+}
+
+/// Logs out the current session on the server (`POST /Sessions/Logout`).
+pub fn sign_out(session: &Session) -> Result<(), JellyfinError> {
+    let client = match http_client(SIGN_IN_TIMEOUT) {
+        Ok(client) => client,
+        Err(err) => return Err(err),
+    };
+    let response = client
+        .post(format!("{}/Sessions/Logout", session.server))
+        .header(AUTHORIZATION, authorization(session))
+        .send();
+    let response = match response {
+        Ok(response) => response,
+        Err(err) => return Err(JellyfinError::Unreachable(err)),
+    };
+    let status = response.status();
+    if !status.is_success() {
+        return Err(JellyfinError::Status(status));
+    }
+    return Ok(());
 }
 
 /// Asks the server whether a kept sign-in still works, which is what the app does with the
