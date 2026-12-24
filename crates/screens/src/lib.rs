@@ -12,4 +12,5 @@ pub mod library;
 pub mod login;
 pub mod placeholder;
 pub mod recents;
+pub mod settings;
 pub mod splash;

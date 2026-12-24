@@ -1,0 +1,1568 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+ */
+
+use std::process::Command;
+
+use gpui::{
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
+    IntoElement, Point, Pixels, Render, ScrollHandle, SharedString, Window, div, point, prelude::*,
+    px, svg,
+};
+
+use i18n::t;
+use jellyfin::Session;
+use router::Destination;
+use state::toast::{Kind, Toasts};
+use storage::{
+    HwDec, ImageQuality, LogLevel, MaxQuality, Settings, SkipMode, SubtitleColor, SubtitleEdge,
+    SubtitleMode, ThemeChoice, VimNavigation,
+};
+use ui::{
+    ActiveTheme as _, Button, Input, Label, Scrollbar, Scroller, Switch, TabBar, Text, Wash,
+};
+
+use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
+use views::dropdown::{DropdownView, Row};
+
+const PANEL_PAD: f32 = 32.0;
+const NAV_WIDTH: f32 = 192.0;
+const NAV_GAP: f32 = 28.0;
+const CONTENT_MAX_WIDTH: f32 = 740.0;
+const WASH_HEIGHT: f32 = 300.0;
+const WASH_ALPHA: f32 = 0.35;
+const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
+const ENTRY_HEIGHT: f32 = 36.0;
+const ENTRY_ICON: f32 = 16.0;
+
+type ChoiceOption = (&'static str, fn() -> SharedString);
+
+pub enum SettingsEvent {
+    Dropdown(Entity<DropdownView>),
+}
+
+impl EventEmitter<SettingsEvent> for SettingsView {}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Section {
+    #[default]
+    Appearance,
+    Playback,
+    AudioSubtitles,
+    Keyboard,
+    Library,
+    Network,
+    System,
+    About,
+}
+
+impl Section {
+    const ALL: [Self; 8] = [
+        Self::Appearance,
+        Self::Playback,
+        Self::AudioSubtitles,
+        Self::Keyboard,
+        Self::Library,
+        Self::Network,
+        Self::System,
+        Self::About,
+    ];
+
+    fn id(self) -> &'static str {
+        return match self {
+            Self::Appearance => "settings-nav-appearance",
+            Self::Playback => "settings-nav-playback",
+            Self::AudioSubtitles => "settings-nav-audio-subtitles",
+            Self::Keyboard => "settings-nav-keyboard",
+            Self::Library => "settings-nav-library",
+            Self::Network => "settings-nav-network",
+            Self::System => "settings-nav-system",
+            Self::About => "settings-nav-about",
+        };
+    }
+
+    fn icon(self) -> &'static str {
+        return match self {
+            Self::Appearance => "icons/palette.svg",
+            Self::Playback => "icons/play.svg",
+            Self::AudioSubtitles => "icons/audio-lines.svg",
+            Self::Keyboard => "icons/keyboard.svg",
+            Self::Library => "icons/folder.svg",
+            Self::Network => "icons/lock.svg",
+            Self::System => "icons/bell.svg",
+            Self::About => "icons/info.svg",
+        };
+    }
+
+    fn label(self) -> SharedString {
+        return match self {
+            Self::Appearance => t!("settings-sec-appearance"),
+            Self::Playback => t!("settings-sec-playback"),
+            Self::AudioSubtitles => t!("settings-sec-audio-subtitles"),
+            Self::Keyboard => t!("settings-sec-keyboard"),
+            Self::Library => t!("settings-sec-library"),
+            Self::Network => t!("settings-sec-network"),
+            Self::System => t!("settings-sec-system"),
+            Self::About => t!("settings-sec-about"),
+        };
+    }
+}
+
+pub struct SettingsView {
+    session: Session,
+    section: Section,
+    settings: Settings,
+    audio_languages: Entity<Input>,
+    subtitle_languages: Entity<Input>,
+    subtitle_font: Entity<Input>,
+    custom_ca_path: Entity<Input>,
+    http_proxy_url: Entity<Input>,
+    scrollbar: Entity<Scrollbar>,
+    focus_handle: FocusHandle,
+    needs_focus: bool,
+    suppress_input_save: bool,
+}
+
+impl Focusable for SettingsView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        return self.focus_handle.clone();
+    }
+}
+
+impl SettingsView {
+    pub fn new(session: Session, cx: &mut Context<Self>) -> Self {
+        let settings = storage::load_settings();
+        let me = cx.entity_id();
+        let scrollbar = cx.new(move |_| Scrollbar::new(ScrollHandle::new()).watching(me));
+
+        let audio_languages = Self::make_input(
+            t!("settings-audio-languages-placeholder"),
+            &settings.audio_languages,
+            "audio_languages",
+            cx,
+        );
+        let subtitle_languages = Self::make_input(
+            t!("settings-subtitle-languages-placeholder"),
+            &settings.subtitle_languages,
+            "subtitle_languages",
+            cx,
+        );
+        let subtitle_font = Self::make_input(
+            t!("settings-subtitle-font-placeholder"),
+            &settings.subtitle_font,
+            "subtitle_font",
+            cx,
+        );
+        let custom_ca_path = Self::make_input(
+            t!("settings-ca-path-placeholder"),
+            &settings.custom_ca_path,
+            "custom_ca_path",
+            cx,
+        );
+        let http_proxy_url = Self::make_input(
+            t!("settings-proxy-url-placeholder"),
+            &settings.http_proxy_url,
+            "http_proxy_url",
+            cx,
+        );
+
+        return Self {
+            session,
+            section: Section::default(),
+            settings,
+            audio_languages,
+            subtitle_languages,
+            subtitle_font,
+            custom_ca_path,
+            http_proxy_url,
+            scrollbar,
+            focus_handle: cx.focus_handle(),
+            needs_focus: true,
+            suppress_input_save: false,
+        };
+    }
+
+    fn make_input(
+        placeholder: SharedString,
+        initial: &str,
+        key: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Entity<Input> {
+        let initial = initial.to_owned();
+        let input = cx.new(|cx| {
+            let mut field = Input::new(placeholder, cx);
+            field.set_text(&initial, cx);
+            return field;
+        });
+        cx.observe(&input, move |this, field, cx| {
+            if this.suppress_input_save {
+                return;
+            }
+            let text = field.read(cx).text().to_owned();
+            this.persist(key, text, cx);
+        })
+        .detach();
+        return input;
+    }
+
+    fn persist(&self, key: &'static str, value: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    return storage::set_setting(key, &value);
+                })
+                .await;
+            if let Err(err) = result {
+                let _ = this.update(cx, |_, cx| {
+                    Toasts::with_detail(Kind::Failed, t!("settings-save-failed"), err.to_string(), cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn persist_bool(&self, key: &'static str, value: bool, cx: &mut Context<Self>) {
+        self.persist(
+            key,
+            match value {
+                true => "true".to_owned(),
+                false => "false".to_owned(),
+            },
+            cx,
+        );
+    }
+
+    fn select_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        if self.section == section {
+            return;
+        }
+        self.section = section;
+        self.scrollbar
+            .read(cx)
+            .scroll()
+            .set_offset(point(px(0.0), px(0.0)));
+        cx.notify();
+    }
+
+    fn open_menu(&self, position: Point<Pixels>, rows: Vec<Row>, cx: &mut Context<Self>) {
+        let dropdown = cx.new(|cx| return DropdownView::menu(position, rows, cx));
+        cx.emit(SettingsEvent::Dropdown(dropdown));
+    }
+
+    fn test_connection(&self, cx: &mut Context<Self>) {
+        let session = self.session.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::verify_session(&session);
+                })
+                .await;
+            let _ = this.update(cx, |_, cx| match result {
+                Ok(()) => Toasts::show(Kind::Success, t!("settings-connection-ok"), cx),
+                Err(err) => Toasts::with_detail(
+                    Kind::Failed,
+                    t!("settings-connection-failed"),
+                    err.to_string(),
+                    cx,
+                ),
+            });
+        })
+        .detach();
+    }
+
+    fn open_data_folder(&self) {
+        if let Ok(dir) = storage::data_dir() {
+            let _ = Command::new("xdg-open").arg(dir).spawn();
+        }
+    }
+
+    fn reset_all(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async {
+                    return storage::reset_settings();
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) => {
+                    let defaults = Settings::default();
+                    this.suppress_input_save = true;
+                    this.audio_languages
+                        .update(cx, |f, cx| f.set_text(&defaults.audio_languages, cx));
+                    this.subtitle_languages
+                        .update(cx, |f, cx| f.set_text(&defaults.subtitle_languages, cx));
+                    this.subtitle_font
+                        .update(cx, |f, cx| f.set_text(&defaults.subtitle_font, cx));
+                    this.custom_ca_path
+                        .update(cx, |f, cx| f.set_text(&defaults.custom_ca_path, cx));
+                    this.http_proxy_url
+                        .update(cx, |f, cx| f.set_text(&defaults.http_proxy_url, cx));
+                    this.suppress_input_save = false;
+                    this.settings = defaults;
+                    Toasts::show(Kind::Success, t!("settings-about-reset-done"), cx);
+                    cx.notify();
+                }
+                Err(err) => {
+                    Toasts::with_detail(
+                        Kind::Failed,
+                        t!("settings-about-reset-failed"),
+                        err.to_string(),
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn wash(&self, theme: &ui::Theme) -> impl IntoElement {
+        let wash = Wash::new()
+            .corner_radius(theme.radius)
+            .blob(
+                Hsla {
+                    a: WASH_ALPHA,
+                    ..theme.primary
+                },
+                [0.18, 0.15],
+                [0.45, 0.70],
+            )
+            .blob(
+                Hsla {
+                    a: WASH_ALPHA * 0.85,
+                    ..theme.status_info
+                },
+                [0.72, 0.05],
+                [0.45, 0.80],
+            );
+        return div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(WASH_HEIGHT))
+            .child(wash);
+    }
+
+    /// Renders one setting row with a yellow warning tint while `wired` is false.
+    /// Flip `wired` to `true` once the rest of the app reads and applies this setting.
+    fn setting_row(
+        title: SharedString,
+        description: SharedString,
+        control: impl IntoElement,
+        wired: bool,
+        theme: &ui::Theme,
+    ) -> impl IntoElement {
+        let row_bg = match wired {
+            true => Hsla::transparent_black(),
+            false => theme.status_warning.opacity(0.08),
+        };
+        let stripe = match wired {
+            true => Hsla::transparent_black(),
+            false => theme.status_warning.opacity(0.55),
+        };
+        return div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .px(px(14.0))
+            .py(px(14.0))
+            .bg(row_bg)
+            .border_l_2()
+            .border_b_1()
+            .border_color(theme.border.opacity(0.6))
+            .when(!wired, |this| {
+                return this.border_color(stripe);
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(220.0))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(Label::new(title).font_weight(FontWeight::MEDIUM))
+                    .child(
+                        Label::new(description)
+                            .text_size(theme.text(Text::Small))
+                            .text_color(theme.muted_foreground),
+                    ),
+            )
+            .child(div().flex_none().child(control));
+    }
+
+    fn info_row(title: SharedString, description: SharedString, theme: &ui::Theme) -> impl IntoElement {
+        return div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px(px(14.0))
+            .py(px(14.0))
+            .border_b_1()
+            .border_color(theme.border.opacity(0.6))
+            .child(Label::new(title).font_weight(FontWeight::MEDIUM))
+            .child(
+                Label::new(description)
+                    .text_size(theme.text(Text::Small))
+                    .text_color(theme.muted_foreground),
+            );
+    }
+
+    fn unwired_banner(theme: &ui::Theme) -> impl IntoElement {
+        return div()
+            .w_full()
+            .px(px(14.0))
+            .py(px(10.0))
+            .rounded(theme.radius)
+            .bg(theme.status_warning.opacity(0.10))
+            .border_1()
+            .border_color(theme.status_warning.opacity(0.45))
+            .child(
+                Label::new(t!("settings-unwired-note"))
+                    .text_size(theme.text(Text::Small))
+                    .text_color(theme.status_warning),
+            );
+    }
+
+    fn picker_button(
+        id: &'static str,
+        label: SharedString,
+        on_click: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Button {
+        return Button::new(id)
+            .outline()
+            .small()
+            .min_w(px(160.0))
+            .label(label)
+            .trailing("icons/chevron-down.svg")
+            .on_click(move |_, window, cx| {
+                on_click(window, cx);
+            });
+    }
+
+    fn nav_list(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        return div()
+            .w(px(NAV_WIDTH))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .children(Section::ALL.into_iter().map(|section| {
+                let active = self.section == section;
+                return Button::new(section.id())
+                    .ghost()
+                    .w_full()
+                    .h(px(ENTRY_HEIGHT))
+                    .justify_start()
+                    .gap(px(10.0))
+                    .px(px(10.0))
+                    .fill(
+                        match active {
+                            true => theme.secondary,
+                            false => Hsla::transparent_black(),
+                        },
+                        theme.secondary_hover,
+                    )
+                    .tint(match active {
+                        true => theme.foreground,
+                        false => theme.muted_foreground,
+                    })
+                    .leading(
+                        svg()
+                            .path(section.icon())
+                            .size(px(ENTRY_ICON))
+                            .flex_none()
+                            .text_color(match active {
+                                true => theme.primary,
+                                false => theme.muted_foreground,
+                            }),
+                    )
+                    .label(section.label())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.select_section(section, cx);
+                    }));
+            }));
+    }
+
+    fn hwdec_label(value: HwDec) -> SharedString {
+        return match value {
+            HwDec::Auto => t!("settings-hwdec-auto"),
+            HwDec::Off => t!("settings-hwdec-off"),
+            HwDec::Vaapi => t!("settings-hwdec-vaapi"),
+            HwDec::Nvdec => t!("settings-hwdec-nvdec"),
+            HwDec::Vulkan => t!("settings-hwdec-vulkan"),
+        };
+    }
+
+    fn quality_label(value: MaxQuality) -> SharedString {
+        return match value {
+            MaxQuality::Auto => t!("settings-max-quality-auto"),
+            MaxQuality::Uhd4k => SharedString::new_static("4K"),
+            MaxQuality::Hd1080p => SharedString::new_static("1080p"),
+            MaxQuality::Hd720p => SharedString::new_static("720p"),
+            MaxQuality::Sd480p => SharedString::new_static("480p"),
+            MaxQuality::Mbps8 => SharedString::new_static("8 Mbps"),
+            MaxQuality::Mbps4 => SharedString::new_static("4 Mbps"),
+            MaxQuality::Mbps2 => SharedString::new_static("2 Mbps"),
+        };
+    }
+
+    fn subtitle_mode_label(value: SubtitleMode) -> SharedString {
+        return match value {
+            SubtitleMode::Off => t!("settings-subtitle-mode-off"),
+            SubtitleMode::Smart => t!("settings-subtitle-mode-smart"),
+            SubtitleMode::Always => t!("settings-subtitle-mode-always"),
+            SubtitleMode::ForcedOnly => t!("settings-subtitle-mode-forced"),
+        };
+    }
+
+    fn subtitle_color_label(value: SubtitleColor) -> SharedString {
+        return match value {
+            SubtitleColor::White => t!("settings-subtitle-color-white"),
+            SubtitleColor::Yellow => t!("settings-subtitle-color-yellow"),
+            SubtitleColor::Green => t!("settings-subtitle-color-green"),
+            SubtitleColor::Cyan => t!("settings-subtitle-color-cyan"),
+        };
+    }
+
+    fn subtitle_edge_label(value: SubtitleEdge) -> SharedString {
+        return match value {
+            SubtitleEdge::Outline => t!("settings-subtitle-edge-outline"),
+            SubtitleEdge::Shadow => t!("settings-subtitle-edge-shadow"),
+            SubtitleEdge::None => t!("settings-subtitle-edge-none"),
+        };
+    }
+
+    fn image_quality_label(value: ImageQuality) -> SharedString {
+        return match value {
+            ImageQuality::Original => t!("settings-image-original"),
+            ImageQuality::High => t!("settings-image-high"),
+            ImageQuality::Medium => t!("settings-image-medium"),
+            ImageQuality::Low => t!("settings-image-low"),
+        };
+    }
+
+    fn log_level_label(value: LogLevel) -> SharedString {
+        return match value {
+            LogLevel::Error => t!("settings-log-error"),
+            LogLevel::Warn => t!("settings-log-warn"),
+            LogLevel::Info => t!("settings-log-info"),
+            LogLevel::Debug => t!("settings-log-debug"),
+        };
+    }
+
+    fn sort_key_label(key: &str) -> SharedString {
+        return match key {
+            "title" => t!("library-sort-title"),
+            "year" => t!("library-sort-year"),
+            "rating" => t!("library-sort-rating"),
+            "runtime" => t!("library-sort-runtime"),
+            "date_played" => t!("library-sort-date-played"),
+            _ => t!("library-sort-date-added"),
+        };
+    }
+
+    fn filter_key_label(key: &str) -> SharedString {
+        return match key {
+            "continuing" => t!("shows-filter-continuing"),
+            "unwatched" => t!("movies-filter-unwatched"),
+            "favorites" => t!("movies-filter-favorites"),
+            _ => t!("movies-filter-all"),
+        };
+    }
+
+    fn u32_picker(
+        id: &'static str,
+        key: &'static str,
+        current: u32,
+        options: &'static [u32],
+        format: fn(u32) -> String,
+        apply: fn(&mut Settings, u32),
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let weak = cx.weak_entity();
+        return Self::picker_button(id, SharedString::from(format(current)), move |window, cx| {
+            let mut rows = Vec::new();
+            for &value in options {
+                let weak_item = weak.clone();
+                let icon = match current == value {
+                    true => Some("icons/check.svg"),
+                    false => None,
+                };
+                rows.push(Row::act(format(value), icon, move |cx: &mut App| {
+                    let _ = weak_item.update(cx, |this, cx| {
+                        apply(&mut this.settings, value);
+                        this.persist(key, value.to_string(), cx);
+                        cx.notify();
+                    });
+                }));
+            }
+            let pos = window.mouse_position();
+            let _ = weak.update(cx, |this, cx| {
+                this.open_menu(pos, rows, cx);
+            });
+        });
+    }
+
+    fn string_picker(
+        &self,
+        id: &'static str,
+        key: &'static str,
+        current: &str,
+        options: &'static [ChoiceOption],
+        apply: fn(&mut Settings, String),
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let label = options
+            .iter()
+            .find(|(k, _)| return *k == current)
+            .map(|(_, f)| return f())
+            .unwrap_or_else(|| return SharedString::from(current.to_owned()));
+        let current = current.to_owned();
+        let weak = cx.weak_entity();
+        return Self::picker_button(id, label, move |window, cx| {
+            let mut rows = Vec::new();
+            for &(opt_key, label_fn) in options {
+                let weak_item = weak.clone();
+                let icon = match current == opt_key {
+                    true => Some("icons/check.svg"),
+                    false => None,
+                };
+                rows.push(Row::act(label_fn(), icon, move |cx: &mut App| {
+                    let _ = weak_item.update(cx, |this, cx| {
+                        apply(&mut this.settings, opt_key.to_owned());
+                        this.persist(key, opt_key.to_owned(), cx);
+                        cx.notify();
+                    });
+                }));
+            }
+            let pos = window.mouse_position();
+            let _ = weak.update(cx, |this, cx| {
+                this.open_menu(pos, rows, cx);
+            });
+        });
+    }
+
+    fn appearance_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> AnyElement {
+        let weak = cx.weak_entity();
+        let theme_options = [
+            (ThemeChoice::Dark, t!("settings-theme-dark")),
+            (ThemeChoice::Light, t!("settings-theme-light")),
+            (ThemeChoice::System, t!("settings-theme-system")),
+        ];
+        return div()
+            .flex()
+            .flex_col()
+            .child(Self::setting_row(
+                t!("settings-theme"),
+                t!("settings-theme-desc"),
+                TabBar::segmented("settings-theme", theme_options, self.settings.theme, move |val, _, cx| {
+                    let val = *val;
+                    let _ = weak.update(cx, |this, cx| {
+                        this.settings.theme = val;
+                        this.persist("theme", val.as_str().to_owned(), cx);
+                        cx.notify();
+                    });
+                }),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-reduce-motion"),
+                t!("settings-reduce-motion-desc"),
+                Switch::new("settings-reduce-motion", self.settings.reduce_motion)
+                    .name(t!("settings-reduce-motion"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings.reduce_motion = !this.settings.reduce_motion;
+                        this.persist_bool("reduce_motion", this.settings.reduce_motion, cx);
+                        cx.notify();
+                    })),
+                false,
+                theme,
+            ))
+            .into_any_element();
+    }
+
+    fn playback_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> AnyElement {
+        let weak_hw = cx.weak_entity();
+        let cur_hw = self.settings.hwdec;
+        let hw_btn = Self::picker_button("settings-hwdec", Self::hwdec_label(cur_hw), move |window, cx| {
+            let mut rows = Vec::new();
+            for val in HwDec::ALL {
+                let weak_item = weak_hw.clone();
+                let icon = match cur_hw == val {
+                    true => Some("icons/check.svg"),
+                    false => None,
+                };
+                rows.push(Row::act(Self::hwdec_label(val), icon, move |cx: &mut App| {
+                    let _ = weak_item.update(cx, |this, cx| {
+                        this.settings.hwdec = val;
+                        this.persist("hwdec", val.as_str().to_owned(), cx);
+                        cx.notify();
+                    });
+                }));
+            }
+            let pos = window.mouse_position();
+            let _ = weak_hw.update(cx, |this, cx| {
+                this.open_menu(pos, rows, cx);
+            });
+        });
+
+        let weak_q = cx.weak_entity();
+        let cur_q = self.settings.max_quality;
+        let q_btn = Self::picker_button("settings-max-quality", Self::quality_label(cur_q), move |window, cx| {
+            let mut rows = Vec::new();
+            for val in MaxQuality::ALL {
+                let weak_item = weak_q.clone();
+                let icon = match cur_q == val {
+                    true => Some("icons/check.svg"),
+                    false => None,
+                };
+                rows.push(Row::act(Self::quality_label(val), icon, move |cx: &mut App| {
+                    let _ = weak_item.update(cx, |this, cx| {
+                        this.settings.max_quality = val;
+                        this.persist("max_quality", val.as_str().to_owned(), cx);
+                        cx.notify();
+                    });
+                }));
+            }
+            let pos = window.mouse_position();
+            let _ = weak_q.update(cx, |this, cx| {
+                this.open_menu(pos, rows, cx);
+            });
+        });
+
+        let weak_skip = cx.weak_entity();
+        let skip_options = [
+            (SkipMode::Off, t!("settings-skip-off")),
+            (SkipMode::Ask, t!("settings-skip-ask")),
+            (SkipMode::Auto, t!("settings-skip-auto")),
+        ];
+        return div()
+            .flex()
+            .flex_col()
+            .child(Self::setting_row(t!("settings-hwdec"), t!("settings-hwdec-desc"), hw_btn, false, theme))
+            .child(Self::setting_row(t!("settings-max-quality"), t!("settings-max-quality-desc"), q_btn, false, theme))
+            .child(Self::setting_row(
+                t!("settings-prefer-direct-play"),
+                t!("settings-prefer-direct-play-desc"),
+                Switch::new("settings-prefer-direct-play", self.settings.prefer_direct_play)
+                    .name(t!("settings-prefer-direct-play"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings.prefer_direct_play = !this.settings.prefer_direct_play;
+                        this.persist_bool("prefer_direct_play", this.settings.prefer_direct_play, cx);
+                        cx.notify();
+                    })),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-auto-play-next"),
+                t!("settings-auto-play-next-desc"),
+                Switch::new("settings-auto-play-next", self.settings.auto_play_next)
+                    .name(t!("settings-auto-play-next"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings.auto_play_next = !this.settings.auto_play_next;
+                        this.persist_bool("auto_play_next", this.settings.auto_play_next, cx);
+                        cx.notify();
+                    })),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-skip-intros"),
+                t!("settings-skip-intros-desc"),
+                TabBar::segmented("settings-skip-intros", skip_options, self.settings.skip_intros, move |val, _, cx| {
+                    let val = *val;
+                    let _ = weak_skip.update(cx, |this, cx| {
+                        this.settings.skip_intros = val;
+                        this.persist("skip_intros", val.as_str().to_owned(), cx);
+                        cx.notify();
+                    });
+                }),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-remember-volume"),
+                t!("settings-remember-volume-desc"),
+                Switch::new("settings-remember-volume", self.settings.remember_volume)
+                    .name(t!("settings-remember-volume"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings.remember_volume = !this.settings.remember_volume;
+                        this.persist_bool("remember_volume", this.settings.remember_volume, cx);
+                        cx.notify();
+                    })),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-default-volume"),
+                t!("settings-default-volume-desc"),
+                Self::u32_picker(
+                    "settings-default-volume",
+                    "default_volume",
+                    self.settings.default_volume,
+                    &[25, 50, 75, 100],
+                    |v| return format!("{v}%"),
+                    |s, v| s.default_volume = v,
+                    cx,
+                ),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-volume-step"),
+                t!("settings-volume-step-desc"),
+                Self::u32_picker(
+                    "settings-volume-step",
+                    "volume_step",
+                    self.settings.volume_step,
+                    &[1, 2, 5, 10],
+                    |v| return format!("{v}%"),
+                    |s, v| s.volume_step = v,
+                    cx,
+                ),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-seek-short"),
+                t!("settings-seek-short-desc"),
+                Self::u32_picker(
+                    "settings-seek-short",
+                    "seek_short_secs",
+                    self.settings.seek_short_secs,
+                    &[5, 10, 15],
+                    |v| return format!("{v} s"),
+                    |s, v| s.seek_short_secs = v,
+                    cx,
+                ),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-seek-long"),
+                t!("settings-seek-long-desc"),
+                Self::u32_picker(
+                    "settings-seek-long",
+                    "seek_long_secs",
+                    self.settings.seek_long_secs,
+                    &[15, 30, 60],
+                    |v| return format!("{v} s"),
+                    |s, v| s.seek_long_secs = v,
+                    cx,
+                ),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-watched-threshold"),
+                t!("settings-watched-threshold-desc"),
+                Self::u32_picker(
+                    "settings-watched-threshold",
+                    "watched_threshold",
+                    self.settings.watched_threshold,
+                    &[75, 80, 85, 90, 95],
+                    |v| return format!("{v}%"),
+                    |s, v| s.watched_threshold = v,
+                    cx,
+                ),
+                false,
+                theme,
+            ))
+            .into_any_element();
+    }
+
+    fn audio_subtitles_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> AnyElement {
+        let weak_mode = cx.weak_entity();
+        let cur_mode = self.settings.subtitle_mode;
+        let mode_btn = Self::picker_button("settings-sub-mode", Self::subtitle_mode_label(cur_mode), move |window, cx| {
+            let mut rows = Vec::new();
+            for val in SubtitleMode::ALL {
+                let weak_item = weak_mode.clone();
+                let icon = match cur_mode == val {
+                    true => Some("icons/check.svg"),
+                    false => None,
+                };
+                rows.push(Row::act(Self::subtitle_mode_label(val), icon, move |cx: &mut App| {
+                    let _ = weak_item.update(cx, |this, cx| {
+                        this.settings.subtitle_mode = val;
+                        this.persist("subtitle_mode", val.as_str().to_owned(), cx);
+                        cx.notify();
+                    });
+                }));
+            }
+            let pos = window.mouse_position();
+            let _ = weak_mode.update(cx, |this, cx| {
+                this.open_menu(pos, rows, cx);
+            });
+        });
+
+        let weak_color = cx.weak_entity();
+        let cur_color = self.settings.subtitle_color;
+        let color_btn = Self::picker_button("settings-sub-color", Self::subtitle_color_label(cur_color), move |window, cx| {
+            let mut rows = Vec::new();
+            for val in SubtitleColor::ALL {
+                let weak_item = weak_color.clone();
+                let icon = match cur_color == val {
+                    true => Some("icons/check.svg"),
+                    false => None,
+                };
+                rows.push(Row::act(Self::subtitle_color_label(val), icon, move |cx: &mut App| {
+                    let _ = weak_item.update(cx, |this, cx| {
+                        this.settings.subtitle_color = val;
+                        this.persist("subtitle_color", val.as_str().to_owned(), cx);
+                        cx.notify();
+                    });
+                }));
+            }
+            let pos = window.mouse_position();
+            let _ = weak_color.update(cx, |this, cx| {
+                this.open_menu(pos, rows, cx);
+            });
+        });
+
+        let weak_edge = cx.weak_entity();
+        let cur_edge = self.settings.subtitle_edge;
+        let edge_btn = Self::picker_button("settings-sub-edge", Self::subtitle_edge_label(cur_edge), move |window, cx| {
+            let mut rows = Vec::new();
+            for val in SubtitleEdge::ALL {
+                let weak_item = weak_edge.clone();
+                let icon = match cur_edge == val {
+                    true => Some("icons/check.svg"),
+                    false => None,
+                };
+                rows.push(Row::act(Self::subtitle_edge_label(val), icon, move |cx: &mut App| {
+                    let _ = weak_item.update(cx, |this, cx| {
+                        this.settings.subtitle_edge = val;
+                        this.persist("subtitle_edge", val.as_str().to_owned(), cx);
+                        cx.notify();
+                    });
+                }));
+            }
+            let pos = window.mouse_position();
+            let _ = weak_edge.update(cx, |this, cx| {
+                this.open_menu(pos, rows, cx);
+            });
+        });
+
+        return div()
+            .flex()
+            .flex_col()
+            .child(Self::setting_row(
+                t!("settings-audio-languages"),
+                t!("settings-audio-languages-desc"),
+                div().w(px(220.0)).child(self.audio_languages.clone()),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(t!("settings-subtitle-mode"), t!("settings-subtitle-mode-desc"), mode_btn, false, theme))
+            .child(Self::setting_row(
+                t!("settings-subtitle-languages"),
+                t!("settings-subtitle-languages-desc"),
+                div().w(px(220.0)).child(self.subtitle_languages.clone()),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-prefer-sdh"),
+                t!("settings-prefer-sdh-desc"),
+                Switch::new("settings-prefer-sdh", self.settings.prefer_sdh)
+                    .name(t!("settings-prefer-sdh"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings.prefer_sdh = !this.settings.prefer_sdh;
+                        this.persist_bool("prefer_sdh", this.settings.prefer_sdh, cx);
+                        cx.notify();
+                    })),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-subtitle-font"),
+                t!("settings-subtitle-font-desc"),
+                div().w(px(200.0)).child(self.subtitle_font.clone()),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-subtitle-size"),
+                t!("settings-subtitle-size-desc"),
+                Self::u32_picker(
+                    "settings-sub-size",
+                    "subtitle_size",
+                    self.settings.subtitle_size,
+                    &[75, 100, 125, 150, 175],
+                    |v| return format!("{v}%"),
+                    |s, v| s.subtitle_size = v,
+                    cx,
+                ),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(t!("settings-subtitle-color"), t!("settings-subtitle-color-desc"), color_btn, false, theme))
+            .child(Self::setting_row(t!("settings-subtitle-edge"), t!("settings-subtitle-edge-desc"), edge_btn, false, theme))
+            .child(Self::setting_row(
+                t!("settings-subtitle-bg-box"),
+                t!("settings-subtitle-bg-box-desc"),
+                Switch::new("settings-subtitle-bg-box", self.settings.subtitle_bg_box)
+                    .name(t!("settings-subtitle-bg-box"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings.subtitle_bg_box = !this.settings.subtitle_bg_box;
+                        this.persist_bool("subtitle_bg_box", this.settings.subtitle_bg_box, cx);
+                        cx.notify();
+                    })),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-subtitle-position"),
+                t!("settings-subtitle-position-desc"),
+                Self::u32_picker(
+                    "settings-sub-pos",
+                    "subtitle_position",
+                    self.settings.subtitle_position,
+                    &[70, 80, 85, 90, 95],
+                    |v| return format!("{v}%"),
+                    |s, v| s.subtitle_position = v,
+                    cx,
+                ),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-subtitle-delay-step"),
+                t!("settings-subtitle-delay-step-desc"),
+                Self::u32_picker(
+                    "settings-sub-delay-step",
+                    "subtitle_delay_step_ms",
+                    self.settings.subtitle_delay_step_ms,
+                    &[50, 100, 250, 500],
+                    |v| return format!("{v} ms"),
+                    |s, v| s.subtitle_delay_step_ms = v,
+                    cx,
+                ),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-subtitle-embedded-ass"),
+                t!("settings-subtitle-embedded-ass-desc"),
+                Switch::new("settings-sub-ass", self.settings.use_embedded_ass_style)
+                    .name(t!("settings-subtitle-embedded-ass"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings.use_embedded_ass_style = !this.settings.use_embedded_ass_style;
+                        this.persist_bool("use_embedded_ass_style", this.settings.use_embedded_ass_style, cx);
+                        cx.notify();
+                    })),
+                false,
+                theme,
+            ))
+            .into_any_element();
+    }
+
+    fn keyboard_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> AnyElement {
+        let weak = cx.weak_entity();
+        let options = [
+            (VimNavigation::Default, t!("settings-vim-default")),
+            (VimNavigation::On, t!("settings-vim-on")),
+            (VimNavigation::Off, t!("settings-vim-off")),
+        ];
+        return div()
+            .flex()
+            .flex_col()
+            .child(Self::setting_row(
+                t!("settings-vim-nav"),
+                t!("settings-vim-nav-desc"),
+                TabBar::segmented("settings-vim-nav", options, self.settings.vim_navigation, move |val, _, cx| {
+                    let val = *val;
+                    let _ = weak.update(cx, |this, cx| {
+                        this.settings.vim_navigation = val;
+                        this.persist("vim_navigation", val.as_str().to_owned(), cx);
+                        cx.notify();
+                    });
+                }),
+                false,
+                theme,
+            ))
+            .into_any_element();
+    }
+
+    fn library_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> AnyElement {
+        const SORTS: &[ChoiceOption] = &[
+            ("date_added", || return SettingsView::sort_key_label("date_added")),
+            ("title", || return SettingsView::sort_key_label("title")),
+            ("year", || return SettingsView::sort_key_label("year")),
+            ("rating", || return SettingsView::sort_key_label("rating")),
+            ("runtime", || return SettingsView::sort_key_label("runtime")),
+            ("date_played", || return SettingsView::sort_key_label("date_played")),
+        ];
+        const MOVIE_FILTERS: &[ChoiceOption] = &[
+            ("all", || return SettingsView::filter_key_label("all")),
+            ("unwatched", || return SettingsView::filter_key_label("unwatched")),
+            ("favorites", || return SettingsView::filter_key_label("favorites")),
+        ];
+        const SHOW_FILTERS: &[ChoiceOption] = &[
+            ("all", || return SettingsView::filter_key_label("all")),
+            ("continuing", || return SettingsView::filter_key_label("continuing")),
+            ("unwatched", || return SettingsView::filter_key_label("unwatched")),
+            ("favorites", || return SettingsView::filter_key_label("favorites")),
+        ];
+
+        let weak_img = cx.weak_entity();
+        let cur_img = self.settings.image_quality;
+        let img_btn = Self::picker_button("settings-image-quality", Self::image_quality_label(cur_img), move |window, cx| {
+            let mut rows = Vec::new();
+            for val in ImageQuality::ALL {
+                let weak_item = weak_img.clone();
+                let icon = match cur_img == val {
+                    true => Some("icons/check.svg"),
+                    false => None,
+                };
+                rows.push(Row::act(Self::image_quality_label(val), icon, move |cx: &mut App| {
+                    let _ = weak_item.update(cx, |this, cx| {
+                        this.settings.image_quality = val;
+                        this.persist("image_quality", val.as_str().to_owned(), cx);
+                        cx.notify();
+                    });
+                }));
+            }
+            let pos = window.mouse_position();
+            let _ = weak_img.update(cx, |this, cx| {
+                this.open_menu(pos, rows, cx);
+            });
+        });
+
+        return div()
+            .flex()
+            .flex_col()
+            .child(Self::setting_row(
+                t!("settings-library-movies-sort"),
+                t!("settings-library-sort-filter-desc"),
+                self.string_picker(
+                    "settings-movies-sort",
+                    "default_movies_sort",
+                    &self.settings.default_movies_sort,
+                    SORTS,
+                    |s, v| s.default_movies_sort = v,
+                    cx,
+                ),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-library-movies-filter"),
+                t!("settings-library-sort-filter-desc"),
+                self.string_picker(
+                    "settings-movies-filter",
+                    "default_movies_filter",
+                    &self.settings.default_movies_filter,
+                    MOVIE_FILTERS,
+                    |s, v| s.default_movies_filter = v,
+                    cx,
+                ),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-library-shows-sort"),
+                t!("settings-library-sort-filter-desc"),
+                self.string_picker(
+                    "settings-shows-sort",
+                    "default_shows_sort",
+                    &self.settings.default_shows_sort,
+                    SORTS,
+                    |s, v| s.default_shows_sort = v,
+                    cx,
+                ),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-library-shows-filter"),
+                t!("settings-library-sort-filter-desc"),
+                self.string_picker(
+                    "settings-shows-filter",
+                    "default_shows_filter",
+                    &self.settings.default_shows_filter,
+                    SHOW_FILTERS,
+                    |s, v| s.default_shows_filter = v,
+                    cx,
+                ),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(t!("settings-image-quality"), t!("settings-image-quality-desc"), img_btn, false, theme))
+            .into_any_element();
+    }
+
+    fn network_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> AnyElement {
+        return div()
+            .flex()
+            .flex_col()
+            .child(Self::setting_row(
+                t!("settings-server-address"),
+                t!("settings-server-address-desc", server = &self.session.server),
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        Button::new("settings-test-connection")
+                            .outline()
+                            .small()
+                            .label(t!("settings-connection-test"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.test_connection(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("settings-open-account")
+                            .ghost()
+                            .small()
+                            .label(t!("settings-open-account"))
+                            .on_click(|_, _, cx| {
+                                router::navigate(Destination::Account, cx);
+                            }),
+                    ),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-timeout"),
+                t!("settings-timeout-desc"),
+                Self::u32_picker(
+                    "settings-timeout",
+                    "connection_timeout_secs",
+                    self.settings.connection_timeout_secs,
+                    &[5, 10, 15, 30, 60],
+                    |v| return format!("{v} s"),
+                    |s, v| s.connection_timeout_secs = v,
+                    cx,
+                ),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-retry-count"),
+                t!("settings-retry-count-desc"),
+                Self::u32_picker(
+                    "settings-retry-count",
+                    "retry_count",
+                    self.settings.retry_count,
+                    &[0, 1, 2, 3, 5],
+                    |v| return v.to_string(),
+                    |s, v| s.retry_count = v,
+                    cx,
+                ),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-self-signed"),
+                t!("settings-self-signed-desc"),
+                Switch::new("settings-self-signed", self.settings.allow_self_signed)
+                    .name(t!("settings-self-signed"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings.allow_self_signed = !this.settings.allow_self_signed;
+                        this.persist_bool("allow_self_signed", this.settings.allow_self_signed, cx);
+                        cx.notify();
+                    })),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-ca-path"),
+                t!("settings-ca-path-desc"),
+                div().w(px(240.0)).child(self.custom_ca_path.clone()),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-cache"),
+                t!("settings-cache-desc", size = "—"),
+                Button::new("settings-clear-cache")
+                    .outline()
+                    .small()
+                    .disabled(true)
+                    .label(t!("settings-cache-clear")),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-proxy-enabled"),
+                t!("settings-proxy-enabled-desc"),
+                Switch::new("settings-proxy-enabled", self.settings.http_proxy_enabled)
+                    .name(t!("settings-proxy-enabled"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings.http_proxy_enabled = !this.settings.http_proxy_enabled;
+                        this.persist_bool("http_proxy_enabled", this.settings.http_proxy_enabled, cx);
+                        cx.notify();
+                    })),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-proxy-url"),
+                t!("settings-proxy-url-desc"),
+                div().w(px(240.0)).child(self.http_proxy_url.clone()),
+                false,
+                theme,
+            ))
+            .into_any_element();
+    }
+
+    fn system_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> AnyElement {
+        let weak_log = cx.weak_entity();
+        let cur_log = self.settings.log_level;
+        let log_btn = Self::picker_button("settings-log-level", Self::log_level_label(cur_log), move |window, cx| {
+            let mut rows = Vec::new();
+            for val in LogLevel::ALL {
+                let weak_item = weak_log.clone();
+                let icon = match cur_log == val {
+                    true => Some("icons/check.svg"),
+                    false => None,
+                };
+                rows.push(Row::act(Self::log_level_label(val), icon, move |cx: &mut App| {
+                    let _ = weak_item.update(cx, |this, cx| {
+                        this.settings.log_level = val;
+                        this.persist("log_level", val.as_str().to_owned(), cx);
+                        cx.notify();
+                    });
+                }));
+            }
+            let pos = window.mouse_position();
+            let _ = weak_log.update(cx, |this, cx| {
+                this.open_menu(pos, rows, cx);
+            });
+        });
+
+        return div()
+            .flex()
+            .flex_col()
+            .child(Self::setting_row(
+                t!("settings-notifications"),
+                t!("settings-notifications-desc"),
+                Switch::new("settings-notifications", self.settings.notifications_enabled)
+                    .name(t!("settings-notifications"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings.notifications_enabled = !this.settings.notifications_enabled;
+                        this.persist_bool("notifications_enabled", this.settings.notifications_enabled, cx);
+                        cx.notify();
+                    })),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-mpris"),
+                t!("settings-mpris-desc"),
+                Switch::new("settings-mpris", self.settings.mpris_enabled)
+                    .name(t!("settings-mpris"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings.mpris_enabled = !this.settings.mpris_enabled;
+                        this.persist_bool("mpris_enabled", this.settings.mpris_enabled, cx);
+                        cx.notify();
+                    })),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-rich-presence"),
+                t!("settings-rich-presence-desc"),
+                Switch::new("settings-rich-presence", self.settings.rich_presence_enabled)
+                    .name(t!("settings-rich-presence"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings.rich_presence_enabled = !this.settings.rich_presence_enabled;
+                        this.persist_bool("rich_presence_enabled", this.settings.rich_presence_enabled, cx);
+                        cx.notify();
+                    })),
+                false,
+                theme,
+            ))
+            .child(Self::setting_row(t!("settings-log-level"), t!("settings-log-level-desc"), log_btn, false, theme))
+            .child(Self::setting_row(
+                t!("settings-open-log-folder"),
+                t!("settings-open-log-folder-desc"),
+                Button::new("settings-open-logs")
+                    .outline()
+                    .small()
+                    .label(t!("settings-action-open"))
+                    .on_click(cx.listener(|this, _, _, _| {
+                        this.open_data_folder();
+                    })),
+                false,
+                theme,
+            ))
+            .child(Self::info_row(
+                t!("settings-telemetry"),
+                t!("settings-telemetry-desc"),
+                theme,
+            ))
+            .into_any_element();
+    }
+
+    fn about_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> AnyElement {
+        let version = env!("CARGO_PKG_VERSION");
+        let commit = option_env!("JELLIUM_COMMIT").unwrap_or("dev");
+        let date = option_env!("JELLIUM_BUILD_DATE").unwrap_or("unknown");
+        return div()
+            .flex()
+            .flex_col()
+            .child(Self::info_row(
+                t!("settings-about-build"),
+                t!(
+                    "settings-about-build-desc",
+                    version = version,
+                    commit = commit,
+                    date = date
+                ),
+                theme,
+            ))
+            .child(Self::info_row(
+                t!("settings-about-contributors"),
+                t!("settings-about-contributors-desc"),
+                theme,
+            ))
+            .child(Self::info_row(
+                t!("settings-about-license"),
+                t!("settings-about-license-desc"),
+                theme,
+            ))
+            .child(Self::info_row(
+                t!("settings-telemetry"),
+                t!("settings-telemetry-desc"),
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-about-open-data"),
+                t!("settings-about-open-data-desc"),
+                Button::new("settings-open-data")
+                    .outline()
+                    .small()
+                    .label(t!("settings-action-open"))
+                    .on_click(cx.listener(|this, _, _, _| {
+                        this.open_data_folder();
+                    })),
+                true,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-about-reset"),
+                t!("settings-about-reset-desc"),
+                Button::new("settings-reset-all")
+                    .outline()
+                    .small()
+                    .label(t!("settings-about-reset-action"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.reset_all(cx);
+                    })),
+                true,
+                theme,
+            ))
+            .into_any_element();
+    }
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.needs_focus {
+            self.needs_focus = false;
+            let handle = self.focus_handle.clone();
+            window.defer(cx, move |window, cx| {
+                if window.focused(cx).is_none() {
+                    window.focus(&handle, cx);
+                }
+            });
+        }
+        let theme = *cx.theme();
+        let narrow = f32::from(window.bounds().size.width) < NARROW_WIDTH;
+        let head = match narrow {
+            true => NARROW_HEAD,
+            false => PANEL_PAD,
+        };
+        let section_body = match self.section {
+            Section::Appearance => self.appearance_section(&theme, cx),
+            Section::Playback => self.playback_section(&theme, cx),
+            Section::AudioSubtitles => self.audio_subtitles_section(&theme, cx),
+            Section::Keyboard => self.keyboard_section(&theme, cx),
+            Section::Library => self.library_section(&theme, cx),
+            Section::Network => self.network_section(&theme, cx),
+            Section::System => self.system_section(&theme, cx),
+            Section::About => self.about_section(&theme, cx),
+        };
+        let layout = div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .gap(px(NAV_GAP))
+            .child(self.nav_list(&theme, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(
+                        Scroller::new("settings-scroll", &self.scrollbar)
+                            .size_full()
+                            .pb(px(PANEL_PAD))
+                            .child(
+                                div()
+                                    .max_w(px(CONTENT_MAX_WIDTH))
+                                    .flex()
+                                    .flex_col()
+                                    .gap_4()
+                                    .child(
+                                        Label::new(self.section.label())
+                                            .heading("settings-section-title", 2)
+                                            .text_size(theme.text(Text::Title))
+                                            .font_weight(FontWeight::SEMIBOLD),
+                                    )
+                                    .when(self.section != Section::About, |this| {
+                                        return this.child(Self::unwired_banner(&theme));
+                                    })
+                                    .child(
+                                        div()
+                                            .rounded(theme.radius)
+                                            .overflow_hidden()
+                                            .border_1()
+                                            .border_color(theme.border.opacity(0.6))
+                                            .child(section_body),
+                                    ),
+                            ),
+                    ),
+            );
+        return div()
+            .id("settings-root")
+            .track_focus(&self.focus_handle)
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .child(self.wash(&theme))
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(22.0))
+                    .px(px(PANEL_PAD))
+                    .pt(px(head))
+                    .child(
+                        Label::new(t!("settings-title"))
+                            .heading("settings-title", 1)
+                            .text_size(theme.text(Text::Display))
+                            .font_weight(FontWeight::BOLD),
+                    )
+                    .child(layout),
+            );
+    }
+}

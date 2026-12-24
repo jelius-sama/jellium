@@ -27,6 +27,7 @@ use screens::library::{LibraryEvent, LibraryKind, LibraryScope, LibraryView};
 use screens::login::{LoginEvent, LoginView};
 use screens::placeholder::PlaceholderView;
 use screens::recents::{RecentsEvent, RecentsView};
+use screens::settings::{SettingsEvent, SettingsView};
 use screens::splash::SplashView;
 use views::chrome::toasts::ToastStack;
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH, TopBarEvent, TopBarView, search_scope};
@@ -56,6 +57,7 @@ enum Screen {
     Recents(Entity<RecentsView>),
     Library(Entity<LibraryView>),
     Detail(Entity<DetailView>),
+    Settings(Entity<SettingsView>),
     Account(Entity<AccountView>),
     Placeholder(Entity<PlaceholderView>),
 }
@@ -73,6 +75,7 @@ impl Screen {
             Screen::Recents(recents) => recents.into(),
             Screen::Library(library) => library.into(),
             Screen::Detail(detail) => detail.into(),
+            Screen::Settings(settings) => settings.into(),
             Screen::Account(account) => account.into(),
             Screen::Placeholder(placeholder) => placeholder.into(),
         }
@@ -190,6 +193,7 @@ impl RootView {
             Destination::Shows if matches!(self.screen, Screen::Shows(_)) => None,
             Destination::Favorites if matches!(self.screen, Screen::Favorites(_)) => None,
             Destination::Recents if matches!(self.screen, Screen::Recents(_)) => None,
+            Destination::Settings if matches!(self.screen, Screen::Settings(_)) => None,
             Destination::Account if matches!(self.screen, Screen::Account(_)) => None,
             Destination::Login => Some(Screen::Login(Self::open_login(cx))),
             Destination::Home => Some(match &self.session {
@@ -274,6 +278,10 @@ impl RootView {
                 }
                 None => Some(Screen::Login(Self::open_login(cx))),
             },
+            Destination::Settings => Some(match &self.session {
+                Some(session) => Screen::Settings(Self::open_settings(session, cx)),
+                None => Screen::Login(Self::open_login(cx)),
+            }),
             Destination::Account => Some(match &self.session {
                 Some(session) => Screen::Account(Self::open_account(session, cx)),
                 None => Screen::Login(Self::open_login(cx)),
@@ -399,6 +407,13 @@ impl RootView {
         return detail;
     }
 
+    /// Builds the settings screen and subscribes to its dropdown events.
+    fn open_settings(session: &Session, cx: &mut Context<Self>) -> Entity<SettingsView> {
+        let settings = cx.new(|cx| return SettingsView::new(session.clone(), cx));
+        cx.subscribe(&settings, Self::on_settings_event).detach();
+        return settings;
+    }
+
     /// Builds the account page and signs the root up for signing out.
     fn open_account(session: &Session, cx: &mut Context<Self>) -> Entity<AccountView> {
         let account = cx.new(|_| return AccountView::new(session.clone()));
@@ -464,6 +479,7 @@ impl RootView {
                 Screen::Recents(recents) => recents.clone().into(),
                 Screen::Library(library) => library.clone().into(),
                 Screen::Detail(detail) => detail.clone().into(),
+                Screen::Settings(settings) => settings.clone().into(),
                 Screen::Account(account) => account.clone().into(),
                 Screen::Placeholder(placeholder) => placeholder.clone().into(),
             };
@@ -579,6 +595,11 @@ impl RootView {
                     self.screen = Screen::Detail(Self::open_detail(session, id, kind, cx));
                 }
             }
+            Destination::Settings => {
+                if let Some(session) = &self.session {
+                    self.screen = Screen::Settings(Self::open_settings(session, cx));
+                }
+            }
             Destination::Account => {
                 if let Some(session) = &self.session {
                     self.screen = Screen::Account(Self::open_account(session, cx));
@@ -692,6 +713,21 @@ impl RootView {
     ) {
         match event {
             DetailEvent::Dropdown(dropdown) => {
+                this.dropdown = Some(dropdown.clone());
+                cx.subscribe(dropdown, Self::on_dropdown_event).detach();
+                cx.notify();
+            }
+        }
+    }
+
+    fn on_settings_event(
+        this: &mut Self,
+        _settings: Entity<SettingsView>,
+        event: &SettingsEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            SettingsEvent::Dropdown(dropdown) => {
                 this.dropdown = Some(dropdown.clone());
                 cx.subscribe(dropdown, Self::on_dropdown_event).detach();
                 cx.notify();
@@ -906,6 +942,12 @@ impl Render for RootView {
                 }
                 Screen::Detail(detail) => {
                     let handle = detail.read(cx).focus_handle(cx);
+                    window.defer(cx, move |window, cx| {
+                        window.focus(&handle, cx);
+                    });
+                }
+                Screen::Settings(settings) => {
+                    let handle = settings.read(cx).focus_handle(cx);
                     window.defer(cx, move |window, cx| {
                         window.focus(&handle, cx);
                     });
