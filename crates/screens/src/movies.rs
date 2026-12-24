@@ -1,0 +1,1118 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+ */
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    Hsla, IntoElement, KeyDownEvent, MouseButton, Pixels, Point, Render, ScrollHandle,
+    SharedString, Window, div, point, prelude::*, px,
+};
+
+use i18n::t;
+use jellyfin::{Item, MovieFilter, Session, SortField, SortOrder};
+use router::Destination;
+use state::toast::{Kind, Toasts};
+use ui::{
+    ActiveTheme as _, Button, CoverPalette, Label, Scrollbar, Scroller, Skeleton, TabBar, Text,
+};
+
+use views::cards::{
+    self, Act, CARD_FOCUS_INSET, CardEvent, CardView, POSTER_HEIGHT, POSTER_WIDTH,
+};
+use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
+use views::dropdown::{DropdownView, Row};
+use views::pick;
+
+const PANEL_PAD: f32 = 32.0;
+const SECTION_GAP: f32 = 22.0;
+const TITLE_GAP: f32 = 14.0;
+const GRID_GAP: f32 = 16.0;
+const ROW_PAD: f32 = 2.0;
+const WASH_HEIGHT: f32 = 300.0;
+const WASH_ALPHA: f32 = 0.5;
+const PALETTE_EDGE: u32 = 300;
+const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
+const PAGE_SIZE: usize = 35;
+const LOAD_MORE_MARGIN: f32 = 450.0;
+
+pub enum MoviesEvent {
+    Dropdown(Entity<DropdownView>),
+}
+
+impl EventEmitter<MoviesEvent> for MoviesView {}
+
+enum Load {
+    Loading,
+    Failed(String),
+    Ready,
+}
+
+pub struct MoviesView {
+    session: Session,
+    filter: MovieFilter,
+    sort: SortField,
+    order: SortOrder,
+    load: Load,
+    load_gen: u64,
+    items: Vec<Item>,
+    cards: Vec<Entity<CardView>>,
+    total: usize,
+    has_more: bool,
+    loading_more: bool,
+    load_more_failed: bool,
+    measured_count: Cell<usize>,
+    tint: Option<CoverPalette>,
+    scrollbar: Entity<Scrollbar>,
+    scroller_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    row_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    last_cols: Cell<usize>,
+    focus_handle: FocusHandle,
+    needs_focus: bool,
+    focused: Option<usize>,
+}
+
+impl Focusable for MoviesView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        return self.focus_handle.clone();
+    }
+}
+
+impl MoviesView {
+    pub fn new(session: Session, cx: &mut Context<Self>) -> Self {
+        let me = cx.entity_id();
+        let scrollbar = cx.new(move |_| Scrollbar::new(ScrollHandle::new()).watching(me));
+        let mut this = Self {
+            session,
+            filter: MovieFilter::default(),
+            sort: SortField::default(),
+            order: SortOrder::default(),
+            load: Load::Loading,
+            load_gen: 0,
+            items: Vec::new(),
+            cards: Vec::new(),
+            total: 0,
+            has_more: false,
+            loading_more: false,
+            load_more_failed: false,
+            measured_count: Cell::new(0),
+            tint: None,
+            scrollbar,
+            scroller_bounds: Rc::new(Cell::new(None)),
+            row_bounds: Rc::new(RefCell::new(Vec::new())),
+            last_cols: Cell::new(1),
+            focus_handle: cx.focus_handle(),
+            needs_focus: true,
+            focused: None,
+        };
+        this.reload(cx);
+        return this;
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        self.load_gen = self.load_gen.wrapping_add(1);
+        let generation = self.load_gen;
+        self.load = Load::Loading;
+        self.items.clear();
+        self.cards.clear();
+        self.total = 0;
+        self.has_more = false;
+        self.loading_more = false;
+        self.load_more_failed = false;
+        self.measured_count.set(0);
+        self.tint = None;
+        self.focused = None;
+        self.row_bounds.borrow_mut().clear();
+        self.scrollbar
+            .read(cx)
+            .scroll()
+            .set_offset(point(px(0.0), px(0.0)));
+
+        let session = self.session.clone();
+        let filter = self.filter;
+        let sort = self.sort;
+        let order = self.order;
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::movies(&session, filter, sort, order, 0, PAGE_SIZE);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.load_gen != generation {
+                    return;
+                }
+                let page = match read {
+                    Ok(page) => page,
+                    Err(err) => {
+                        this.load = Load::Failed(err.to_string());
+                        cx.notify();
+                        return;
+                    }
+                };
+                let count = page.items.len();
+                this.total = page.total;
+                this.has_more = count >= PAGE_SIZE && count < page.total;
+                let session = &this.session;
+                this.cards = page
+                    .items
+                    .iter()
+                    .map(|item| return Self::open_card(session, item, cx))
+                    .collect();
+                this.items = page.items;
+                this.load = Load::Ready;
+                this.sample_tint(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn load_more(&mut self, cx: &mut Context<Self>) {
+        if !self.has_more || self.loading_more {
+            return;
+        }
+        self.loading_more = true;
+        self.load_more_failed = false;
+        let generation = self.load_gen;
+        let start = self.items.len();
+        let session = self.session.clone();
+        let filter = self.filter;
+        let sort = self.sort;
+        let order = self.order;
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::movies(&session, filter, sort, order, start, PAGE_SIZE);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.load_gen != generation {
+                    return;
+                }
+                this.loading_more = false;
+                let page = match read {
+                    Ok(page) => page,
+                    Err(err) => {
+                        this.load_more_failed = true;
+                        Toasts::with_detail(
+                            Kind::Failed,
+                            t!("movies-load-more-failed"),
+                            err.to_string(),
+                            cx,
+                        );
+                        cx.notify();
+                        return;
+                    }
+                };
+                let fetched = page.items.len();
+                this.total = page.total.max(this.items.len());
+                let seen: HashSet<String> =
+                    this.items.iter().map(|item| return item.id.clone()).collect();
+                let mut added = Vec::new();
+                for item in page.items {
+                    if !seen.contains(&item.id) {
+                        added.push(item);
+                    }
+                }
+                let session = &this.session;
+                for item in &added {
+                    this.cards.push(Self::open_card(session, item, cx));
+                }
+                this.items.extend(added);
+                this.total = this.total.max(this.items.len());
+                this.has_more = fetched >= PAGE_SIZE && this.items.len() < this.total;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_card(session: &Session, item: &Item, cx: &mut Context<Self>) -> Entity<CardView> {
+        let card = cx.new(|_| return cards::card(session, item, false, Destination::Detail));
+        cx.subscribe(&card, Self::on_card_event).detach();
+        return card;
+    }
+
+    fn set_filter(&mut self, filter: MovieFilter, cx: &mut Context<Self>) {
+        if self.filter == filter {
+            return;
+        }
+        self.filter = filter;
+        self.reload(cx);
+    }
+
+    fn set_sort(&mut self, sort: SortField, cx: &mut Context<Self>) {
+        if self.sort == sort {
+            return;
+        }
+        self.sort = sort;
+        self.order = sort.default_order();
+        self.reload(cx);
+    }
+
+    fn set_order(&mut self, order: SortOrder, cx: &mut Context<Self>) {
+        if self.order == order {
+            return;
+        }
+        self.order = order;
+        self.reload(cx);
+    }
+
+    fn sort_label(sort: SortField) -> SharedString {
+        return match sort {
+            SortField::DateAdded => t!("movies-sort-date-added"),
+            SortField::Title => t!("movies-sort-title"),
+            SortField::Year => t!("movies-sort-year"),
+            SortField::Rating => t!("movies-sort-rating"),
+            SortField::Runtime => t!("movies-sort-runtime"),
+            SortField::DatePlayed => t!("movies-sort-date-played"),
+        };
+    }
+
+    fn order_label(sort: SortField, order: SortOrder) -> SharedString {
+        return match (sort, order) {
+            (SortField::Title, SortOrder::Ascending) => t!("movies-sort-title-asc"),
+            (SortField::Title, SortOrder::Descending) => t!("movies-sort-title-desc"),
+            (SortField::Rating, SortOrder::Descending) => t!("movies-sort-highest"),
+            (SortField::Rating, SortOrder::Ascending) => t!("movies-sort-lowest"),
+            (SortField::Runtime, SortOrder::Descending) => t!("movies-sort-longest"),
+            (SortField::Runtime, SortOrder::Ascending) => t!("movies-sort-shortest"),
+            (_, SortOrder::Descending) => t!("movies-sort-descending"),
+            (_, SortOrder::Ascending) => t!("movies-sort-ascending"),
+        };
+    }
+
+    fn open_sort_menu(&self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let mut rows = Vec::new();
+        for field in SortField::ALL {
+            let weak = cx.weak_entity();
+            let icon = match self.sort == field {
+                true => Some("icons/check.svg"),
+                false => None,
+            };
+            rows.push(Row::act(Self::sort_label(field), icon, move |cx: &mut App| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.set_sort(field, cx);
+                });
+            }));
+        }
+        rows.push(Row::rule());
+        for order in [SortOrder::Descending, SortOrder::Ascending] {
+            let weak = cx.weak_entity();
+            let icon = match self.order == order {
+                true => Some("icons/check.svg"),
+                false => None,
+            };
+            rows.push(Row::act(
+                Self::order_label(self.sort, order),
+                icon,
+                move |cx: &mut App| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.set_order(order, cx);
+                    });
+                },
+            ));
+        }
+        let dropdown = cx.new(|cx| return DropdownView::menu(position, rows, cx));
+        cx.emit(MoviesEvent::Dropdown(dropdown));
+    }
+
+    fn open_dropdown_for(
+        &self,
+        item: &Item,
+        to: Destination,
+        position: Point<Pixels>,
+        keyboard: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let weak = cx.weak_entity();
+        let on_act = Rc::new(move |act: Act, cx: &mut App| {
+            let _ = weak.update(cx, |this, cx| this.act(act, cx));
+        });
+        let rows = cards::rows(item, to, on_act);
+        let session = self.session.clone();
+        let item_id = item.id.clone();
+        let dropdown = cx.new(|cx| {
+            let mut view = DropdownView::new(position, rows, session, item_id, cx);
+            if keyboard {
+                view.select_first();
+            }
+            return view;
+        });
+        cx.emit(MoviesEvent::Dropdown(dropdown));
+    }
+
+    fn set_card_focused(&self, idx: usize, focused: bool, cx: &mut Context<Self>) {
+        if let Some(card) = self.cards.get(idx) {
+            card.update(cx, |card, cx| {
+                card.set_focused(focused, cx);
+            });
+        }
+    }
+
+    fn clear_focus(&mut self, cx: &mut Context<Self>) {
+        if let Some(prev) = self.focused.take() {
+            self.set_card_focused(prev, false, cx);
+            cx.notify();
+        }
+    }
+
+    fn set_focus(&mut self, next: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(prev) = self.focused
+            && self.focused != next
+        {
+            self.set_card_focused(prev, false, cx);
+        }
+        self.focused = next;
+        if let Some(idx) = next {
+            self.set_card_focused(idx, true, cx);
+            self.scroll_focused_into_view(idx, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn scroll_focused_into_view(&self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let cols = self.last_cols.get().max(1);
+        let row_idx = idx / cols;
+        let Some(row_rect) = self.row_bounds.borrow().get(row_idx).copied() else {
+            return;
+        };
+        let Some(scroller_rect) = self.scroller_bounds.get() else {
+            return;
+        };
+        let scroller_top = f32::from(scroller_rect.origin.y);
+        let scroller_bottom = f32::from(scroller_rect.bottom());
+        let row_top = f32::from(row_rect.origin.y);
+        let row_bottom = f32::from(row_rect.bottom());
+        let current_y = f32::from(self.scrollbar.read(cx).offset()).max(0.0);
+        let max_y = f32::from(self.scrollbar.read(cx).hidden()).max(0.0);
+        let mut target_y = current_y;
+        if row_bottom + PANEL_PAD > scroller_bottom {
+            target_y = current_y + (row_bottom + PANEL_PAD - scroller_bottom);
+        } else if row_top - PANEL_PAD < scroller_top {
+            target_y = current_y - (scroller_top - (row_top - PANEL_PAD));
+        }
+        target_y = target_y.clamp(0.0, max_y);
+        if (target_y - current_y).abs() > 1.0 {
+            if cx.reduce_motion() {
+                self.scrollbar
+                    .read(cx)
+                    .scroll()
+                    .set_offset(point(px(0.0), px(-target_y)));
+            } else {
+                self.scrollbar.update(cx, |bar, _| {
+                    bar.aim(px(-target_y), window);
+                });
+            }
+        }
+    }
+
+    fn focused_anchor(&self, idx: usize) -> Point<Pixels> {
+        let cols = self.last_cols.get().max(1);
+        let row_idx = idx / cols;
+        let col_idx = idx % cols;
+        let outer_w = POSTER_WIDTH + CARD_FOCUS_INSET * 2.0;
+        let col_gap = (GRID_GAP - CARD_FOCUS_INSET * 2.0).max(4.0);
+        if let Some(row_rect) = self.row_bounds.borrow().get(row_idx).copied() {
+            let x = row_rect.origin.x + px(col_idx as f32 * (outer_w + col_gap) + 16.0);
+            let y = row_rect.origin.y + px(16.0);
+            return point(x, y);
+        }
+        return point(px(PANEL_PAD), px(PANEL_PAD));
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.load, Load::Ready) || self.cards.is_empty() {
+            return;
+        }
+        let mods = event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+
+        if key == "menu" || key == "contextmenu" || (key == "f10" && mods.shift) {
+            let Some(idx) = self.focused else {
+                return;
+            };
+            let Some(card) = self.cards.get(idx) else {
+                return;
+            };
+            let item = card.read(cx).item().clone();
+            let to = card.read(cx).destination().clone();
+            let anchor = self.focused_anchor(idx);
+            self.open_dropdown_for(&item, to, anchor, true, cx);
+            cx.stop_propagation();
+            return;
+        }
+
+        if mods.control || mods.alt || mods.platform || mods.function {
+            return;
+        }
+
+        let len = self.cards.len();
+        let cols = self.last_cols.get().max(1);
+        match key {
+            "left" => {
+                let next = match self.focused {
+                    Some(idx) => idx.saturating_sub(1),
+                    None => 0,
+                };
+                self.set_focus(Some(next), window, cx);
+                cx.stop_propagation();
+            }
+            "right" => {
+                let next = match self.focused {
+                    Some(idx) => (idx + 1).min(len - 1),
+                    None => 0,
+                };
+                self.set_focus(Some(next), window, cx);
+                cx.stop_propagation();
+            }
+            "down" => {
+                let next = match self.focused {
+                    Some(idx) => (idx + cols).min(len - 1),
+                    None => 0,
+                };
+                self.set_focus(Some(next), window, cx);
+                cx.stop_propagation();
+            }
+            "up" => {
+                let next = match self.focused {
+                    Some(idx) => idx.saturating_sub(cols),
+                    None => 0,
+                };
+                self.set_focus(Some(next), window, cx);
+                cx.stop_propagation();
+            }
+            "enter" => {
+                let Some(idx) = self.focused else {
+                    return;
+                };
+                let Some(card) = self.cards.get(idx) else {
+                    return;
+                };
+                let item = card.read(cx).item().clone();
+                let to = card.read(cx).destination().clone();
+                self.press(&item, &to, cx);
+                cx.stop_propagation();
+            }
+            "escape" if self.focused.is_some() => {
+                self.clear_focus(cx);
+                cx.stop_propagation();
+            }
+            _ => {}
+        }
+    }
+
+    fn press(&self, item: &Item, to: &Destination, cx: &mut Context<Self>) {
+        pick::set(to.clone(), item.clone(), cx);
+        router::navigate(to.clone(), cx);
+    }
+
+    fn state_of(&self, id: &str, read: impl Fn(&Item) -> bool) -> Option<bool> {
+        return self
+            .items
+            .iter()
+            .find(|item| return item.id == id)
+            .map(read);
+    }
+
+    fn apply_state(&mut self, id: &str, apply: &dyn Fn(&mut Item), cx: &mut Context<Self>) {
+        for item in &mut self.items {
+            if item.id == id {
+                apply(item);
+            }
+        }
+        for card in &self.cards {
+            card.update(cx, |card, cx| {
+                if card.item().id == id {
+                    let mut item = card.item().clone();
+                    apply(&mut item);
+                    card.apply(item, cx);
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    fn drop_item(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(pos) = self.items.iter().position(|item| return item.id == id) else {
+            return;
+        };
+        self.items.remove(pos);
+        self.cards.remove(pos);
+        self.total = self.total.saturating_sub(1);
+        if let Some(focused) = self.focused {
+            if self.cards.is_empty() {
+                self.focused = None;
+            } else if focused >= pos {
+                let next = focused.min(self.cards.len() - 1);
+                self.focused = Some(next);
+                self.set_card_focused(next, true, cx);
+            }
+        }
+        if pos == 0 {
+            self.sample_tint(cx);
+        }
+        cx.notify();
+    }
+
+    fn act(&mut self, act: Act, cx: &mut Context<Self>) {
+        let session = self.session.clone();
+        match act {
+            Act::Favorite(id) => {
+                let favorite = self
+                    .state_of(&id, |item| return item.favorite)
+                    .unwrap_or(false);
+                cx.spawn(async move |this, cx| {
+                    let answer = cx
+                        .background_executor()
+                        .spawn({
+                            let session = session.clone();
+                            let id = id.clone();
+                            async move {
+                                return jellyfin::favorite(&session, &id, !favorite);
+                            }
+                        })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        match answer {
+                            Ok(state) => {
+                                let favorite = state.favorite;
+                                this.apply_state(
+                                    &id,
+                                    &|item| {
+                                        item.favorite = favorite;
+                                    },
+                                    cx,
+                                );
+                                Toasts::show(
+                                    Kind::Success,
+                                    match favorite {
+                                        true => t!("toast-favorite-added"),
+                                        false => t!("toast-favorite-removed"),
+                                    },
+                                    cx,
+                                );
+                                if !favorite && this.filter == MovieFilter::Favorites {
+                                    this.drop_item(&id, cx);
+                                }
+                            }
+                            Err(err) => Toasts::with_detail(
+                                Kind::Failed,
+                                t!("toast-favorite-failed"),
+                                err.to_string(),
+                                cx,
+                            ),
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            Act::Watched(id) => {
+                let played = self
+                    .state_of(&id, |item| return item.played)
+                    .unwrap_or(false);
+                cx.spawn(async move |this, cx| {
+                    let answer = cx
+                        .background_executor()
+                        .spawn({
+                            let session = session.clone();
+                            let id = id.clone();
+                            async move {
+                                return jellyfin::played(&session, &id, !played);
+                            }
+                        })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        match answer {
+                            Ok(state) => {
+                                let (played, position) = (state.played, state.position);
+                                this.apply_state(
+                                    &id,
+                                    &|item| {
+                                        item.played = played;
+                                        item.position = position;
+                                    },
+                                    cx,
+                                );
+                                Toasts::show(
+                                    Kind::Success,
+                                    match played {
+                                        true => t!("toast-watched"),
+                                        false => t!("toast-unwatched"),
+                                    },
+                                    cx,
+                                );
+                                if played && this.filter == MovieFilter::Unwatched {
+                                    this.drop_item(&id, cx);
+                                }
+                            }
+                            Err(err) => Toasts::with_detail(
+                                Kind::Failed,
+                                t!("toast-watched-failed"),
+                                err.to_string(),
+                                cx,
+                            ),
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            Act::Refresh(id) => {
+                cx.spawn(async move |this, cx| {
+                    let answer = cx
+                        .background_executor()
+                        .spawn({
+                            let session = session.clone();
+                            let id = id.clone();
+                            async move {
+                                return match jellyfin::refresh(&session, &id) {
+                                    Ok(_) => jellyfin::item(&session, &id),
+                                    Err(err) => Err(err),
+                                };
+                            }
+                        })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        match answer {
+                            Ok(item) => {
+                                this.apply_state(
+                                    &id,
+                                    &|into| {
+                                        *into = item.clone();
+                                    },
+                                    cx,
+                                );
+                                Toasts::show(Kind::Success, t!("toast-metadata-refreshed"), cx);
+                            }
+                            Err(err) => Toasts::with_detail(
+                                Kind::Failed,
+                                t!("toast-metadata-failed"),
+                                err.to_string(),
+                                cx,
+                            ),
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+        }
+    }
+
+    fn on_card_event(
+        this: &mut Self,
+        card: Entity<CardView>,
+        event: &CardEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            CardEvent::Press => {
+                let item = card.read(cx).item().clone();
+                let to = card.read(cx).destination().clone();
+                this.press(&item, &to, cx);
+            }
+            CardEvent::ContextMenu { position } => {
+                let item = card.read(cx).item().clone();
+                let to = card.read(cx).destination().clone();
+                this.open_dropdown_for(&item, to, *position, false, cx);
+            }
+        }
+    }
+
+    fn sample_tint(&self, cx: &mut Context<Self>) {
+        let url = self
+            .items
+            .first()
+            .and_then(|item| return jellyfin::cover(&self.session, item, PALETTE_EDGE));
+        let Some(url) = url else {
+            return;
+        };
+        let palette = ui::palette(url, cx);
+        cx.spawn(async move |this, cx| {
+            let palette = palette.await;
+            let _ = this.update(cx, |this, cx| {
+                this.tint = Some(palette);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn wash(&self) -> Option<AnyElement> {
+        let Some(palette) = self.tint else {
+            return None;
+        };
+        let mut wash = ui::Wash::new();
+        let mut blobs = 0;
+        if let Some(primary) = palette.primary {
+            wash = wash.blob(
+                Hsla {
+                    a: WASH_ALPHA,
+                    ..primary
+                },
+                [0.15, 0.20],
+                [0.40, 0.70],
+            );
+            blobs += 1;
+        }
+        if let Some(secondary) = palette.secondary {
+            wash = wash.blob(
+                Hsla {
+                    a: WASH_ALPHA,
+                    ..secondary
+                },
+                [0.55, 0.0],
+                [0.45, 0.80],
+            );
+            blobs += 1;
+        }
+        if blobs == 0 {
+            return None;
+        }
+        return Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(WASH_HEIGHT))
+                .child(wash)
+                .into_any_element(),
+        );
+    }
+
+    fn header(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let weak_filter = cx.weak_entity();
+        let filter_options = [
+            (MovieFilter::All, t!("movies-filter-all")),
+            (MovieFilter::Unwatched, t!("movies-filter-unwatched")),
+            (MovieFilter::Favorites, t!("movies-filter-favorites")),
+        ];
+        let sort_label = Self::sort_label(self.sort);
+        let title_count = match self.load {
+            Load::Ready => Some(t!("movies-count", count = self.total)),
+            _ => None,
+        };
+        return div()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(TITLE_GAP))
+                    .child(
+                        Label::new(t!("movies-title"))
+                            .heading("movies-title", 1)
+                            .text_size(theme.text(Text::Display))
+                            .font_weight(FontWeight::BOLD),
+                    )
+                    .when_some(title_count, |this, count| {
+                        return this.child(
+                            Label::new(count)
+                                .text_size(theme.text(Text::Label))
+                                .text_color(theme.muted_foreground),
+                        );
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.0))
+                    .child(TabBar::segmented(
+                        "movies-filter",
+                        filter_options,
+                        self.filter,
+                        move |filter, _, cx| {
+                            let filter = *filter;
+                            let _ = weak_filter.update(cx, |this, cx| {
+                                this.set_filter(filter, cx);
+                            });
+                        },
+                    ))
+                    .child(
+                        Button::new("movies-sort")
+                            .outline()
+                            .small()
+                            .label(t!("movies-sort-button", field = &sort_label))
+                            .trailing("icons/chevron-down.svg")
+                            .on_click(cx.listener(|this, _event, window, cx| {
+                                this.open_sort_menu(window.mouse_position(), cx);
+                            })),
+                    ),
+            );
+    }
+
+    fn skeleton_grid(&self, cols: usize) -> impl IntoElement {
+        let col_gap = (GRID_GAP - CARD_FOCUS_INSET * 2.0).max(4.0);
+        return div()
+            .flex()
+            .flex_col()
+            .gap(px(GRID_GAP))
+            .children((0..2).map(move |_| {
+                return div().flex().gap(px(col_gap)).children((0..cols).map(|_| {
+                    return div()
+                        .p(px(CARD_FOCUS_INSET))
+                        .flex_none()
+                        .child(
+                            Skeleton::new()
+                                .w(px(POSTER_WIDTH))
+                                .h(px(POSTER_HEIGHT))
+                                .rounded(px(8.0)),
+                        );
+                }));
+            }));
+    }
+
+    fn loading_more_row(&self, cols: usize) -> impl IntoElement {
+        let col_gap = (GRID_GAP - CARD_FOCUS_INSET * 2.0).max(4.0);
+        return div().flex().gap(px(col_gap)).children((0..cols).map(|_| {
+            return div()
+                .p(px(CARD_FOCUS_INSET))
+                .flex_none()
+                .child(
+                    Skeleton::new()
+                        .w(px(POSTER_WIDTH))
+                        .h(px(POSTER_HEIGHT))
+                        .rounded(px(8.0)),
+                );
+        }));
+    }
+
+    fn failed(&self, err: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = *cx.theme();
+        return div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .py(px(64.0))
+            .gap_3()
+            .child(Label::new(t!("movies-load-failed")).vacant())
+            .child(
+                Label::new(err.to_owned())
+                    .text_size(theme.text(Text::Label))
+                    .text_color(theme.muted_foreground),
+            )
+            .child(
+                Button::new("movies-retry")
+                    .ghost()
+                    .label(t!("movies-retry"))
+                    .on_click(cx.listener(|this, _event, _window, cx| {
+                        this.reload(cx);
+                    })),
+            );
+    }
+
+    fn empty_label(&self) -> SharedString {
+        return match self.filter {
+            MovieFilter::All => t!("movies-empty"),
+            MovieFilter::Unwatched => t!("movies-empty-unwatched"),
+            MovieFilter::Favorites => t!("movies-empty-favorites"),
+        };
+    }
+
+    fn grid(&self, cols: usize, cx: &mut Context<Self>) -> AnyElement {
+        if self.cards.is_empty() {
+            return div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .py(px(64.0))
+                .child(Label::new(self.empty_label()).vacant())
+                .into_any_element();
+        }
+        let col_gap = (GRID_GAP - CARD_FOCUS_INSET * 2.0).max(4.0);
+        let row_bounds = self.row_bounds.clone();
+        let rows: Vec<AnyElement> = self
+            .cards
+            .chunks(cols)
+            .map(|chunk| {
+                return div()
+                    .flex()
+                    .gap(px(col_gap))
+                    .px(px(ROW_PAD))
+                    .children(
+                        chunk
+                            .iter()
+                            .cloned()
+                            .map(|card| return card.into_any_element()),
+                    )
+                    .into_any_element();
+            })
+            .collect();
+        let mut column = div().flex().flex_col().gap(px(GRID_GAP)).child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(GRID_GAP - CARD_FOCUS_INSET))
+                .on_children_prepainted(move |bounds, _window, _cx| {
+                    *row_bounds.borrow_mut() = bounds;
+                })
+                .children(rows),
+        );
+        if self.loading_more {
+            column = column.child(self.loading_more_row(cols));
+        } else if self.load_more_failed {
+            column = column.child(
+                div()
+                    .flex()
+                    .justify_center()
+                    .py(px(16.0))
+                    .child(
+                        Button::new("movies-load-more-retry")
+                            .ghost()
+                            .label(t!("movies-retry"))
+                            .on_click(cx.listener(|this, _event, _window, cx| {
+                                this.load_more(cx);
+                            })),
+                    ),
+            );
+        }
+        return column.into_any_element();
+    }
+}
+
+/// Computes how many poster columns fit inside `panel_width` (excluding outer panel padding).
+fn grid_columns(panel_width: f32) -> usize {
+    let available = (panel_width - PANEL_PAD * 2.0).max(0.0);
+    let outer_w = POSTER_WIDTH + CARD_FOCUS_INSET * 2.0;
+    let col_gap = (GRID_GAP - CARD_FOCUS_INSET * 2.0).max(4.0);
+    let fit = ((available + col_gap) / (outer_w + col_gap)).floor();
+    return (fit as usize).max(1);
+}
+
+/// Returns true when the scroll offset is close enough to the bottom to fetch the next page.
+fn should_load_more(offset: f32, hidden: f32) -> bool {
+    return hidden <= 0.0 || (hidden - offset) <= LOAD_MORE_MARGIN;
+}
+
+impl Render for MoviesView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.needs_focus {
+            self.needs_focus = false;
+            let handle = self.focus_handle.clone();
+            window.defer(cx, move |window, cx| {
+                if window.focused(cx).is_none() {
+                    window.focus(&handle, cx);
+                }
+            });
+        }
+
+        let theme = *cx.theme();
+        let window_width = f32::from(window.bounds().size.width);
+        let narrow = window_width < NARROW_WIDTH;
+        let head = match narrow {
+            true => NARROW_HEAD,
+            false => PANEL_PAD,
+        };
+        let panel_width = match self.scroller_bounds.get() {
+            Some(bounds) if f32::from(bounds.size.width) > 0.0 => f32::from(bounds.size.width),
+            _ => window_width,
+        };
+        let cols = grid_columns(panel_width);
+        self.last_cols.set(cols);
+
+        // Trigger infinite scroll once the current page has been laid out and measured.
+        if matches!(self.load, Load::Ready)
+            && self.has_more
+            && !self.loading_more
+            && !self.load_more_failed
+            && self.scroller_bounds.get().is_some()
+            && self.measured_count.get() == self.items.len()
+        {
+            let bar = self.scrollbar.read(cx);
+            let offset = f32::from(bar.offset()).max(0.0);
+            let hidden = f32::from(bar.hidden()).max(0.0);
+            if should_load_more(offset, hidden) {
+                self.load_more(cx);
+            }
+        }
+
+        let body = match &self.load {
+            Load::Loading => self.skeleton_grid(cols).into_any_element(),
+            Load::Failed(err) => self.failed(err, cx).into_any_element(),
+            Load::Ready => self.grid(cols, cx),
+        };
+        let scroller_bounds = self.scroller_bounds.clone();
+        if matches!(self.load, Load::Ready) {
+            self.measured_count.set(self.items.len());
+        }
+        return div()
+            .id("movies-root")
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _event, _window, cx| {
+                    this.clear_focus(cx);
+                }),
+            )
+            .on_mouse_down_out(cx.listener(|this, _event, _window, cx| {
+                this.clear_focus(cx);
+            }))
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .children(self.wash())
+            .child(
+                div()
+                    .size_full()
+                    .flex_1()
+                    .min_h_0()
+                    .on_children_prepainted(move |bounds, _window, _cx| {
+                        scroller_bounds.set(bounds.into_iter().next());
+                    })
+                    .child(
+                        Scroller::new("movies-scroll", &self.scrollbar)
+                            .size_full()
+                            .px(px(PANEL_PAD))
+                            .pt(px(head))
+                            .pb(px(PANEL_PAD))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(SECTION_GAP))
+                                    .child(self.header(&theme, cx))
+                                    .child(body),
+                            ),
+                    ),
+            );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grid_columns_scales_with_panel_width() {
+        assert_eq!(grid_columns(100.0), 1);
+        assert_eq!(grid_columns(400.0), 2);
+        // 7 posters fit around 1200px+ wide (minus 64px panel padding).
+        assert_eq!(grid_columns(1280.0), 7);
+    }
+
+    #[test]
+    fn should_load_more_triggers_when_unfilled_or_near_bottom() {
+        assert!(should_load_more(0.0, 0.0));
+        assert!(should_load_more(600.0, 900.0));
+        assert!(!should_load_more(100.0, 1200.0));
+    }
+}

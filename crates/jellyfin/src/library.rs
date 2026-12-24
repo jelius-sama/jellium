@@ -144,12 +144,149 @@ pub fn cover(session: &Session, item: &Item, edge: u32) -> Option<String> {
     return Some(url);
 }
 
+/// Filter tabs shown on the Movies library screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MovieFilter {
+    #[default]
+    All,
+    Unwatched,
+    Favorites,
+}
+
+impl MovieFilter {
+    fn query_value(self) -> Option<&'static str> {
+        return match self {
+            MovieFilter::All => None,
+            MovieFilter::Unwatched => Some("IsUnplayed"),
+            MovieFilter::Favorites => Some("IsFavorite"),
+        };
+    }
+}
+
+/// Sort fields supported by Jellyfin library queries.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SortField {
+    #[default]
+    DateAdded,
+    Title,
+    Year,
+    Rating,
+    Runtime,
+    DatePlayed,
+}
+
+impl SortField {
+    pub const ALL: [Self; 6] = [
+        Self::DateAdded,
+        Self::Title,
+        Self::Year,
+        Self::Rating,
+        Self::Runtime,
+        Self::DatePlayed,
+    ];
+
+    fn query_value(self) -> &'static str {
+        return match self {
+            SortField::DateAdded => "DateCreated,SortName",
+            SortField::Title => "SortName",
+            SortField::Year => "ProductionYear,SortName",
+            SortField::Rating => "CommunityRating,SortName",
+            SortField::Runtime => "Runtime,SortName",
+            SortField::DatePlayed => "DatePlayed,SortName",
+        };
+    }
+
+    pub fn default_order(self) -> SortOrder {
+        return match self {
+            SortField::Title => SortOrder::Ascending,
+            _ => SortOrder::Descending,
+        };
+    }
+}
+
+/// Sort direction passed to Jellyfin library queries.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SortOrder {
+    #[default]
+    Descending,
+    Ascending,
+}
+
+impl SortOrder {
+    fn query_value(self) -> &'static str {
+        return match self {
+            SortOrder::Descending => "Descending",
+            SortOrder::Ascending => "Ascending",
+        };
+    }
+}
+
+/// One page of items returned by a paginated library query.
+#[derive(Clone, Debug)]
+pub struct LibraryPage {
+    pub items: Vec<Item>,
+    pub total: usize,
+}
+
+/// Fetches a page of movies matching `filter`, ordered by `sort` and `order`.
+pub fn movies(
+    session: &Session,
+    filter: MovieFilter,
+    sort: SortField,
+    order: SortOrder,
+    start: usize,
+    limit: usize,
+) -> Result<LibraryPage, JellyfinError> {
+    let start_s = start.to_string();
+    let limit_s = limit.to_string();
+    let params = movies_params(filter, sort, order, &start_s, &limit_s);
+    return query_page(
+        session,
+        format!("/Users/{}/Items", session.user_id),
+        &params,
+    );
+}
+
+fn movies_params<'a>(
+    filter: MovieFilter,
+    sort: SortField,
+    order: SortOrder,
+    start: &'a str,
+    limit: &'a str,
+) -> Vec<(&'static str, &'a str)> {
+    let mut params = vec![
+        ("Recursive", "true"),
+        ("IncludeItemTypes", "Movie"),
+        ("Fields", "Genres"),
+        ("SortBy", sort.query_value()),
+        ("SortOrder", order.query_value()),
+        ("StartIndex", start),
+        ("Limit", limit),
+    ];
+    if let Some(filter_value) = filter.query_value() {
+        params.push(("Filters", filter_value));
+    }
+    return params;
+}
+
 /// One round of queries against `path`, answered as the items the query asked for.
 pub(crate) fn query(
     session: &Session,
     path: String,
     query: &[(&str, &str)],
 ) -> Result<Vec<Item>, JellyfinError> {
+    return match query_page(session, path, query) {
+        Ok(page) => Ok(page.items),
+        Err(err) => Err(err),
+    };
+}
+
+/// Runs a query against `path` and returns both parsed items and total record count.
+fn query_page(
+    session: &Session,
+    path: String,
+    query: &[(&str, &str)],
+) -> Result<LibraryPage, JellyfinError> {
     let client = match client::http_client(LIBRARY_TIMEOUT) {
         Ok(client) => client,
         Err(err) => return Err(err),
@@ -176,7 +313,13 @@ pub(crate) fn query(
         Ok(answer) => answer,
         Err(_) => return Err(JellyfinError::InvalidAnswer("library items")),
     };
-    return Ok(answer.items.into_iter().filter_map(WireItem::into_item).collect());
+    let items: Vec<Item> = answer
+        .items
+        .into_iter()
+        .filter_map(WireItem::into_item)
+        .collect();
+    let total = answer.total_record_count.max(items.len());
+    return Ok(LibraryPage { items, total });
 }
 
 /// A query string out of the pairs, the way reqwest's blocking builder takes none.
@@ -202,6 +345,7 @@ fn query_items(session: &Session, query: &[(&str, &str)]) -> Result<Vec<Item>, J
 #[serde(rename_all = "PascalCase", default)]
 struct ItemsAnswer {
     items: Vec<WireItem>,
+    total_record_count: usize,
 }
 
 /// One entry of an Items answer, held as the server words it before [`Item`] is made of it.
@@ -346,6 +490,7 @@ mod tests {
     #[test]
     fn an_answer_becomes_the_items_the_views_read() {
         let answer: ItemsAnswer = serde_json::from_str(ANSWER).expect("the sample parses");
+        assert_eq!(answer.total_record_count, 4);
         let items: Vec<Item> = answer.items.into_iter().filter_map(WireItem::into_item).collect();
         assert_eq!(items.len(), 2, "the nameless entries are dropped");
 
@@ -402,6 +547,45 @@ mod tests {
         };
         assert_eq!(past.progress(), Some(1.));
         assert_eq!(past.remaining(), Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn movies_query_carries_filter_sort_and_paging() {
+        let all = movies_params(
+            MovieFilter::All,
+            SortField::DateAdded,
+            SortOrder::Descending,
+            "0",
+            "35",
+        );
+        assert!(all.contains(&("IncludeItemTypes", "Movie")));
+        assert!(all.contains(&("SortBy", "DateCreated,SortName")));
+        assert!(all.contains(&("SortOrder", "Descending")));
+        assert!(all.contains(&("StartIndex", "0")));
+        assert!(all.contains(&("Limit", "35")));
+        assert!(!all.iter().any(|(key, _)| return *key == "Filters"));
+
+        let unwatched = movies_params(
+            MovieFilter::Unwatched,
+            SortField::Title,
+            SortOrder::Ascending,
+            "35",
+            "35",
+        );
+        assert!(unwatched.contains(&("Filters", "IsUnplayed")));
+        assert!(unwatched.contains(&("SortBy", "SortName")));
+        assert!(unwatched.contains(&("SortOrder", "Ascending")));
+        assert!(unwatched.contains(&("StartIndex", "35")));
+
+        let favorites = movies_params(
+            MovieFilter::Favorites,
+            SortField::Year,
+            SortOrder::Descending,
+            "70",
+            "35",
+        );
+        assert!(favorites.contains(&("Filters", "IsFavorite")));
+        assert!(favorites.contains(&("SortBy", "ProductionYear,SortName")));
     }
 
     #[test]
