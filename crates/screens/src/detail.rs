@@ -23,7 +23,6 @@ use views::cards::{self, Act};
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
 use views::dropdown::{DropdownView, Row};
 use views::media_row::MediaRow;
-use views::pick;
 
 const PANEL_PAD: f32 = 32.0;
 const SECTION_GAP: f32 = 26.0;
@@ -290,10 +289,31 @@ impl DetailView {
         );
     }
 
+    fn play_request_for(&self, item: &Item, from_start: bool) -> views::playback::PlayRequest {
+        if self.kind == DetailKind::Series {
+            let series_name = match &self.load {
+                Load::Ready(detail) => detail.item.name.clone(),
+                _ => item.series.clone().unwrap_or_default(),
+            };
+            let start_from_first = from_start && item.kind == jellyfin::Kind::Series;
+            return views::playback::PlayRequest {
+                initial: item.clone(),
+                from_start,
+                context: views::playback::QueueContext::Series {
+                    series_id: self.item_id.clone(),
+                    series_name,
+                    start_from_first,
+                },
+            };
+        }
+        // Single movie from movie detail screen -> no other items queued.
+        return views::playback::PlayRequest::single(item.clone(), from_start);
+    }
+
     fn open_dropdown_for(
         &self,
         item: &Item,
-        to: Destination,
+        _to: Destination,
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
@@ -303,7 +323,17 @@ impl DetailView {
                 this.act(act, cx);
             });
         });
-        let rows = cards::rows(item, to, on_act);
+        let weak_play = cx.weak_entity();
+        let play_item = item.clone();
+        let on_play: cards::OnPlay = Rc::new(move |from_start, cx| {
+            let req = weak_play
+                .update(cx, |this, _| return this.play_request_for(&play_item, from_start))
+                .unwrap_or_else(|_| {
+                    return views::playback::PlayRequest::single(play_item.clone(), from_start);
+                });
+            views::playback::launch(req, cx);
+        });
+        let rows = cards::rows_with_play(item, on_play, on_act);
         let session = self.session.clone();
         let item_id = item.id.clone();
         let dropdown = cx.new(|cx| return DropdownView::new(position, rows, session, item_id, cx));
@@ -723,12 +753,12 @@ impl DetailView {
                                     .primary()
                                     .label(play_label)
                                     .icon("icons/play-filled.svg")
-                                    .on_click(move |_, _, cx| {
+                                    .on_click(cx.listener(move |this, _, _, cx| {
                                         if let Some(target) = play_item.clone() {
-                                            pick::set(Destination::Watch, target, cx);
-                                            router::navigate(Destination::Watch, cx);
+                                            let req = this.play_request_for(&target, false);
+                                            views::playback::launch(req, cx);
                                         }
-                                    }),
+                                    })),
                             )
                             .when(resumable_movie, |this| {
                                 let start_item = item.clone();
@@ -736,10 +766,10 @@ impl DetailView {
                                     Button::new("detail-play-start")
                                         .secondary()
                                         .label(t!("detail-play-from-start"))
-                                        .on_click(move |_, _, cx| {
-                                            pick::set(Destination::Watch, start_item.clone(), cx);
-                                            router::navigate(Destination::Watch, cx);
-                                        }),
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            let req = this.play_request_for(&start_item, true);
+                                            views::playback::launch(req, cx);
+                                        })),
                                 );
                             })
                             .child(
@@ -1045,9 +1075,19 @@ impl DetailView {
                             row = row.trailing(trailing);
                         }
                         let play_item = item.clone();
+                        let weak_click = weak.clone();
                         row = row.on_click(move |_, cx| {
-                            pick::set(Destination::Watch, play_item.clone(), cx);
-                            router::navigate(Destination::Watch, cx);
+                            let req = weak_click
+                                .update(cx, |this, _| {
+                                    return this.play_request_for(&play_item, false);
+                                })
+                                .unwrap_or_else(|_| {
+                                    return views::playback::PlayRequest::single(
+                                        play_item.clone(),
+                                        false,
+                                    );
+                                });
+                            views::playback::launch(req, cx);
                         });
                         let weak_row = weak.clone();
                         let menu_item = item.clone();

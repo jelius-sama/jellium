@@ -269,7 +269,7 @@ impl RecentsView {
     fn open_dropdown_for(
         &self,
         item: &Item,
-        to: Destination,
+        _to: Destination,
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
@@ -279,7 +279,15 @@ impl RecentsView {
                 this.act(act, cx);
             });
         });
-        let rows = cards::rows(item, to, on_act);
+        let play_item = item.clone();
+        // Recents screen: always queue ONLY the single selected item.
+        let on_play: cards::OnPlay = Rc::new(move |from_start, cx| {
+            views::playback::launch(
+                views::playback::PlayRequest::single(play_item.clone(), from_start),
+                cx,
+            );
+        });
+        let rows = cards::rows_with_play(item, on_play, on_act);
         let session = self.session.clone();
         let item_id = item.id.clone();
         let dropdown = cx.new(|cx| return DropdownView::new(position, rows, session, item_id, cx));
@@ -495,13 +503,22 @@ impl RecentsView {
         let click_item = item.clone();
         let click_to = detail_to.clone();
         row = row.on_click(move |_, cx| {
-            pick::set(click_to.clone(), click_item.clone(), cx);
-            router::navigate(click_to.clone(), cx);
+            if click_to == Destination::Watch {
+                views::playback::launch(
+                    views::playback::PlayRequest::single(click_item.clone(), false),
+                    cx,
+                );
+            } else {
+                pick::set(click_to.clone(), click_item.clone(), cx);
+                router::navigate(click_to.clone(), cx);
+            }
         });
         let play_item = item.clone();
         row = row.play_button(t!("action-play"), move |_, cx| {
-            pick::set(Destination::Watch, play_item.clone(), cx);
-            router::navigate(Destination::Watch, cx);
+            views::playback::launch(
+                views::playback::PlayRequest::single(play_item.clone(), false),
+                cx,
+            );
         });
         let weak = cx.weak_entity();
         let menu_item = item.clone();

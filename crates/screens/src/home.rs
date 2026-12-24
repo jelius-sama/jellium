@@ -322,10 +322,37 @@ impl HomeView {
         return point(px(PANEL_PAD), px(PANEL_PAD));
     }
 
+    fn play_request_for(&self, item: &Item, from_start: bool) -> views::playback::PlayRequest {
+        if let Load::Ready { resume, .. } = &self.load
+            && let Some(pos) = resume.iter().position(|r| return r.id == item.id)
+        {
+            return views::playback::PlayRequest {
+                initial: item.clone(),
+                from_start,
+                context: views::playback::QueueContext::List {
+                    items: resume.clone(),
+                    start_index: pos,
+                },
+            };
+        }
+        return match item.kind {
+            jellyfin::Kind::Series => views::playback::PlayRequest {
+                initial: item.clone(),
+                from_start,
+                context: views::playback::QueueContext::Series {
+                    series_id: item.id.clone(),
+                    series_name: item.name.clone(),
+                    start_from_first: from_start,
+                },
+            },
+            _ => views::playback::PlayRequest::single(item.clone(), from_start),
+        };
+    }
+
     fn open_dropdown_for(
         &self,
         item: &Item,
-        to: Destination,
+        _to: Destination,
         position: Point<Pixels>,
         keyboard: bool,
         cx: &mut Context<Self>,
@@ -334,7 +361,17 @@ impl HomeView {
         let on_act = Rc::new(move |act: Act, cx: &mut App| {
             let _ = weak.update(cx, |this, cx| this.act(act, cx));
         });
-        let rows = cards::rows(item, to, on_act);
+        let weak_play = cx.weak_entity();
+        let play_item = item.clone();
+        let on_play: cards::OnPlay = Rc::new(move |from_start, cx| {
+            let req = weak_play
+                .update(cx, |this, _| return this.play_request_for(&play_item, from_start))
+                .unwrap_or_else(|_| {
+                    return views::playback::PlayRequest::single(play_item.clone(), from_start);
+                });
+            views::playback::launch(req, cx);
+        });
+        let rows = cards::rows_with_play(item, on_play, on_act);
         let session = self.session.clone();
         let item_id = item.id.clone();
         let dropdown = cx.new(|cx| {
@@ -471,6 +508,11 @@ impl HomeView {
     }
 
     fn press(&mut self, item: &Item, to: &Destination, cx: &mut Context<Self>) {
+        if *to == Destination::Watch {
+            let req = self.play_request_for(item, false);
+            views::playback::launch(req, cx);
+            return;
+        }
         pick::set(to.clone(), item.clone(), cx);
         router::navigate(to.clone(), cx);
     }
@@ -841,8 +883,8 @@ impl HomeView {
                                     return;
                                 };
                                 let hero = hero.clone();
-                                pick::set(Destination::Watch, hero, cx);
-                                router::navigate(Destination::Watch, cx);
+                                let req = this.play_request_for(&hero, false);
+                                views::playback::launch(req, cx);
                             })),
                     )
                     .child(

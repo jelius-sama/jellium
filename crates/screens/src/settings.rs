@@ -748,8 +748,8 @@ impl SettingsView {
         return div()
             .flex()
             .flex_col()
-            .child(Self::setting_row(t!("settings-hwdec"), t!("settings-hwdec-desc"), hw_btn, false, theme))
-            .child(Self::setting_row(t!("settings-max-quality"), t!("settings-max-quality-desc"), q_btn, false, theme))
+            .child(Self::setting_row(t!("settings-hwdec"), t!("settings-hwdec-desc"), hw_btn, true, theme))
+            .child(Self::setting_row(t!("settings-max-quality"), t!("settings-max-quality-desc"), q_btn, true, theme))
             .child(Self::setting_row(
                 t!("settings-prefer-direct-play"),
                 t!("settings-prefer-direct-play-desc"),
@@ -760,7 +760,7 @@ impl SettingsView {
                         this.persist_bool("prefer_direct_play", this.settings.prefer_direct_play, cx);
                         cx.notify();
                     })),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -773,7 +773,7 @@ impl SettingsView {
                         this.persist_bool("auto_play_next", this.settings.auto_play_next, cx);
                         cx.notify();
                     })),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -787,7 +787,7 @@ impl SettingsView {
                         cx.notify();
                     });
                 }),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -800,7 +800,7 @@ impl SettingsView {
                         this.persist_bool("remember_volume", this.settings.remember_volume, cx);
                         cx.notify();
                     })),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -815,7 +815,7 @@ impl SettingsView {
                     |s, v| s.default_volume = v,
                     cx,
                 ),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -830,7 +830,7 @@ impl SettingsView {
                     |s, v| s.volume_step = v,
                     cx,
                 ),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -845,7 +845,7 @@ impl SettingsView {
                     |s, v| s.seek_short_secs = v,
                     cx,
                 ),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -860,7 +860,7 @@ impl SettingsView {
                     |s, v| s.seek_long_secs = v,
                     cx,
                 ),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -875,7 +875,7 @@ impl SettingsView {
                     |s, v| s.watched_threshold = v,
                     cx,
                 ),
-                false,
+                true,
                 theme,
             ))
             .into_any_element();
@@ -961,15 +961,15 @@ impl SettingsView {
                 t!("settings-audio-languages"),
                 t!("settings-audio-languages-desc"),
                 div().w(px(220.0)).child(self.audio_languages.clone()),
-                false,
+                true,
                 theme,
             ))
-            .child(Self::setting_row(t!("settings-subtitle-mode"), t!("settings-subtitle-mode-desc"), mode_btn, false, theme))
+            .child(Self::setting_row(t!("settings-subtitle-mode"), t!("settings-subtitle-mode-desc"), mode_btn, true, theme))
             .child(Self::setting_row(
                 t!("settings-subtitle-languages"),
                 t!("settings-subtitle-languages-desc"),
                 div().w(px(220.0)).child(self.subtitle_languages.clone()),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -982,14 +982,14 @@ impl SettingsView {
                         this.persist_bool("prefer_sdh", this.settings.prefer_sdh, cx);
                         cx.notify();
                     })),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
                 t!("settings-subtitle-font"),
                 t!("settings-subtitle-font-desc"),
                 div().w(px(200.0)).child(self.subtitle_font.clone()),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -1004,11 +1004,11 @@ impl SettingsView {
                     |s, v| s.subtitle_size = v,
                     cx,
                 ),
-                false,
+                true,
                 theme,
             ))
-            .child(Self::setting_row(t!("settings-subtitle-color"), t!("settings-subtitle-color-desc"), color_btn, false, theme))
-            .child(Self::setting_row(t!("settings-subtitle-edge"), t!("settings-subtitle-edge-desc"), edge_btn, false, theme))
+            .child(Self::setting_row(t!("settings-subtitle-color"), t!("settings-subtitle-color-desc"), color_btn, true, theme))
+            .child(Self::setting_row(t!("settings-subtitle-edge"), t!("settings-subtitle-edge-desc"), edge_btn, true, theme))
             .child(Self::setting_row(
                 t!("settings-subtitle-bg-box"),
                 t!("settings-subtitle-bg-box-desc"),
@@ -1019,7 +1019,7 @@ impl SettingsView {
                         this.persist_bool("subtitle_bg_box", this.settings.subtitle_bg_box, cx);
                         cx.notify();
                     })),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -1034,7 +1034,7 @@ impl SettingsView {
                     |s, v| s.subtitle_position = v,
                     cx,
                 ),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -1049,7 +1049,7 @@ impl SettingsView {
                     |s, v| s.subtitle_delay_step_ms = v,
                     cx,
                 ),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -1062,7 +1062,7 @@ impl SettingsView {
                         this.persist_bool("use_embedded_ass_style", this.settings.use_embedded_ass_style, cx);
                         cx.notify();
                     })),
-                false,
+                true,
                 theme,
             ))
             .into_any_element();
