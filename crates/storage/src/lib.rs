@@ -8,12 +8,18 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
+mod settings;
+
 use std::fmt;
 use std::path::PathBuf;
 
 use rusqlite::Connection;
 
 use jellyfin::Session;
+pub use settings::{
+    HwDec, ImageQuality, LogLevel, MaxQuality, Settings, SkipMode, SubtitleColor, SubtitleEdge,
+    SubtitleMode, ThemeChoice, VimNavigation,
+};
 
 /// The name of the database file inside the app's own data directory.
 const FILE: &str = "jellium.db";
@@ -28,6 +34,10 @@ const SCHEMA: &str = "
         username TEXT NOT NULL,
         token TEXT NOT NULL,
         device_id TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
     );
 ";
 
@@ -58,9 +68,8 @@ impl fmt::Display for StorageError {
     }
 }
 
-/// The path the app keeps its data at, under the XDG data directory, with the directory
-/// made when it is missing.
-fn database_path() -> Result<PathBuf, StorageError> {
+/// Returns the app's XDG data directory, creating it if missing.
+pub fn data_dir() -> Result<PathBuf, StorageError> {
     let dir = match dirs::data_dir() {
         Some(dir) => dir.join("jellium"),
         None => return Err(StorageError::NoDataDir),
@@ -68,6 +77,16 @@ fn database_path() -> Result<PathBuf, StorageError> {
     if let Err(err) = std::fs::create_dir_all(&dir) {
         return Err(StorageError::CreateDir(err));
     }
+    return Ok(dir);
+}
+
+/// The path the app keeps its data at, under the XDG data directory, with the directory
+/// made when it is missing.
+fn database_path() -> Result<PathBuf, StorageError> {
+    let dir = match data_dir() {
+        Ok(dir) => dir,
+        Err(err) => return Err(err),
+    };
     return Ok(dir.join(FILE));
 }
 
@@ -119,6 +138,33 @@ pub fn clear_session() -> Result<(), StorageError> {
         Err(err) => return Err(err),
     };
     return forget_session(&connection);
+}
+
+/// Loads persisted user settings, falling back to defaults for any missing values.
+pub fn load_settings() -> Settings {
+    let connection = match open() {
+        Ok(connection) => connection,
+        Err(_) => return Settings::default(),
+    };
+    return settings::read_settings(&connection);
+}
+
+/// Persists a single setting key/value pair into the SQLite database.
+pub fn set_setting(key: &str, value: &str) -> Result<(), StorageError> {
+    let connection = match open() {
+        Ok(connection) => connection,
+        Err(err) => return Err(err),
+    };
+    return settings::write_setting(&connection, key, value);
+}
+
+/// Deletes all stored settings so defaults apply again.
+pub fn reset_settings() -> Result<(), StorageError> {
+    let connection = match open() {
+        Ok(connection) => connection,
+        Err(err) => return Err(err),
+    };
+    return settings::clear_settings(&connection);
 }
 
 /// Reads the one kept sign-in, or `None` when there is none or it cannot be read.
@@ -289,5 +335,29 @@ mod tests {
         assert!(store_session_at(&path, &session("http://a.local", "a", "t1")).is_ok());
         assert!(clear_session_at(&path).is_ok());
         assert!(load_session_at(&path).is_none());
+    }
+
+    #[test]
+    fn settings_round_trip_and_reset() {
+        let path = scratch();
+        let conn = open_at(&path).expect("database opens");
+        assert_eq!(settings::read_settings(&conn), Settings::default());
+
+        assert!(settings::write_setting(&conn, "theme", "light").is_ok());
+        assert!(settings::write_setting(&conn, "reduce_motion", "true").is_ok());
+        assert!(settings::write_setting(&conn, "watched_threshold", "85").is_ok());
+        assert!(settings::write_setting(&conn, "hwdec", "vaapi").is_ok());
+        assert!(settings::write_setting(&conn, "subtitle_languages", "eng, jpn").is_ok());
+
+        let loaded = settings::read_settings(&conn);
+        assert_eq!(loaded.theme, ThemeChoice::Light);
+        assert!(loaded.reduce_motion);
+        assert_eq!(loaded.watched_threshold, 85);
+        assert_eq!(loaded.hwdec, HwDec::Vaapi);
+        assert_eq!(loaded.subtitle_languages, "eng, jpn");
+
+        assert!(settings::clear_settings(&conn).is_ok());
+        assert_eq!(settings::read_settings(&conn), Settings::default());
+        let _ = std::fs::remove_file(&path);
     }
 }
