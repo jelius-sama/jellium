@@ -3,11 +3,7 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
-/*
- * SPDX-License-Identifier: GPL-3.0-or-later
- * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
- */
-
+mod sessions;
 mod settings;
 
 use std::fmt;
@@ -16,6 +12,7 @@ use std::path::PathBuf;
 use rusqlite::Connection;
 
 use jellyfin::Session;
+pub use sessions::StoredSession;
 pub use settings::{
     HwDec, ImageQuality, LogLevel, MaxQuality, Settings, SkipMode, SubtitleColor, SubtitleEdge,
     SubtitleMode, ThemeChoice, VimNavigation,
@@ -26,14 +23,18 @@ const FILE: &str = "jellium.db";
 
 /// The tables the database starts with, made whenever it is opened and missing.
 const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS session (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
+    CREATE TABLE IF NOT EXISTS sessions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         server TEXT NOT NULL,
         server_name TEXT,
+        server_version TEXT,
         user_id TEXT NOT NULL,
         username TEXT NOT NULL,
         token TEXT NOT NULL,
-        device_id TEXT NOT NULL
+        device_id TEXT NOT NULL,
+        signed_in_at TEXT,
+        is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
+        UNIQUE (server, user_id)
     );
     CREATE TABLE IF NOT EXISTS settings (
         key TEXT PRIMARY KEY,
@@ -90,16 +91,19 @@ fn database_path() -> Result<PathBuf, StorageError> {
     return Ok(dir.join(FILE));
 }
 
-/// Opens the database at `path`, making its tables when they are not there yet.
+/// Opens the database at `path`, making its tables and migrating legacy schema if needed.
 fn open_at(path: &PathBuf) -> Result<Connection, StorageError> {
-    let connection = match Connection::open(path) {
+    let mut connection = match Connection::open(path) {
         Ok(connection) => connection,
         Err(err) => return Err(StorageError::Sqlite(err)),
     };
-    match connection.execute_batch(SCHEMA) {
-        Ok(_) => return Ok(connection),
-        Err(err) => return Err(StorageError::Sqlite(err)),
+    if let Err(err) = connection.execute_batch(SCHEMA) {
+        return Err(StorageError::Sqlite(err));
     }
+    if let Err(err) = sessions::migrate_legacy_session(&mut connection) {
+        return Err(err);
+    }
+    return Ok(connection);
 }
 
 /// Opens the app's database.
@@ -111,33 +115,69 @@ fn open() -> Result<Connection, StorageError> {
     return open_at(&path);
 }
 
-/// The sign-in the app kept, if any. A database that cannot be read counts as none, and the
-/// login page simply shows up instead.
+/// The active sign-in the app kept, if any. A database that cannot be read counts as none,
+/// and the login page simply shows up instead.
 pub fn load_session() -> Option<Session> {
+    return load_active_session().map(|stored| return stored.session);
+}
+
+/// The active sign-in record including database id and sign-in date, if any.
+pub fn load_active_session() -> Option<StoredSession> {
     let connection = match open() {
         Ok(connection) => connection,
         Err(_) => return None,
     };
-    return read_session(&connection);
+    return sessions::read_active_session(&connection);
 }
 
-/// Keeps a sign-in for the next time the app comes up, in place of any earlier one. The
-/// password is never kept: the token stands in for it.
-pub fn store_session(session: &Session) -> Result<(), StorageError> {
+/// All saved sessions, with the active session first.
+pub fn load_sessions() -> Vec<StoredSession> {
     let connection = match open() {
+        Ok(connection) => connection,
+        Err(_) => return Vec::new(),
+    };
+    return sessions::read_all_sessions(&connection);
+}
+
+/// Keeps a sign-in for the next time the app comes up, updating any existing row for the
+/// same `(server, user_id)` and marking it as the sole active session.
+pub fn store_session(session: &Session) -> Result<(), StorageError> {
+    let mut connection = match open() {
         Ok(connection) => connection,
         Err(err) => return Err(err),
     };
-    return write_session(&connection, session);
+    let date = sessions::today_iso();
+    return match sessions::write_session(&mut connection, session, &date) {
+        Ok(_) => Ok(()),
+        Err(err) => Err(err),
+    };
 }
 
-/// Forgets a kept sign-in, which is what signing out does.
+/// Switches the active session to the saved row identified by `id`.
+pub fn set_active_session(id: i64) -> Result<Option<StoredSession>, StorageError> {
+    let mut connection = match open() {
+        Ok(connection) => connection,
+        Err(err) => return Err(err),
+    };
+    return sessions::activate_session(&mut connection, id);
+}
+
+/// Forgets the currently active sign-in while preserving any other saved sessions.
 pub fn clear_session() -> Result<(), StorageError> {
     let connection = match open() {
         Ok(connection) => connection,
         Err(err) => return Err(err),
     };
-    return forget_session(&connection);
+    return sessions::forget_active_session(&connection);
+}
+
+/// Deletes a specific saved session row by database id.
+pub fn delete_session(id: i64) -> Result<(), StorageError> {
+    let connection = match open() {
+        Ok(connection) => connection,
+        Err(err) => return Err(err),
+    };
+    return sessions::remove_session(&connection, id);
 }
 
 /// Loads persisted user settings, falling back to defaults for any missing values.
@@ -167,117 +207,6 @@ pub fn reset_settings() -> Result<(), StorageError> {
     return settings::clear_settings(&connection);
 }
 
-/// Reads the one kept sign-in, or `None` when there is none or it cannot be read.
-fn read_session(connection: &Connection) -> Option<Session> {
-    let session = connection.query_row(
-        "SELECT server, server_name, user_id, username, token, device_id \
-         FROM session WHERE id = 1",
-        [],
-        |row| {
-            let server: String = match row.get(0) {
-                Ok(value) => value,
-                Err(err) => return Err(err),
-            };
-            let server_name: Option<String> = match row.get(1) {
-                Ok(value) => value,
-                Err(err) => return Err(err),
-            };
-            let user_id: String = match row.get(2) {
-                Ok(value) => value,
-                Err(err) => return Err(err),
-            };
-            let username: String = match row.get(3) {
-                Ok(value) => value,
-                Err(err) => return Err(err),
-            };
-            let token: String = match row.get(4) {
-                Ok(value) => value,
-                Err(err) => return Err(err),
-            };
-            let device_id: String = match row.get(5) {
-                Ok(value) => value,
-                Err(err) => return Err(err),
-            };
-            return Ok(Session {
-                server,
-                server_name: server_name.filter(|name| !name.is_empty()),
-                user_id,
-                username,
-                token,
-                device_id,
-            });
-        },
-    );
-    return session.ok();
-}
-
-/// Writes the sign-in in place of any earlier one.
-fn write_session(connection: &Connection, session: &Session) -> Result<(), StorageError> {
-    match connection.execute(
-        "INSERT INTO session (id, server, server_name, user_id, username, token, device_id) \
-         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6) \
-         ON CONFLICT(id) DO UPDATE SET \
-           server = excluded.server, \
-           server_name = excluded.server_name, \
-           user_id = excluded.user_id, \
-           username = excluded.username, \
-           token = excluded.token, \
-           device_id = excluded.device_id",
-        rusqlite::params![
-            session.server,
-            session.server_name,
-            session.user_id,
-            session.username,
-            session.token,
-            session.device_id,
-        ],
-    ) {
-        Ok(_) => return Ok(()),
-        Err(err) => return Err(StorageError::Sqlite(err)),
-    }
-}
-
-/// Takes the kept sign-in away.
-fn forget_session(connection: &Connection) -> Result<(), StorageError> {
-    match connection.execute("DELETE FROM session WHERE id = 1", []) {
-        Ok(_) => return Ok(()),
-        Err(err) => return Err(StorageError::Sqlite(err)),
-    }
-}
-
-/// The same store against a database at `path`, for tests that must not touch the app's
-/// real data.
-#[cfg(test)]
-fn store_session_at(path: &PathBuf, session: &Session) -> Result<(), StorageError> {
-    let connection = match open_at(path) {
-        Ok(connection) => connection,
-        Err(err) => return Err(err),
-    };
-    return write_session(&connection, session);
-}
-
-/// The same load against a database at `path`, for tests that must not touch the app's
-/// real data.
-#[cfg(test)]
-fn load_session_at(path: &PathBuf) -> Option<Session> {
-    let connection = match open_at(path) {
-        Ok(connection) => connection,
-        Err(_) => return None,
-    };
-    return read_session(&connection);
-}
-
-/// The same clear against a database at `path`, for tests that must not touch the app's
-/// real data.
-#[cfg(test)]
-fn clear_session_at(path: &PathBuf) -> Result<(), StorageError> {
-    let connection = match open_at(path) {
-        Ok(connection) => connection,
-        Err(err) => return Err(err),
-    };
-    return forget_session(&connection);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,47 +223,182 @@ mod tests {
         return Session {
             server: server.to_owned(),
             server_name: None,
+            server_version: Some("10.11".to_owned()),
             user_id: format!("user-{username}"),
             username: username.to_owned(),
             token: token.to_owned(),
-            device_id: "jellium-test".to_owned(),
+            device_id: format!("jellium-{username}"),
         };
     }
 
     #[test]
     fn session_survives_a_round_trip_through_the_database() {
         let path = scratch();
+        let mut conn = open_at(&path).expect("database opens");
         let kept = session("http://media.local:8096", "kazuma", "t1");
 
-        assert!(store_session_at(&path, &kept).is_ok());
-        let loaded = load_session_at(&path).expect("the kept session to come back");
-        assert_eq!(loaded.token, "t1");
-        assert_eq!(loaded.server, "http://media.local:8096");
+        assert!(sessions::write_session(&mut conn, &kept, "2026-12-24").is_ok());
+        let loaded = sessions::read_active_session(&conn).expect("the kept session to come back");
+        assert_eq!(loaded.session.token, "t1");
+        assert_eq!(loaded.session.server, "http://media.local:8096");
+        assert_eq!(loaded.session.server_version.as_deref(), Some("10.11"));
+        assert_eq!(loaded.signed_in_at.as_deref(), Some("2026-12-24"));
+        assert!(loaded.is_active);
         let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn a_missing_session_reads_as_none() {
         let path = scratch();
-        assert!(load_session_at(&path).is_none());
+        let conn = open_at(&path).expect("database opens");
+        assert!(sessions::read_active_session(&conn).is_none());
+        assert!(sessions::read_all_sessions(&conn).is_empty());
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
-    fn a_kept_session_replaces_an_earlier_one() {
+    fn multiple_sessions_coexist_switch_and_upsert_in_place() {
         let path = scratch();
-        assert!(store_session_at(&path, &session("http://one.local:8096", "one", "t1")).is_ok());
-        assert!(store_session_at(&path, &session("http://two.local:8096", "two", "t2")).is_ok());
-        let loaded = load_session_at(&path).expect("the last session to come back");
-        assert_eq!(loaded.server, "http://two.local:8096");
-        assert_eq!(loaded.username, "two");
+        let mut conn = open_at(&path).expect("database opens");
+        let s1 = sessions::write_session(
+            &mut conn,
+            &session("http://one.local:8096", "one", "t1"),
+            "2026-11-12",
+        )
+        .expect("store s1");
+        let s2 = sessions::write_session(
+            &mut conn,
+            &session("http://two.local:8096", "two", "t2"),
+            "2026-12-24",
+        )
+        .expect("store s2");
+
+        let all = sessions::read_all_sessions(&conn);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].id, s2.id);
+        assert!(all[0].is_active);
+        assert!(!all[1].is_active);
+
+        // Switch back to s1 and verify persistence across reopen.
+        let switched = sessions::activate_session(&mut conn, s1.id)
+            .expect("activate")
+            .expect("row exists");
+        assert_eq!(switched.id, s1.id);
+        assert!(switched.is_active);
+        drop(conn);
+
+        let mut conn = open_at(&path).expect("reopen");
+        let active = sessions::read_active_session(&conn).expect("active session");
+        assert_eq!(active.session.username, "one");
+
+        // Re-signing in to s2 updates its token in place instead of duplicating.
+        let mut s2_new = session("http://two.local:8096", "two", "t2-new");
+        s2_new.device_id = "jellium-two-v2".to_owned();
+        let updated =
+            sessions::write_session(&mut conn, &s2_new, "2026-12-25").expect("upsert s2");
+        assert_eq!(updated.id, s2.id);
+        assert_eq!(updated.session.token, "t2-new");
+        assert_eq!(updated.session.device_id, "jellium-two-v2");
+        assert_eq!(updated.signed_in_at.as_deref(), Some("2026-12-25"));
+        assert_eq!(sessions::read_all_sessions(&conn).len(), 2);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
-    fn clearing_takes_the_session_away() {
+    fn deleting_sessions_preserves_other_saved_rows() {
         let path = scratch();
-        assert!(store_session_at(&path, &session("http://a.local", "a", "t1")).is_ok());
-        assert!(clear_session_at(&path).is_ok());
-        assert!(load_session_at(&path).is_none());
+        let mut conn = open_at(&path).expect("database opens");
+        let s1 = sessions::write_session(
+            &mut conn,
+            &session("http://a.local", "a", "t1"),
+            "2026-12-20",
+        )
+        .expect("store s1");
+        let s2 = sessions::write_session(
+            &mut conn,
+            &session("http://b.local", "b", "t2"),
+            "2026-12-24",
+        )
+        .expect("store s2");
+
+        // Removing inactive row keeps active row intact.
+        assert!(sessions::remove_session(&conn, s1.id).is_ok());
+        assert_eq!(
+            sessions::read_active_session(&conn)
+                .expect("s2 active")
+                .id,
+            s2.id
+        );
+
+        // Clearing active leaves none active.
+        assert!(sessions::forget_active_session(&conn).is_ok());
+        assert!(sessions::read_active_session(&conn).is_none());
+        assert!(sessions::read_all_sessions(&conn).is_empty());
+
+        // Clearing active when another inactive row exists leaves the other row saved.
+        let s3 = sessions::write_session(
+            &mut conn,
+            &session("http://c.local", "c", "t3"),
+            "2026-12-24",
+        )
+        .expect("store s3");
+        let _s4 = sessions::write_session(
+            &mut conn,
+            &session("http://d.local", "d", "t4"),
+            "2026-12-24",
+        )
+        .expect("store s4");
+        assert!(sessions::forget_active_session(&conn).is_ok());
+        assert!(sessions::read_active_session(&conn).is_none());
+        let remaining = sessions::read_all_sessions(&conn);
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, s3.id);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn migrates_legacy_single_session_table() {
+        let path = scratch();
+        let raw = Connection::open(&path).expect("open raw db");
+        raw.execute_batch(
+            "CREATE TABLE session (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                server TEXT NOT NULL,
+                server_name TEXT,
+                user_id TEXT NOT NULL,
+                username TEXT NOT NULL,
+                token TEXT NOT NULL,
+                device_id TEXT NOT NULL
+            );
+            INSERT INTO session (id, server, server_name, user_id, username, token, device_id)
+            VALUES (1, 'https://legacy.local', 'Legacy', 'u-legacy', 'kazuma', 'tok-legacy', 'dev-1');",
+        )
+        .expect("seed legacy table");
+        drop(raw);
+
+        let conn = open_at(&path).expect("open with migration");
+        let legacy_exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session')",
+                [],
+                |row| return row.get(0),
+            )
+            .expect("check sqlite_master");
+        assert!(!legacy_exists);
+        let active = sessions::read_active_session(&conn).expect("migrated active session");
+        assert_eq!(active.session.server, "https://legacy.local");
+        assert_eq!(active.session.server_name.as_deref(), Some("Legacy"));
+        assert_eq!(active.session.user_id, "u-legacy");
+        assert_eq!(active.session.token, "tok-legacy");
+        assert_eq!(active.session.device_id, "dev-1");
+        assert!(active.signed_in_at.is_none());
+        assert!(active.is_active);
+        drop(conn);
+
+        // Reopening is idempotent.
+        let conn = open_at(&path).expect("reopen migrated db");
+        assert_eq!(sessions::read_all_sessions(&conn).len(), 1);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
