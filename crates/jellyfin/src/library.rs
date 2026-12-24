@@ -22,6 +22,7 @@ pub enum Kind {
     Movie,
     Series,
     Episode,
+    MusicVideo,
     /// Anything else the server answers with, which the views draw without a special case.
     Other,
 }
@@ -456,6 +457,35 @@ pub fn shows_in(
     );
 }
 
+/// Fetches a page of music videos matching `filter`, scoped to `parent_id` when provided.
+pub fn music_videos_in(
+    session: &Session,
+    parent_id: Option<&str>,
+    filter: MovieFilter,
+    sort: SortField,
+    order: SortOrder,
+    start: usize,
+    limit: usize,
+) -> Result<LibraryPage, JellyfinError> {
+    let start_s = start.to_string();
+    let limit_s = limit.to_string();
+    let escaped_parent = parent_id.map(auth::escape);
+    let params = library_params(
+        "MusicVideo",
+        escaped_parent.as_deref(),
+        filter.params(),
+        sort,
+        order,
+        &start_s,
+        &limit_s,
+    );
+    return query_page(
+        session,
+        format!("/Users/{}/Items", session.user_id),
+        &params,
+    );
+}
+
 /// Fetches a page of favorite items matching `filter`, ordered by `sort` and `order`.
 pub fn favorites(
     session: &Session,
@@ -657,6 +687,7 @@ impl WireItem {
                 Some("Movie") => Kind::Movie,
                 Some("Series") => Kind::Series,
                 Some("Episode") => Kind::Episode,
+                Some("MusicVideo") => Kind::MusicVideo,
                 _ => Kind::Other,
             },
             year: item.production_year.filter(|year| *year > 0).map(|year| year as u32),
@@ -961,6 +992,24 @@ mod tests {
         assert!(params.contains(&("SortOrder", "Descending")));
         assert!(params.contains(&("StartIndex", "25")));
         assert!(params.contains(&("Limit", "25")));
+    }
+
+    #[test]
+    fn music_videos_query_carries_type_parent_filter_sort_and_paging() {
+        let params = library_params(
+            "MusicVideo",
+            Some("lib-amvs"),
+            MovieFilter::Unwatched.params(),
+            SortField::DateAdded,
+            SortOrder::Descending,
+            "0",
+            "35",
+        );
+        assert!(params.contains(&("IncludeItemTypes", "MusicVideo")));
+        assert!(params.contains(&("ParentId", "lib-amvs")));
+        assert!(params.contains(&("Filters", "IsUnplayed")));
+        assert!(params.contains(&("SortBy", "DateCreated,SortName")));
+        assert!(params.contains(&("SortOrder", "Descending")));
     }
 
     #[test]
