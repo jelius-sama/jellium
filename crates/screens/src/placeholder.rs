@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
-use gpui::{Context, FontWeight, IntoElement, Render, Window, div, prelude::*};
+use gpui::{Context, FontWeight, IntoElement, Render, SharedString, Window, div, prelude::*};
 
 use i18n::{lookup, t};
 use router::Destination;
@@ -31,20 +31,21 @@ impl PlaceholderView {
         return &self.destination;
     }
 
-    fn title(&self) -> &'static str {
-        match self.destination {
-            Destination::Login => "nav-login",
-            Destination::Home => "nav-home",
-            Destination::Search => "nav-search",
-            Destination::Recents => "nav-recents",
-            Destination::Movies => "nav-movies",
-            Destination::Shows => "nav-shows",
-            Destination::Favorites => "nav-favorites",
-            Destination::Settings => "nav-settings",
-            Destination::Account => "nav-account",
-            Destination::Watch => "nav-watch",
-            Destination::Detail => "nav-detail",
-        }
+    fn title(&self) -> SharedString {
+        return match &self.destination {
+            Destination::Login => lookup("nav-login", None),
+            Destination::Home => lookup("nav-home", None),
+            Destination::Search => lookup("nav-search", None),
+            Destination::Recents => lookup("nav-recents", None),
+            Destination::Movies => lookup("nav-movies", None),
+            Destination::Shows => lookup("nav-shows", None),
+            Destination::Favorites => lookup("nav-favorites", None),
+            Destination::Library { name, .. } => SharedString::from(name.clone()),
+            Destination::Settings => lookup("nav-settings", None),
+            Destination::Account => lookup("nav-account", None),
+            Destination::Watch => lookup("nav-watch", None),
+            Destination::Detail => lookup("nav-detail", None),
+        };
     }
 }
 
@@ -55,7 +56,7 @@ impl Render for PlaceholderView {
         // from the sidebar keeps its own name.
         let title = match pick::current(&self.destination, cx) {
             Some(item) => item.name.into(),
-            None => lookup(self.title(), None),
+            None => self.title(),
         };
         return div()
             .size_full()

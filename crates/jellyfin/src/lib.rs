@@ -22,8 +22,8 @@ pub use acts::{
 };
 pub use client::{Session, sign_in, verify_session};
 pub use library::{
-    FavoriteFilter, Item, Kind, LibraryPage, MovieFilter, ShowFilter, SortField, SortOrder, cover,
-    favorites, movies, recent, resume, shows,
+    FavoriteFilter, Item, Kind, LibraryPage, MediaLibrary, MovieFilter, ShowFilter, SortField,
+    SortOrder, cover, favorites, media_libraries, movies, recent, resume, shows,
 };
 
 /// What can go wrong while talking to a Jellyfin server, as words the login page can show.

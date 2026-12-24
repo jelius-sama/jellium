@@ -19,6 +19,7 @@ nav-watch = Watch
 search-scope-all-libraries = all libraries
 sidebar-account-name = { $username } at { $server }
 sidebar-library = Library
+sidebar-media = Media
 top-bar-back = Back
 top-bar-forward = Forward
 top-bar-refresh = Refresh

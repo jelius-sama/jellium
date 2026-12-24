@@ -969,11 +969,11 @@ impl LibraryView {
         .detach();
     }
 
-    fn wash(&self) -> Option<AnyElement> {
+    fn wash(&self, radius: Pixels) -> Option<AnyElement> {
         let Some(palette) = self.tint else {
             return None;
         };
-        let mut wash = ui::Wash::new();
+        let mut wash = ui::Wash::new().corner_radius(radius);
         let mut blobs = 0;
         if let Some(primary) = palette.primary {
             wash = wash.blob(
@@ -1282,7 +1282,7 @@ impl Render for LibraryView {
             .relative()
             .flex()
             .flex_col()
-            .children(self.wash())
+            .children(self.wash(theme.radius))
             .child(
                 div()
                     .size_full()

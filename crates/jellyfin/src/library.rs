@@ -270,6 +270,79 @@ pub struct LibraryPage {
     pub total: usize,
 }
 
+/// A top-level media library reported by `GET /Users/{user}/Views`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MediaLibrary {
+    pub id: String,
+    pub name: String,
+    pub collection_type: Option<String>,
+}
+
+/// Fetches the user's top-level media libraries from the Jellyfin server.
+pub fn media_libraries(session: &Session) -> Result<Vec<MediaLibrary>, JellyfinError> {
+    let client = match client::http_client(LIBRARY_TIMEOUT) {
+        Ok(client) => client,
+        Err(err) => return Err(err),
+    };
+    let url = format!("{}/Users/{}/Views", session.server, session.user_id);
+    let response = client
+        .get(url)
+        .header(AUTHORIZATION, client::authorization(session))
+        .send();
+    let response = match response {
+        Ok(response) => response,
+        Err(err) => return Err(JellyfinError::Unreachable(err)),
+    };
+    let status = response.status();
+    if !status.is_success() {
+        return Err(JellyfinError::Status(status));
+    }
+    let answer: ViewsAnswer = match response.json() {
+        Ok(answer) => answer,
+        Err(_) => return Err(JellyfinError::InvalidAnswer("media libraries")),
+    };
+    return Ok(parse_media_libraries(answer));
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct ViewsAnswer {
+    items: Vec<WireLibraryView>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct WireLibraryView {
+    id: Option<String>,
+    name: Option<String>,
+    collection_type: Option<String>,
+}
+
+fn parse_media_libraries(answer: ViewsAnswer) -> Vec<MediaLibrary> {
+    return answer
+        .items
+        .into_iter()
+        .filter_map(|view| {
+            let id = match view.id {
+                Some(id) if !id.is_empty() => id,
+                _ => return None,
+            };
+            let name = match view.name {
+                Some(name) if !name.is_empty() => name,
+                _ => return None,
+            };
+            let collection_type = view
+                .collection_type
+                .filter(|kind| return !kind.is_empty());
+            return Some(MediaLibrary {
+                id,
+                name,
+                collection_type,
+            });
+        })
+        .collect();
+}
+
 /// Fetches a page of movies matching `filter`, ordered by `sort` and `order`.
 pub fn movies(
     session: &Session,
@@ -758,6 +831,26 @@ mod tests {
         );
         assert!(episodes.contains(&("IncludeItemTypes", "Episode")));
         assert!(episodes.contains(&("StartIndex", "35")));
+    }
+
+    #[test]
+    fn views_answer_becomes_media_libraries() {
+        let raw = r#"{
+            "Items": [
+                { "Id": "lib1", "Name": "Anime Series", "CollectionType": "tvshows" },
+                { "Id": "lib2", "Name": "AMVs", "CollectionType": "musicvideos" },
+                { "Id": "lib3", "Name": "Misc" },
+                { "Id": "", "Name": "Ignored" }
+            ]
+        }"#;
+        let answer: ViewsAnswer = serde_json::from_str(raw).expect("sample parses");
+        let libs = parse_media_libraries(answer);
+        assert_eq!(libs.len(), 3);
+        assert_eq!(libs[0].id, "lib1");
+        assert_eq!(libs[0].name, "Anime Series");
+        assert_eq!(libs[0].collection_type.as_deref(), Some("tvshows"));
+        assert_eq!(libs[1].collection_type.as_deref(), Some("musicvideos"));
+        assert_eq!(libs[2].collection_type, None);
     }
 
     #[test]

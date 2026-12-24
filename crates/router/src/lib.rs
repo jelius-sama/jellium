@@ -25,6 +25,8 @@ pub enum Destination {
     Movies,
     Shows,
     Favorites,
+    /// A server-provided media library opened from the sidebar's Media section.
+    Library { id: String, name: String },
     Settings,
     Account,
     /// The page playback would open an item in, stood in for until the player exists.
