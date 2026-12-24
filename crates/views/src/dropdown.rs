@@ -77,7 +77,7 @@ impl EventEmitter<DropdownEvent> for DropdownView {}
 pub struct DropdownView {
     at: Point<Pixels>,
     rows: Vec<Row>,
-    session: Session,
+    session: Option<Session>,
     item: String,
     filter: Entity<Input>,
     focus_handle: FocusHandle,
@@ -116,7 +116,7 @@ impl DropdownView {
         return Self {
             at,
             rows,
-            session,
+            session: Some(session),
             item,
             filter,
             focus_handle: cx.focus_handle(),
@@ -130,6 +130,29 @@ impl DropdownView {
             submenu_bounds: Rc::new(Cell::new(None)),
             members: Vec::new(),
             fetched: false,
+        };
+    }
+
+    /// Creates a plain dropdown menu without a collections submenu or playlist fetch.
+    pub fn menu(at: Point<Pixels>, rows: Vec<Row>, cx: &mut Context<Self>) -> Self {
+        let filter = cx.new(|cx| return Input::new(t!("collection-filter-placeholder"), cx));
+        return Self {
+            at,
+            rows,
+            session: None,
+            item: String::new(),
+            filter,
+            focus_handle: cx.focus_handle(),
+            needs_focus: true,
+            selected: None,
+            submenu_selected: None,
+            open: false,
+            hover_item: false,
+            hover_panel: false,
+            hover_gen: 0,
+            submenu_bounds: Rc::new(Cell::new(None)),
+            members: Vec::new(),
+            fetched: true,
         };
     }
 
@@ -434,7 +457,9 @@ impl DropdownView {
     }
 
     fn toggle(&mut self, playlist: &jellyfin::Playlist, held: bool, cx: &mut Context<Self>) {
-        let session = self.session.clone();
+        let Some(session) = self.session.clone() else {
+            return;
+        };
         let item = self.item.clone();
         let playlist = playlist.clone();
         cx.spawn(async move |this, cx| {
@@ -479,7 +504,9 @@ impl DropdownView {
     }
 
     fn create(&mut self, name: SharedString, cx: &mut Context<Self>) {
-        let session = self.session.clone();
+        let Some(session) = self.session.clone() else {
+            return;
+        };
         let item = self.item.clone();
         cx.spawn(async move |this, cx| {
             let answer = cx
@@ -537,38 +564,41 @@ impl Render for DropdownView {
         let theme = *cx.theme();
         if !self.fetched {
             self.fetched = true;
-            let session = self.session.clone();
-            let item = self.item.clone();
-            cx.spawn(async move |this, cx| {
-                let answer = cx
-                    .background_executor()
-                    .spawn({
-                        let session = session.clone();
-                        async move {
-                            let mut members = Vec::new();
-                            let held_item = item.clone();
-                            if let Ok(playlists) = jellyfin::playlists(&session) {
-                                for playlist in playlists {
-                                    let held =
-                                        match jellyfin::playlist_entries(&session, &playlist.id) {
+            if let Some(session) = self.session.clone() {
+                let item = self.item.clone();
+                cx.spawn(async move |this, cx| {
+                    let answer = cx
+                        .background_executor()
+                        .spawn({
+                            let session = session.clone();
+                            async move {
+                                let mut members = Vec::new();
+                                let held_item = item.clone();
+                                if let Ok(playlists) = jellyfin::playlists(&session) {
+                                    for playlist in playlists {
+                                        let held = match jellyfin::playlist_entries(
+                                            &session,
+                                            &playlist.id,
+                                        ) {
                                             Ok(entries) => entries
                                                 .iter()
                                                 .any(|entry| return entry.id == held_item),
                                             Err(_) => false,
                                         };
-                                    members.push((playlist, held));
+                                        members.push((playlist, held));
+                                    }
                                 }
+                                return members;
                             }
-                            return members;
-                        }
-                    })
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    this.members = answer;
-                    cx.notify();
-                });
-            })
-            .detach();
+                        })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.members = answer;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
         }
 
         let mut widest: f32 = 0.0;
