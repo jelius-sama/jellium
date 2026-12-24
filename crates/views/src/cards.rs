@@ -13,7 +13,7 @@ use gpui::{
 use i18n::t;
 use jellyfin::{Item, Kind};
 use router::Destination;
-use ui::{ActiveTheme as _, Artwork, Label, PRESS_SCALE_CARD, Pressing as _, Text};
+use ui::{ActiveTheme as _, Artwork, Button, Label, PRESS_SCALE_CARD, Pressing as _, Text};
 
 use crate::dropdown::Row;
 use crate::pick;
@@ -31,6 +31,8 @@ pub const CARD_FOCUS_PAD: f32 = 4.0;
 pub const CARD_FOCUS_BORDER: f32 = 2.0;
 pub const CARD_FOCUS_INSET: f32 = CARD_FOCUS_PAD + CARD_FOCUS_BORDER;
 const OVERLAY_INSET: f32 = 10.0;
+const FAVORITE_BUTTON_SIZE: f32 = 28.0;
+const FAVORITE_BUTTON_INSET: f32 = 8.0;
 const WIDE_EDGE: u32 = 640;
 const POSTER_EDGE: u32 = 320;
 
@@ -38,6 +40,7 @@ const POSTER_EDGE: u32 = 320;
 pub enum CardEvent {
     Press,
     ContextMenu { position: Point<Pixels> },
+    ToggleFavorite,
 }
 
 impl EventEmitter<CardEvent> for CardView {}
@@ -58,6 +61,7 @@ pub struct CardView {
     wide: bool,
     to: Destination,
     focused: bool,
+    favorite_button: bool,
 }
 
 impl CardView {
@@ -68,7 +72,14 @@ impl CardView {
             wide,
             to,
             focused: false,
+            favorite_button: false,
         };
+    }
+
+    /// Shows a small button in the top-right corner of the artwork to toggle favorite state.
+    pub fn with_favorite_button(mut self) -> Self {
+        self.favorite_button = true;
+        return self;
     }
 
     pub fn item(&self) -> &Item {
@@ -212,6 +223,47 @@ impl Render for CardView {
                                             .text_color(gpui::white()),
                                     ),
                             );
+                    })
+                    .when(self.favorite_button, |this| {
+                        let favorite_label = match item.favorite {
+                            true => t!("action-remove-favorite"),
+                            false => t!("action-add-favorite"),
+                        };
+                        let favorite_icon = match item.favorite {
+                            true => "icons/heart-filled.svg",
+                            false => "icons/heart.svg",
+                        };
+                        let button_id = format!("card-fav-{}", item.id);
+                        return this.child(
+                            div()
+                                .absolute()
+                                .top(px(FAVORITE_BUTTON_INSET))
+                                .right(px(FAVORITE_BUTTON_INSET))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .on_mouse_down(MouseButton::Right, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .child(
+                                    Button::new(button_id)
+                                        .ghost()
+                                        .h(px(FAVORITE_BUTTON_SIZE))
+                                        .w(px(FAVORITE_BUTTON_SIZE))
+                                        .rounded(px(FAVORITE_BUTTON_SIZE / 2.0))
+                                        .fill(
+                                            Hsla::black().opacity(0.55),
+                                            Hsla::black().opacity(0.78),
+                                        )
+                                        .icon(favorite_icon)
+                                        .tint(theme.primary)
+                                        .name(favorite_label)
+                                        .on_click(cx.listener(|_this, _event, _window, cx| {
+                                            cx.stop_propagation();
+                                            cx.emit(CardEvent::ToggleFavorite);
+                                        })),
+                                ),
+                        );
                     }),
             )
             .child(

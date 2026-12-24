@@ -15,7 +15,8 @@ use gpui::{
 
 use i18n::t;
 use jellyfin::{
-    Item, JellyfinError, LibraryPage, MovieFilter, Session, ShowFilter, SortField, SortOrder,
+    FavoriteFilter, Item, JellyfinError, LibraryPage, MovieFilter, Session, ShowFilter, SortField,
+    SortOrder,
 };
 use router::Destination;
 use state::toast::{Kind, Toasts};
@@ -46,6 +47,7 @@ const LOAD_MORE_MARGIN: f32 = 450.0;
 pub enum LibraryKind {
     Movies,
     Shows,
+    Favorites,
 }
 
 impl LibraryKind {
@@ -53,6 +55,7 @@ impl LibraryKind {
         return match self {
             LibraryKind::Movies => "movies-root",
             LibraryKind::Shows => "shows-root",
+            LibraryKind::Favorites => "favorites-root",
         };
     }
 
@@ -60,6 +63,7 @@ impl LibraryKind {
         return match self {
             LibraryKind::Movies => "movies-scroll",
             LibraryKind::Shows => "shows-scroll",
+            LibraryKind::Favorites => "favorites-scroll",
         };
     }
 
@@ -67,6 +71,7 @@ impl LibraryKind {
         return match self {
             LibraryKind::Movies => "movies-title",
             LibraryKind::Shows => "shows-title",
+            LibraryKind::Favorites => "favorites-title",
         };
     }
 
@@ -74,6 +79,7 @@ impl LibraryKind {
         return match self {
             LibraryKind::Movies => "movies-filter",
             LibraryKind::Shows => "shows-filter",
+            LibraryKind::Favorites => "favorites-filter",
         };
     }
 
@@ -81,6 +87,7 @@ impl LibraryKind {
         return match self {
             LibraryKind::Movies => "movies-sort",
             LibraryKind::Shows => "shows-sort",
+            LibraryKind::Favorites => "favorites-sort",
         };
     }
 
@@ -88,6 +95,7 @@ impl LibraryKind {
         return match self {
             LibraryKind::Movies => "movies-retry",
             LibraryKind::Shows => "shows-retry",
+            LibraryKind::Favorites => "favorites-retry",
         };
     }
 
@@ -95,6 +103,7 @@ impl LibraryKind {
         return match self {
             LibraryKind::Movies => "movies-load-more-retry",
             LibraryKind::Shows => "shows-load-more-retry",
+            LibraryKind::Favorites => "favorites-load-more-retry",
         };
     }
 
@@ -102,6 +111,7 @@ impl LibraryKind {
         return match self {
             LibraryKind::Movies => t!("movies-title"),
             LibraryKind::Shows => t!("shows-title"),
+            LibraryKind::Favorites => t!("favorites-title"),
         };
     }
 
@@ -109,6 +119,7 @@ impl LibraryKind {
         return match self {
             LibraryKind::Movies => t!("movies-count", count = count),
             LibraryKind::Shows => t!("shows-count", count = count),
+            LibraryKind::Favorites => t!("favorites-count", count = count),
         };
     }
 
@@ -116,6 +127,7 @@ impl LibraryKind {
         return match self {
             LibraryKind::Movies => t!("movies-load-failed"),
             LibraryKind::Shows => t!("shows-load-failed"),
+            LibraryKind::Favorites => t!("favorites-load-failed"),
         };
     }
 
@@ -123,7 +135,12 @@ impl LibraryKind {
         return match self {
             LibraryKind::Movies => t!("movies-load-more-failed"),
             LibraryKind::Shows => t!("shows-load-more-failed"),
+            LibraryKind::Favorites => t!("favorites-load-more-failed"),
         };
+    }
+
+    fn show_favorite_button(self) -> bool {
+        return matches!(self, LibraryKind::Favorites);
     }
 
     fn filters(self) -> Vec<(LibraryFilter, SharedString)> {
@@ -139,6 +156,12 @@ impl LibraryKind {
                 (LibraryFilter::Unwatched, t!("shows-filter-unwatched")),
                 (LibraryFilter::Favorites, t!("shows-filter-favorites")),
             ],
+            LibraryKind::Favorites => vec![
+                (LibraryFilter::All, t!("favorites-filter-all")),
+                (LibraryFilter::Movies, t!("favorites-filter-movies")),
+                (LibraryFilter::Shows, t!("favorites-filter-shows")),
+                (LibraryFilter::Episodes, t!("favorites-filter-episodes")),
+            ],
         };
     }
 
@@ -150,7 +173,11 @@ impl LibraryKind {
             (LibraryKind::Shows, LibraryFilter::Continuing) => t!("shows-empty-continuing"),
             (LibraryKind::Shows, LibraryFilter::Unwatched) => t!("shows-empty-unwatched"),
             (LibraryKind::Shows, LibraryFilter::Favorites) => t!("shows-empty-favorites"),
-            (LibraryKind::Shows, LibraryFilter::All) => t!("shows-empty"),
+            (LibraryKind::Shows, _) => t!("shows-empty"),
+            (LibraryKind::Favorites, LibraryFilter::Movies) => t!("favorites-empty-movies"),
+            (LibraryKind::Favorites, LibraryFilter::Shows) => t!("favorites-empty-shows"),
+            (LibraryKind::Favorites, LibraryFilter::Episodes) => t!("favorites-empty-episodes"),
+            (LibraryKind::Favorites, _) => t!("favorites-empty"),
         };
     }
 }
@@ -162,6 +189,9 @@ enum LibraryFilter {
     Continuing,
     Unwatched,
     Favorites,
+    Movies,
+    Shows,
+    Episodes,
 }
 
 fn fetch_page(
@@ -187,9 +217,18 @@ fn fetch_page(
                 LibraryFilter::Continuing => ShowFilter::Continuing,
                 LibraryFilter::Unwatched => ShowFilter::Unwatched,
                 LibraryFilter::Favorites => ShowFilter::Favorites,
-                LibraryFilter::All => ShowFilter::All,
+                _ => ShowFilter::All,
             };
             jellyfin::shows(session, show_filter, sort, order, start, limit)
+        }
+        LibraryKind::Favorites => {
+            let favorite_filter = match filter {
+                LibraryFilter::Movies => FavoriteFilter::Movies,
+                LibraryFilter::Shows => FavoriteFilter::Shows,
+                LibraryFilter::Episodes => FavoriteFilter::Episodes,
+                _ => FavoriteFilter::All,
+            };
+            jellyfin::favorites(session, favorite_filter, sort, order, start, limit)
         }
     };
 }
@@ -315,11 +354,12 @@ impl LibraryView {
                 let count = page.items.len();
                 this.total = page.total;
                 this.has_more = count >= PAGE_SIZE && count < page.total;
+                let kind = this.kind;
                 let session = &this.session;
                 this.cards = page
                     .items
                     .iter()
-                    .map(|item| return Self::open_card(session, item, cx))
+                    .map(|item| return Self::open_card(kind, session, item, cx))
                     .collect();
                 this.items = page.items;
                 this.load = Load::Ready;
@@ -380,9 +420,10 @@ impl LibraryView {
                         added.push(item);
                     }
                 }
+                let kind = this.kind;
                 let session = &this.session;
                 for item in &added {
-                    this.cards.push(Self::open_card(session, item, cx));
+                    this.cards.push(Self::open_card(kind, session, item, cx));
                 }
                 this.items.extend(added);
                 this.total = this.total.max(this.items.len());
@@ -393,8 +434,23 @@ impl LibraryView {
         .detach();
     }
 
-    fn open_card(session: &Session, item: &Item, cx: &mut Context<Self>) -> Entity<CardView> {
-        let card = cx.new(|_| return cards::card(session, item, false, Destination::Detail));
+    fn open_card(
+        kind: LibraryKind,
+        session: &Session,
+        item: &Item,
+        cx: &mut Context<Self>,
+    ) -> Entity<CardView> {
+        let to = match item.kind {
+            jellyfin::Kind::Episode => Destination::Watch,
+            _ => Destination::Detail,
+        };
+        let card = cx.new(|_| {
+            let card = cards::card(session, item, false, to);
+            return match kind.show_favorite_button() {
+                true => card.with_favorite_button(),
+                false => card,
+            };
+        });
         cx.subscribe(&card, Self::on_card_event).detach();
         return card;
     }
@@ -758,7 +814,10 @@ impl LibraryView {
                                     },
                                     cx,
                                 );
-                                if !favorite && this.filter == LibraryFilter::Favorites {
+                                if !favorite
+                                    && (this.kind == LibraryKind::Favorites
+                                        || this.filter == LibraryFilter::Favorites)
+                                {
                                     this.drop_item(&id, cx);
                                 }
                             }
@@ -883,6 +942,10 @@ impl LibraryView {
                 let item = card.read(cx).item().clone();
                 let to = card.read(cx).destination().clone();
                 this.open_dropdown_for(&item, to, *position, false, cx);
+            }
+            CardEvent::ToggleFavorite => {
+                let id = card.read(cx).item().id.clone();
+                this.act(Act::Favorite(id), cx);
             }
         }
     }

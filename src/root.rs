@@ -50,6 +50,7 @@ enum Screen {
     Home(Entity<HomeView>),
     Movies(Entity<LibraryView>),
     Shows(Entity<LibraryView>),
+    Favorites(Entity<LibraryView>),
     Account(Entity<AccountView>),
     Placeholder(Entity<PlaceholderView>),
 }
@@ -63,6 +64,7 @@ impl Screen {
             Screen::Home(home) => home.into(),
             Screen::Movies(movies) => movies.into(),
             Screen::Shows(shows) => shows.into(),
+            Screen::Favorites(favorites) => favorites.into(),
             Screen::Account(account) => account.into(),
             Screen::Placeholder(placeholder) => placeholder.into(),
         }
@@ -169,6 +171,7 @@ impl RootView {
             Destination::Home if matches!(self.screen, Screen::Home(_)) => None,
             Destination::Movies if matches!(self.screen, Screen::Movies(_)) => None,
             Destination::Shows if matches!(self.screen, Screen::Shows(_)) => None,
+            Destination::Favorites if matches!(self.screen, Screen::Favorites(_)) => None,
             Destination::Account if matches!(self.screen, Screen::Account(_)) => None,
             Destination::Login => Some(Screen::Login(Self::open_login(cx))),
             Destination::Home => Some(match &self.session {
@@ -184,6 +187,12 @@ impl RootView {
             Destination::Shows => Some(match &self.session {
                 Some(session) => {
                     Screen::Shows(Self::open_library(LibraryKind::Shows, session, cx))
+                }
+                None => Screen::Login(Self::open_login(cx)),
+            }),
+            Destination::Favorites => Some(match &self.session {
+                Some(session) => {
+                    Screen::Favorites(Self::open_library(LibraryKind::Favorites, session, cx))
                 }
                 None => Screen::Login(Self::open_login(cx)),
             }),
@@ -342,6 +351,7 @@ impl RootView {
                 Screen::Home(home) => home.clone().into(),
                 Screen::Movies(movies) => movies.clone().into(),
                 Screen::Shows(shows) => shows.clone().into(),
+                Screen::Favorites(favorites) => favorites.clone().into(),
                 Screen::Account(account) => account.clone().into(),
                 Screen::Placeholder(placeholder) => placeholder.clone().into(),
             };
@@ -417,6 +427,12 @@ impl RootView {
                 if let Some(session) = &self.session {
                     self.screen =
                         Screen::Shows(Self::open_library(LibraryKind::Shows, session, cx));
+                }
+            }
+            Destination::Favorites => {
+                if let Some(session) = &self.session {
+                    self.screen =
+                        Screen::Favorites(Self::open_library(LibraryKind::Favorites, session, cx));
                 }
             }
             Destination::Account => {
@@ -692,6 +708,12 @@ impl Render for RootView {
                 }
                 Screen::Shows(shows) => {
                     let handle = shows.read(cx).focus_handle(cx);
+                    window.defer(cx, move |window, cx| {
+                        window.focus(&handle, cx);
+                    });
+                }
+                Screen::Favorites(favorites) => {
+                    let handle = favorites.read(cx).focus_handle(cx);
                     window.defer(cx, move |window, cx| {
                         window.focus(&handle, cx);
                     });
