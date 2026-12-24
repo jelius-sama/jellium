@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    KeyDownEvent, MouseMoveEvent, Pixels, Render, RenderImage, ScrollHandle, SharedString, Task,
-    Window, div, img, prelude::*, px, rgb, svg,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Render, RenderImage,
+    ScrollHandle, SharedString, Task, Window, div, img, prelude::*, px, rgb, svg,
 };
 use image::{Frame, RgbaImage, imageops};
 
@@ -33,9 +33,11 @@ use crate::player::queue::{
 
 const HIDE_AFTER: Duration = Duration::from_secs(3);
 const REPORT_INTERVAL: Duration = Duration::from_secs(3);
-const TICK_INTERVAL: Duration = Duration::from_millis(200);
+const TICK_INTERVAL: Duration = Duration::from_millis(16);
+const STATS_INTERVAL: Duration = Duration::from_secs(1);
+const SEEK_DRAG_INTERVAL: Duration = Duration::from_millis(50);
 const UP_NEXT_LEAD: Duration = Duration::from_secs(30);
-const UP_NEXT_COUNTDOWN_SECS: i64 = 10;
+const UP_NEXT_COUNTDOWN_SECS: f64 = 10.0;
 const OSD_LIFETIME: Duration = Duration::from_millis(1600);
 const UNDO_LIFETIME: Duration = Duration::from_secs(5);
 const QUEUE_WIDTH: f32 = 340.0;
@@ -206,13 +208,18 @@ pub struct PlayerView {
     /// Tracks already-skipped segment IDs so Auto skip never loops on the same segment.
     skipped_segments: Vec<String>,
     auto_skip_undo: Option<UndoSkip>,
-    /// Countdown timer while Up Next card is active (`Some((deadline, cancelled))`).
-    up_next_deadline: Option<Instant>,
+    /// Remaining seconds while the Up Next countdown card is active (freezes while paused).
+    up_next_remaining: Option<f64>,
     up_next_cancelled: bool,
+    last_tick: Instant,
+    last_stats: Instant,
+    last_drag_seek: Instant,
     seek_osd: Option<SeekOsd>,
     volume_osd: Option<VolumeOsd>,
     /// Hover preview state on the seek bar.
     hover_fraction: Option<f32>,
+    dragging_seek: bool,
+    dragging_volume: bool,
     seek_bounds: Option<Bounds<Pixels>>,
     vol_bounds: Option<Bounds<Pixels>>,
     trickplay_tiles: HashMap<(String, u32), Arc<RgbaImage>>,
@@ -293,11 +300,16 @@ impl PlayerView {
             queue_scrollbar,
             skipped_segments: Vec::new(),
             auto_skip_undo: None,
-            up_next_deadline: None,
+            up_next_remaining: None,
             up_next_cancelled: false,
+            last_tick: now,
+            last_stats: now,
+            last_drag_seek: now,
             seek_osd: None,
             volume_osd: None,
             hover_fraction: None,
+            dragging_seek: false,
+            dragging_volume: false,
             seek_bounds: None,
             vol_bounds: None,
             trickplay_tiles: HashMap::new(),
@@ -407,7 +419,7 @@ impl PlayerView {
         self.segments.clear();
         self.skipped_segments.clear();
         self.auto_skip_undo = None;
-        self.up_next_deadline = None;
+        self.up_next_remaining = None;
         self.up_next_cancelled = false;
         self.reported_start = false;
         self.marked_watched = false;
@@ -618,7 +630,7 @@ impl PlayerView {
             return;
         }
         // Reached the end of the queue -> exit player cleanly.
-        cx.emit(PlayerEvent::Exit);
+        self.emit_exit(cx);
     }
 
     fn play_prev(&mut self, cx: &mut Context<Self>) {
@@ -699,11 +711,70 @@ impl PlayerView {
         self._tick_task = Some(task);
     }
 
+    fn emit_exit(&mut self, cx: &mut Context<Self>) {
+        if let Some(old) = self.frame.take() {
+            cx.drop_image(old, None);
+        }
+        cx.emit(PlayerEvent::Exit);
+    }
+
+    fn seek_from_x(&mut self, x: Pixels, commit: bool, cx: &mut Context<Self>) {
+        let Some(bounds) = self.seek_bounds else {
+            return;
+        };
+        if self.duration <= 0.0 {
+            return;
+        }
+        let w = f32::from(bounds.size.width).max(1.0);
+        let rel = (f32::from(x - bounds.origin.x) / w).clamp(0.0, 1.0);
+        let target = f64::from(rel) * self.duration;
+        self.position = target;
+        self.hover_fraction = Some(rel);
+        let now = Instant::now();
+        if commit || now.duration_since(self.last_drag_seek) >= SEEK_DRAG_INTERVAL {
+            self.last_drag_seek = now;
+            if let Some(mpv) = &mut self.mpv {
+                mpv.seek_absolute(target);
+            }
+        }
+        if commit {
+            self.report_progress_bg();
+        }
+        cx.notify();
+    }
+
+    fn volume_from_x(&mut self, x: Pixels, persist: bool, cx: &mut Context<Self>) {
+        let Some(bounds) = self.vol_bounds else {
+            return;
+        };
+        let w = f32::from(bounds.size.width).max(1.0);
+        let rel = (f32::from(x - bounds.origin.x) / w).clamp(0.0, 1.0);
+        let next = (f64::from(rel) * 100.0).clamp(0.0, 100.0);
+        self.volume = next;
+        if let Some(mpv) = &mut self.mpv {
+            mpv.set_volume(next);
+            if next > 0.0 && self.muted {
+                self.muted = false;
+                mpv.set_muted(false);
+            }
+        }
+        if persist && self.settings.remember_volume {
+            let vol_int = next.round() as u32;
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = storage::set_setting("default_volume", &vol_int.to_string());
+                })
+                .detach();
+        }
+        cx.notify();
+    }
+
     fn tick(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
+        let dt = now.duration_since(self.last_tick).as_secs_f64().clamp(0.0, 0.25);
+        self.last_tick = now;
         let mut dirty = false;
 
-        let (vw, vh) = self.video_size;
         let mut eof_now = false;
         let mut need_track_prefs = false;
         let mut need_report_start = false;
@@ -711,7 +782,7 @@ impl PlayerView {
             let (snap, eof) = mpv.poll();
             eof_now = eof;
             if snap.file_loaded {
-                if (snap.position - self.position).abs() > 0.05 {
+                if !self.dragging_seek && (snap.position - self.position).abs() > 0.05 {
                     self.position = snap.position;
                     dirty = true;
                 }
@@ -738,10 +809,18 @@ impl PlayerView {
                     need_report_start = true;
                 }
             }
-            if let Some(buf) = mpv.render_frame(vw, vh)
-                && let Some(rgba) = RgbaImage::from_raw(vw, vh, (*buf).clone())
+            if self.show_stats && now.duration_since(self.last_stats) >= STATS_INTERVAL {
+                self.last_stats = now;
+                mpv.refresh_stats();
+                dirty = true;
+            }
+            if let Some(frame) = mpv.take_frame()
+                && let Some(rgba) = RgbaImage::from_raw(frame.width, frame.height, frame.bytes)
             {
-                self.frame = Some(Arc::new(RenderImage::new(vec![Frame::new(rgba)])));
+                let next_img = Arc::new(RenderImage::new(vec![Frame::new(rgba)]));
+                if let Some(old) = self.frame.replace(next_img) {
+                    cx.drop_image(old, None);
+                }
                 dirty = true;
             }
         }
@@ -776,24 +855,43 @@ impl PlayerView {
         // Handle intro/outro segment skipping.
         self.handle_segments(now, cx);
 
-        // Handle Up Next countdown when near end of item.
-        if self.auto_play_next && !self.up_next_cancelled && self.queue.has_next() && self.duration > 0.0 {
+        // Handle Up Next countdown when near end of item; freezes while paused!
+        if self.duration > 0.0 {
             let remaining = self.duration - self.position;
-            let in_outro = self.active_skip_segment().map(|s| return s.kind == SegmentKind::Outro).unwrap_or(false);
-            if (remaining <= UP_NEXT_LEAD.as_secs_f64() || (in_outro && remaining <= 120.0))
-                && self.up_next_deadline.is_none()
+            let in_outro = self
+                .active_skip_segment()
+                .map(|s| return s.kind == SegmentKind::Outro)
+                .unwrap_or(false);
+            let near_end =
+                remaining <= UP_NEXT_LEAD.as_secs_f64() || (in_outro && remaining <= 120.0);
+            if !near_end {
+                if self.up_next_remaining.is_some() || self.up_next_cancelled {
+                    self.up_next_remaining = None;
+                    self.up_next_cancelled = false;
+                    dirty = true;
+                }
+            } else if self.auto_play_next
+                && !self.up_next_cancelled
+                && self.queue.has_next()
+                && self.up_next_remaining.is_none()
             {
-                self.up_next_deadline = Some(now + Duration::from_secs(UP_NEXT_COUNTDOWN_SECS as u64));
+                self.up_next_remaining = Some(UP_NEXT_COUNTDOWN_SECS);
                 dirty = true;
             }
         }
-        if let Some(deadline) = self.up_next_deadline {
-            if now >= deadline {
-                self.up_next_deadline = None;
+        if !self.paused
+            && let Some(rem) = self.up_next_remaining.as_mut()
+        {
+            let before = rem.ceil() as i64;
+            *rem -= dt;
+            if *rem <= 0.0 {
+                self.up_next_remaining = None;
                 self.play_next(cx);
                 return;
             }
-            dirty = true;
+            if rem.ceil() as i64 != before {
+                dirty = true;
+            }
         }
 
         // Auto-advance or exit when playback ends.
@@ -801,14 +899,16 @@ impl PlayerView {
             if self.auto_play_next && self.queue.has_next() {
                 self.play_next(cx);
             } else {
-                cx.emit(PlayerEvent::Exit);
+                self.emit_exit(cx);
             }
             return;
         }
 
-        // Auto-hide controls after 3 seconds of idle while playing (and no popover/queue open).
+        // Auto-hide controls after 3 seconds of idle while playing (and no drag/popover/queue).
         if self.controls_visible
             && !self.paused
+            && !self.dragging_seek
+            && !self.dragging_volume
             && self.popover == Popover::None
             && !self.queue_open
             && now.duration_since(self.last_input) >= HIDE_AFTER
@@ -1274,7 +1374,7 @@ impl PlayerView {
                     self.wake_controls();
                     cx.notify();
                 } else {
-                    cx.emit(PlayerEvent::Exit);
+                    self.emit_exit(cx);
                 }
                 cx.stop_propagation();
             }
@@ -1363,8 +1463,8 @@ impl PlayerView {
                     .fill(rgb(0x181825).opacity(0.65).into(), theme.secondary_hover)
                     .icon("icons/chevron-left.svg")
                     .name(t!("player-back"))
-                    .on_click(cx.listener(|_this, _event, _window, cx| {
-                        cx.emit(PlayerEvent::Exit);
+                    .on_click(cx.listener(|this, _event, _window, cx| {
+                        this.emit_exit(cx);
                     })),
             )
             .child(
@@ -1521,28 +1621,37 @@ impl PlayerView {
                             .id("player-seek-track")
                             .relative()
                             .flex_1()
-                            .h(px(18.0))
+                            .h(px(28.0))
                             .flex()
                             .items_center()
                             .cursor_pointer()
+                            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                if !hovered && !this.dragging_seek && this.hover_fraction.is_some() {
+                                    this.hover_fraction = None;
+                                    cx.notify();
+                                }
+                            }))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                    this.dragging_seek = true;
+                                    this.wake_controls();
+                                    this.seek_from_x(event.position.x, true, cx);
+                                    cx.stop_propagation();
+                                }),
+                            )
                             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                                 this.wake_controls();
+                                if this.dragging_seek {
+                                    this.seek_from_x(event.position.x, false, cx);
+                                    return;
+                                }
                                 if let Some(bounds) = this.seek_bounds {
                                     let w = f32::from(bounds.size.width).max(1.0);
                                     let rel = (f32::from(event.position.x - bounds.origin.x) / w)
                                         .clamp(0.0, 1.0);
                                     this.hover_fraction = Some(rel);
                                     cx.notify();
-                                }
-                            }))
-                            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
-                                if let Some(bounds) = this.seek_bounds
-                                    && this.duration > 0.0
-                                {
-                                    let w = f32::from(bounds.size.width).max(1.0);
-                                    let rel = (f32::from(event.position().x - bounds.origin.x) / w)
-                                        .clamp(0.0, 1.0);
-                                    this.seek_to(f64::from(rel) * this.duration, cx);
                                 }
                             }))
                             .child({
@@ -1720,22 +1829,19 @@ impl PlayerView {
                                     .id("player-volume-track")
                                     .relative()
                                     .w(px(VOL_WIDTH))
-                                    .h(px(18.0))
+                                    .h(px(28.0))
                                     .flex()
                                     .items_center()
                                     .cursor_pointer()
-                                    .on_click(cx.listener(
-                                        |this, event: &gpui::ClickEvent, _, cx| {
-                                            if let Some(bounds) = this.vol_bounds {
-                                                let w = f32::from(bounds.size.width).max(1.0);
-                                                let rel = (f32::from(
-                                                    event.position().x - bounds.origin.x,
-                                                ) / w)
-                                                    .clamp(0.0, 1.0);
-                                                this.set_volume(f64::from(rel) * 100.0, false, cx);
-                                            }
-                                        },
-                                    ))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                            this.dragging_volume = true;
+                                            this.wake_controls();
+                                            this.volume_from_x(event.position.x, false, cx);
+                                            cx.stop_propagation();
+                                        }),
+                                    )
                                     .child({
                                         let weak = cx.weak_entity();
                                         gpui::canvas(
@@ -2782,12 +2888,13 @@ impl PlayerView {
     }
 
     fn up_next_card(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let deadline = self.up_next_deadline?;
-        let next = self.queue.next_item()?;
-        let secs = deadline
-            .saturating_duration_since(Instant::now())
-            .as_secs()
-            .max(1);
+        let Some(remaining) = self.up_next_remaining else {
+            return None;
+        };
+        let Some(next) = self.queue.next_item() else {
+            return None;
+        };
+        let secs = remaining.ceil().max(1.0) as u64;
         let cover = jellyfin::cover(&self.session, next, 280);
         let (title, sub) = Self::title_parts(next);
         let bottom = match self.controls_visible {
@@ -2888,7 +2995,7 @@ impl PlayerView {
                                 .flex_1()
                                 .label(t!("player-play-now"))
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.up_next_deadline = None;
+                                    this.up_next_remaining = None;
                                     this.play_next(cx);
                                 })),
                         )
@@ -2898,7 +3005,7 @@ impl PlayerView {
                                 .flex_1()
                                 .label(t!("player-cancel"))
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.up_next_deadline = None;
+                                    this.up_next_remaining = None;
                                     this.up_next_cancelled = true;
                                     cx.notify();
                                 })),
@@ -2922,11 +3029,16 @@ impl Render for PlayerView {
         let vw = (f32::from(bounds.size.width).round() as u32).clamp(320, 3840);
         let vh = (f32::from(bounds.size.height).round() as u32).clamp(180, 2160);
         self.video_size = (vw, vh);
+        if let Some(mpv) = &self.mpv {
+            mpv.set_viewport(vw, vh);
+        }
 
         let theme = *cx.theme();
         let current_item = self.queue.current().cloned();
         let show_controls = self.controls_visible
             || self.paused
+            || self.dragging_seek
+            || self.dragging_volume
             || self.popover != Popover::None
             || self.queue_open;
 
@@ -2938,13 +3050,68 @@ impl Render for PlayerView {
             .bg(Hsla::black())
             .overflow_hidden()
             .on_key_down(cx.listener(Self::on_key))
-            .on_mouse_move(cx.listener(|this, _event: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 let was_hidden = !this.controls_visible;
                 this.wake_controls();
+                if this.dragging_seek {
+                    this.seek_from_x(event.position.x, false, cx);
+                    return;
+                }
+                if this.dragging_volume {
+                    this.volume_from_x(event.position.x, false, cx);
+                    return;
+                }
+                if this.hover_fraction.is_some() {
+                    let still_inside = this
+                        .seek_bounds
+                        .map(|b| return b.contains(&event.position))
+                        .unwrap_or(false);
+                    if !still_inside {
+                        this.hover_fraction = None;
+                        cx.notify();
+                        return;
+                    }
+                }
                 if was_hidden {
                     cx.notify();
                 }
             }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseUpEvent, _, cx| {
+                    if this.dragging_seek {
+                        this.dragging_seek = false;
+                        this.seek_from_x(event.position.x, true, cx);
+                        let inside = this
+                            .seek_bounds
+                            .map(|b| return b.contains(&event.position))
+                            .unwrap_or(false);
+                        if !inside {
+                            this.hover_fraction = None;
+                        }
+                        cx.notify();
+                    }
+                    if this.dragging_volume {
+                        this.dragging_volume = false;
+                        this.volume_from_x(event.position.x, true, cx);
+                    }
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseUpEvent, _, cx| {
+                    if this.dragging_seek {
+                        this.dragging_seek = false;
+                        this.seek_from_x(event.position.x, true, cx);
+                        this.hover_fraction = None;
+                        cx.notify();
+                    }
+                    if this.dragging_volume {
+                        this.dragging_volume = false;
+                        this.volume_from_x(event.position.x, true, cx);
+                    }
+                }),
+            )
             // Video frame surface
             .when_some(self.frame.clone(), |this, frame| {
                 return this.child(
