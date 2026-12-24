@@ -55,6 +55,23 @@ account-connected = Connected to { $server }
 account-sign-out = Sign out
 account-welcome = Welcome, { $username }
 
+# Favorites screen
+favorites-count = { $count ->
+    [one] { $count } item
+   *[other] { $count } items
+}
+favorites-empty = No favorites yet.
+favorites-empty-episodes = No favorite episodes yet.
+favorites-empty-movies = No favorite movies yet.
+favorites-empty-shows = No favorite shows yet.
+favorites-filter-all = All
+favorites-filter-episodes = Episodes
+favorites-filter-movies = Movies
+favorites-filter-shows = Shows
+favorites-load-failed = Favorites could not be loaded.
+favorites-load-more-failed = Failed to load more favorites
+favorites-title = Favorites
+
 # Home screen
 home-continue = Continue watching
 home-continue-remaining = Continue watching · { $remaining } left
