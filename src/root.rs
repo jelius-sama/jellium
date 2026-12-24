@@ -195,32 +195,32 @@ impl RootView {
             Destination::Recents if matches!(self.screen, Screen::Recents(_)) => None,
             Destination::Settings if matches!(self.screen, Screen::Settings(_)) => None,
             Destination::Account if matches!(self.screen, Screen::Account(_)) => None,
-            Destination::Login => Some(Screen::Login(Self::open_login(cx))),
+            Destination::Login => Some(Screen::Login(Self::open_login(signed_in, cx))),
             Destination::Home => Some(match &self.session {
                 Some(session) => Screen::Home(Self::open_home(session, cx)),
-                None => Screen::Login(Self::open_login(cx)),
+                None => Screen::Login(Self::open_login(false, cx)),
             }),
             Destination::Movies => Some(match &self.session {
                 Some(session) => {
                     Screen::Movies(Self::open_library(LibraryKind::Movies, session, cx))
                 }
-                None => Screen::Login(Self::open_login(cx)),
+                None => Screen::Login(Self::open_login(false, cx)),
             }),
             Destination::Shows => Some(match &self.session {
                 Some(session) => {
                     Screen::Shows(Self::open_library(LibraryKind::Shows, session, cx))
                 }
-                None => Screen::Login(Self::open_login(cx)),
+                None => Screen::Login(Self::open_login(false, cx)),
             }),
             Destination::Favorites => Some(match &self.session {
                 Some(session) => {
                     Screen::Favorites(Self::open_library(LibraryKind::Favorites, session, cx))
                 }
-                None => Screen::Login(Self::open_login(cx)),
+                None => Screen::Login(Self::open_login(false, cx)),
             }),
             Destination::Recents => Some(match &self.session {
                 Some(session) => Screen::Recents(Self::open_recents(session, cx)),
-                None => Screen::Login(Self::open_login(cx)),
+                None => Screen::Login(Self::open_login(false, cx)),
             }),
             Destination::Library {
                 id,
@@ -257,7 +257,7 @@ impl RootView {
                         Some(Screen::Placeholder(Self::open_placeholder(destination, cx)))
                     }
                 }
-                (None, _) => Some(Screen::Login(Self::open_login(cx))),
+                (None, _) => Some(Screen::Login(Self::open_login(false, cx))),
             },
             Destination::Detail { id, kind } => match &self.session {
                 Some(session) => {
@@ -276,15 +276,15 @@ impl RootView {
                         )))
                     }
                 }
-                None => Some(Screen::Login(Self::open_login(cx))),
+                None => Some(Screen::Login(Self::open_login(false, cx))),
             },
             Destination::Settings => Some(match &self.session {
                 Some(session) => Screen::Settings(Self::open_settings(session, cx)),
-                None => Screen::Login(Self::open_login(cx)),
+                None => Screen::Login(Self::open_login(false, cx)),
             }),
             Destination::Account => Some(match &self.session {
                 Some(session) => Screen::Account(Self::open_account(session, cx)),
-                None => Screen::Login(Self::open_login(cx)),
+                None => Screen::Login(Self::open_login(false, cx)),
             }),
             _ if signed_in => {
                 // A stand-in already on show stands in for another page unless it is this
@@ -302,7 +302,7 @@ impl RootView {
                     Some(Screen::Placeholder(Self::open_placeholder(destination, cx)))
                 }
             }
-            _ => Some(Screen::Login(Self::open_login(cx))),
+            _ => Some(Screen::Login(Self::open_login(false, cx))),
         };
         let Some(incoming) = incoming else {
             return;
@@ -351,9 +351,9 @@ impl RootView {
         return splash;
     }
 
-    /// Builds the login page and signs the root up for its sign-ins.
-    fn open_login(cx: &mut Context<Self>) -> Entity<LoginView> {
-        let login = cx.new(|cx| return LoginView::new(cx));
+    /// Builds the login page and signs the root up for its sign-ins and saved-session events.
+    fn open_login(can_go_back: bool, cx: &mut Context<Self>) -> Entity<LoginView> {
+        let login = cx.new(|cx| return LoginView::with_back(can_go_back, cx));
         cx.subscribe(&login, Self::on_login_event).detach();
         return login;
     }
@@ -414,9 +414,9 @@ impl RootView {
         return settings;
     }
 
-    /// Builds the account page and signs the root up for signing out.
+    /// Builds the account page and signs the root up for session actions.
     fn open_account(session: &Session, cx: &mut Context<Self>) -> Entity<AccountView> {
-        let account = cx.new(|_| return AccountView::new(session.clone()));
+        let account = cx.new(|cx| return AccountView::new(session.clone(), cx));
         cx.subscribe(&account, Self::on_account_event).detach();
         return account;
     }
@@ -538,7 +538,7 @@ impl RootView {
         let destination = router::trail(cx).read(cx).current();
         match destination {
             Destination::Login => {
-                self.screen = Screen::Login(Self::open_login(cx));
+                self.screen = Screen::Login(Self::open_login(self.session.is_some(), cx));
             }
             Destination::Home => {
                 if let Some(session) = &self.session {
@@ -615,7 +615,7 @@ impl RootView {
 
     fn on_login_event(
         this: &mut Self,
-        _login: Entity<LoginView>,
+        login: Entity<LoginView>,
         event: &LoginEvent,
         cx: &mut Context<Self>,
     ) {
@@ -632,6 +632,89 @@ impl RootView {
                     .detach();
                 this.set_session(Some(session.clone()), cx);
                 router::replace(Destination::Home, cx);
+            }
+            LoginEvent::SwitchSession(stored) => {
+                let stored = stored.clone();
+                // Returning to the already-active session does not need a network check.
+                if let Some(current) = &this.session
+                    && stored.matches(current)
+                {
+                    router::replace(Destination::Home, cx);
+                    return;
+                }
+                let check = stored.session.clone();
+                let login_weak = login.downgrade();
+                cx.spawn(async move |this, cx| {
+                    let verified = cx
+                        .background_executor()
+                        .spawn(async move {
+                            return jellyfin::verify_session(&check);
+                        })
+                        .await;
+                    let _ = this.update(cx, |this, cx| match verified {
+                        Ok(()) => {
+                            let id = stored.id;
+                            cx.background_executor()
+                                .spawn(async move {
+                                    match storage::set_active_session(id) {
+                                        Ok(_) => {}
+                                        Err(err) => eprintln!("[storage] {}", err),
+                                    }
+                                })
+                                .detach();
+                            this.set_session(Some(stored.session), cx);
+                            router::replace(Destination::Home, cx);
+                        }
+                        Err(err) => {
+                            let expired = matches!(
+                                &err,
+                                JellyfinError::Status(status)
+                                    if matches!(status.as_u16(), 401 | 403)
+                            );
+                            if expired {
+                                Toasts::show(
+                                    Kind::Warning,
+                                    "Your session expired. Sign in again to update it.",
+                                    cx,
+                                );
+                            } else {
+                                Toasts::with_detail(
+                                    Kind::Failed,
+                                    "Could not switch session",
+                                    err.to_string(),
+                                    cx,
+                                );
+                            }
+                            let _ = login_weak.update(cx, |login, cx| {
+                                login.finish_switch(cx);
+                                if expired {
+                                    login.prefill(
+                                        &stored.session.server,
+                                        &stored.session.username,
+                                        cx,
+                                    );
+                                }
+                            });
+                        }
+                    });
+                })
+                .detach();
+            }
+            LoginEvent::Deleted(id) => {
+                // If the deleted session matches the currently active one, clear it in memory.
+                if let Some(current) = &this.session {
+                    let still_active = storage::load_active_session()
+                        .map(|active| return active.id != *id && active.matches(current))
+                        .unwrap_or(false);
+                    if !still_active {
+                        this.set_session(None, cx);
+                    }
+                }
+            }
+            LoginEvent::Back => {
+                if this.session.is_some() {
+                    router::back(cx);
+                }
             }
         }
     }
@@ -758,8 +841,12 @@ impl RootView {
     ) {
         match event {
             AccountEvent::SignedOut => {
+                let leaving = this.session.clone();
                 cx.background_executor()
-                    .spawn(async {
+                    .spawn(async move {
+                        if let Some(session) = leaving {
+                            let _ = jellyfin::sign_out(&session);
+                        }
                         match storage::clear_session() {
                             Ok(_) => {}
                             Err(err) => eprintln!("[storage] {}", err),
@@ -767,39 +854,76 @@ impl RootView {
                     })
                     .detach();
                 this.set_session(None, cx);
+                router::replace(Destination::Login, cx);
+            }
+            AccountEvent::SwitchServer => {
                 router::navigate(Destination::Login, cx);
+            }
+            AccountEvent::SwitchSession(stored) => {
+                let stored = stored.as_ref().clone();
+                let check = stored.session.clone();
+                cx.spawn(async move |this, cx| {
+                    let verified = cx
+                        .background_executor()
+                        .spawn(async move {
+                            return jellyfin::verify_session(&check);
+                        })
+                        .await;
+                    let _ = this.update(cx, |this, cx| match verified {
+                        Ok(()) => {
+                            let id = stored.id;
+                            cx.background_executor()
+                                .spawn(async move {
+                                    match storage::set_active_session(id) {
+                                        Ok(_) => {}
+                                        Err(err) => eprintln!("[storage] {}", err),
+                                    }
+                                })
+                                .detach();
+                            this.set_session(Some(stored.session), cx);
+                            router::replace(Destination::Home, cx);
+                        }
+                        Err(err) => {
+                            Toasts::with_detail(
+                                Kind::Failed,
+                                "Could not switch session",
+                                err.to_string(),
+                                cx,
+                            );
+                        }
+                    });
+                })
+                .detach();
             }
         }
     }
 
-    /// Brings back the sign-in the app kept, if the server still knows it. While the server
-    /// is asked the login page stays up; a token the server turned down is forgotten, and a
-    /// server that could not be asked is left alone, so an offline start keeps the session
-    /// for the next one.
+    /// Brings back the active sign-in the app kept, if the server still knows it. While the
+    /// server is asked the splash stays up; a token the server turned down is forgotten
+    /// (keeping other saved sessions intact), and a server that could not be asked is left
+    /// alone, so an offline start keeps the session for the next one.
     fn restore_session(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let kept = cx
                 .background_executor()
                 .spawn(async {
-                    return storage::load_session();
+                    return storage::load_active_session();
                 })
                 .await;
-            let session = match kept {
-                Some(session) => session,
+            let stored = match kept {
+                Some(stored) => stored,
                 None => {
                     let _ = this.update(cx, |this, cx| this.finish_restore(None, None, cx));
                     return;
                 }
             };
-            // The check runs on its own task, and the loading toast stands up while it
-            // runs and goes away when it answers.
             let _ = this.update(cx, |this, cx| {
                 this.loading = Some(Toasts::post(
                     Toast::new(Kind::Info, "Checking your session").persist(),
                     cx,
                 ));
             });
-            let check = session.clone();
+            let check = stored.session.clone();
             let verified = cx
                 .background_executor()
                 .spawn(async move {
@@ -807,21 +931,27 @@ impl RootView {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| match verified {
-                Ok(()) => this.finish_restore(Some(session), None, cx),
+                Ok(()) => this.finish_restore(Some(stored.session), None, cx),
                 Err(err) => {
                     if let JellyfinError::Status(status) = &err
                         && matches!(status.as_u16(), 401 | 403)
                     {
+                        let id = stored.id;
                         cx.background_executor()
-                            .spawn(async {
-                                match storage::clear_session() {
+                            .spawn(async move {
+                                match storage::delete_session(id) {
                                     Ok(_) => {}
                                     Err(err) => eprintln!("[storage] {}", err),
                                 }
                             })
                             .detach();
+                        Toasts::show(
+                            Kind::Warning,
+                            "Your session expired. Sign in again to update it.",
+                            cx,
+                        );
                     }
-                    this.finish_restore(None, Some(session), cx);
+                    this.finish_restore(None, Some(stored.session), cx);
                 }
             });
         })
@@ -851,7 +981,7 @@ impl RootView {
                 router::replace(Destination::Home, cx);
             }
             None => {
-                let login = Self::open_login(cx);
+                let login = Self::open_login(false, cx);
                 if let Some(kept) = &kept {
                     login.update(cx, |login, cx| {
                         login.prefill(&kept.server, &kept.username, cx);

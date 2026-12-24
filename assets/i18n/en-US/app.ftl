@@ -52,8 +52,31 @@ collection-no-matches = No matching collections
 collection-remove-from = Remove from { $name }
 
 # Account screen
+account-active-badge = Active
 account-connected = Connected to { $server }
+account-device-active-now = active now
+account-device-current-title = Jellium on { $device }
+account-device-meta = { $device } · { $activity }
+account-device-revoke-failed = Failed to sign out device
+account-device-revoked = Signed out { $device }
+account-devices-admin-note = Listing other signed-in devices requires administrator permissions on this server.
+account-devices-empty = No other devices found.
+account-devices-heading = Devices signed in
+account-devices-load-failed = Devices could not be loaded.
+account-devices-loading = Loading devices…
+account-devices-retry = Try again
+account-devices-this = This device
+account-footer-note = Jellium keeps its sessions in a local database under your data folder. Signing out removes it from this device.
+account-meta-with-version = { $server } · Jellyfin { $version }
+account-remove-session = Remove saved session
+account-saved-heading = Saved sessions
+account-session-remove-failed = Failed to remove saved session
+account-session-removed = Removed saved session for { $username }
 account-sign-out = Sign out
+account-signed-in-on = Signed in on { $date }
+account-switch = Switch
+account-switch-server = Switch server
+account-title = Account and sessions
 account-welcome = Welcome, { $username }
 
 # Detail screens
@@ -104,14 +127,24 @@ home-resume = Resume
 home-retry = Try again
 
 # Login screen
+login-active-badge = Active
+login-back = Back to app
 login-connecting = Connecting…
+login-delete-session = Delete saved session
 login-failed = Sign-in failed
 login-password = Password
 login-password-placeholder = password
+login-saved-heading = Saved sessions
 login-server = Server address
 login-server-placeholder = jellyfin.example.com
+login-session-delete-failed = Failed to delete saved session
+login-session-deleted = Deleted saved session for { $username }
+login-session-expired = Your session expired. Sign in again to update it.
 login-sign-in = Sign in
 login-subtitle = Connect to your Jellyfin server.
+login-switch-failed = Could not switch session
+login-switching = Switching…
+login-update-session = Update session
 login-username = Username
 login-username-placeholder = username
 login-username-required = Enter a username
