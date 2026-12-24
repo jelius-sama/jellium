@@ -1017,6 +1017,7 @@ mod tests {
         let session = Session {
             server: "https://jf.example.org".into(),
             server_name: None,
+            server_version: None,
             user_id: "u1".into(),
             username: "jelius".into(),
             token: "t".into(),
