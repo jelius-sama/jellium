@@ -7,7 +7,7 @@
 
 pub mod account;
 pub mod home;
+pub mod library;
 pub mod login;
-pub mod movies;
 pub mod placeholder;
 pub mod splash;

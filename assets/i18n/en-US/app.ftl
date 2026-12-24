@@ -78,6 +78,24 @@ login-username = Username
 login-username-placeholder = username
 login-username-required = Enter a username
 
+# Shared library controls
+library-retry = Try again
+library-sort-ascending = Oldest first
+library-sort-button = Sort: { $field }
+library-sort-date-added = Date added
+library-sort-date-played = Date watched
+library-sort-descending = Newest first
+library-sort-highest = Highest first
+library-sort-longest = Longest first
+library-sort-lowest = Lowest first
+library-sort-rating = Rating
+library-sort-runtime = Runtime
+library-sort-shortest = Shortest first
+library-sort-title = Title
+library-sort-title-asc = A–Z
+library-sort-title-desc = Z–A
+library-sort-year = Year
+
 # Movies screen
 movies-count = { $count ->
     [one] { $count } title
@@ -91,23 +109,24 @@ movies-filter-favorites = Favorites
 movies-filter-unwatched = Unwatched
 movies-load-failed = Movies could not be loaded.
 movies-load-more-failed = Failed to load more movies
-movies-retry = Try again
-movies-sort-ascending = Oldest first
-movies-sort-button = Sort: { $field }
-movies-sort-date-added = Date added
-movies-sort-date-played = Date watched
-movies-sort-descending = Newest first
-movies-sort-highest = Highest first
-movies-sort-longest = Longest first
-movies-sort-lowest = Lowest first
-movies-sort-rating = Rating
-movies-sort-runtime = Runtime
-movies-sort-shortest = Shortest first
-movies-sort-title = Title
-movies-sort-title-asc = A–Z
-movies-sort-title-desc = Z–A
-movies-sort-year = Year
 movies-title = Movies
+
+# Shows screen
+shows-count = { $count ->
+    [one] { $count } show
+   *[other] { $count } shows
+}
+shows-empty = No shows found.
+shows-empty-continuing = No continuing shows found.
+shows-empty-favorites = No favorite shows yet.
+shows-empty-unwatched = All shows are watched.
+shows-filter-all = All
+shows-filter-continuing = Continuing
+shows-filter-favorites = Favorites
+shows-filter-unwatched = Unwatched
+shows-load-failed = Shows could not be loaded.
+shows-load-more-failed = Failed to load more shows
+shows-title = Shows
 
 # Placeholder screen
 placeholder-body = This page is a stand-in until its view is built.

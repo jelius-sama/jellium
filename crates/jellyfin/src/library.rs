@@ -154,11 +154,32 @@ pub enum MovieFilter {
 }
 
 impl MovieFilter {
-    fn query_value(self) -> Option<&'static str> {
+    fn params(self) -> Option<(&'static str, &'static str)> {
         return match self {
             MovieFilter::All => None,
-            MovieFilter::Unwatched => Some("IsUnplayed"),
-            MovieFilter::Favorites => Some("IsFavorite"),
+            MovieFilter::Unwatched => Some(("Filters", "IsUnplayed")),
+            MovieFilter::Favorites => Some(("Filters", "IsFavorite")),
+        };
+    }
+}
+
+/// Filter tabs shown on the Shows library screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShowFilter {
+    #[default]
+    All,
+    Continuing,
+    Unwatched,
+    Favorites,
+}
+
+impl ShowFilter {
+    fn params(self) -> Option<(&'static str, &'static str)> {
+        return match self {
+            ShowFilter::All => None,
+            ShowFilter::Continuing => Some(("SeriesStatus", "Continuing")),
+            ShowFilter::Unwatched => Some(("Filters", "IsUnplayed")),
+            ShowFilter::Favorites => Some(("Filters", "IsFavorite")),
         };
     }
 }
@@ -239,7 +260,7 @@ pub fn movies(
 ) -> Result<LibraryPage, JellyfinError> {
     let start_s = start.to_string();
     let limit_s = limit.to_string();
-    let params = movies_params(filter, sort, order, &start_s, &limit_s);
+    let params = library_params("Movie", filter.params(), sort, order, &start_s, &limit_s);
     return query_page(
         session,
         format!("/Users/{}/Items", session.user_id),
@@ -247,8 +268,28 @@ pub fn movies(
     );
 }
 
-fn movies_params<'a>(
-    filter: MovieFilter,
+/// Fetches a page of series (shows) matching `filter`, ordered by `sort` and `order`.
+pub fn shows(
+    session: &Session,
+    filter: ShowFilter,
+    sort: SortField,
+    order: SortOrder,
+    start: usize,
+    limit: usize,
+) -> Result<LibraryPage, JellyfinError> {
+    let start_s = start.to_string();
+    let limit_s = limit.to_string();
+    let params = library_params("Series", filter.params(), sort, order, &start_s, &limit_s);
+    return query_page(
+        session,
+        format!("/Users/{}/Items", session.user_id),
+        &params,
+    );
+}
+
+fn library_params<'a>(
+    item_type: &'static str,
+    filter: Option<(&'static str, &'static str)>,
     sort: SortField,
     order: SortOrder,
     start: &'a str,
@@ -256,15 +297,15 @@ fn movies_params<'a>(
 ) -> Vec<(&'static str, &'a str)> {
     let mut params = vec![
         ("Recursive", "true"),
-        ("IncludeItemTypes", "Movie"),
+        ("IncludeItemTypes", item_type),
         ("Fields", "Genres"),
         ("SortBy", sort.query_value()),
         ("SortOrder", order.query_value()),
         ("StartIndex", start),
         ("Limit", limit),
     ];
-    if let Some(filter_value) = filter.query_value() {
-        params.push(("Filters", filter_value));
+    if let Some(pair) = filter {
+        params.push(pair);
     }
     return params;
 }
@@ -551,8 +592,9 @@ mod tests {
 
     #[test]
     fn movies_query_carries_filter_sort_and_paging() {
-        let all = movies_params(
-            MovieFilter::All,
+        let all = library_params(
+            "Movie",
+            MovieFilter::All.params(),
             SortField::DateAdded,
             SortOrder::Descending,
             "0",
@@ -565,8 +607,9 @@ mod tests {
         assert!(all.contains(&("Limit", "35")));
         assert!(!all.iter().any(|(key, _)| return *key == "Filters"));
 
-        let unwatched = movies_params(
-            MovieFilter::Unwatched,
+        let unwatched = library_params(
+            "Movie",
+            MovieFilter::Unwatched.params(),
             SortField::Title,
             SortOrder::Ascending,
             "35",
@@ -577,8 +620,9 @@ mod tests {
         assert!(unwatched.contains(&("SortOrder", "Ascending")));
         assert!(unwatched.contains(&("StartIndex", "35")));
 
-        let favorites = movies_params(
-            MovieFilter::Favorites,
+        let favorites = library_params(
+            "Movie",
+            MovieFilter::Favorites.params(),
             SortField::Year,
             SortOrder::Descending,
             "70",
@@ -586,6 +630,42 @@ mod tests {
         );
         assert!(favorites.contains(&("Filters", "IsFavorite")));
         assert!(favorites.contains(&("SortBy", "ProductionYear,SortName")));
+    }
+
+    #[test]
+    fn shows_query_carries_filter_sort_and_paging() {
+        let continuing = library_params(
+            "Series",
+            ShowFilter::Continuing.params(),
+            SortField::DateAdded,
+            SortOrder::Descending,
+            "0",
+            "35",
+        );
+        assert!(continuing.contains(&("IncludeItemTypes", "Series")));
+        assert!(continuing.contains(&("SeriesStatus", "Continuing")));
+        assert!(!continuing.iter().any(|(key, _)| return *key == "Filters"));
+
+        let unwatched = library_params(
+            "Series",
+            ShowFilter::Unwatched.params(),
+            SortField::Title,
+            SortOrder::Ascending,
+            "35",
+            "35",
+        );
+        assert!(unwatched.contains(&("Filters", "IsUnplayed")));
+        assert!(!unwatched.iter().any(|(key, _)| return *key == "SeriesStatus"));
+
+        let favorites = library_params(
+            "Series",
+            ShowFilter::Favorites.params(),
+            SortField::Year,
+            SortOrder::Descending,
+            "70",
+            "35",
+        );
+        assert!(favorites.contains(&("Filters", "IsFavorite")));
     }
 
     #[test]

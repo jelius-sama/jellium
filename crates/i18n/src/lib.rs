@@ -306,8 +306,10 @@ mod tests {
         );
         assert_eq!(t!("movies-count", count = 1).as_ref(), "1 title");
         assert_eq!(t!("movies-count", count = 248).as_ref(), "248 titles");
+        assert_eq!(t!("shows-count", count = 1).as_ref(), "1 show");
+        assert_eq!(t!("shows-count", count = 64).as_ref(), "64 shows");
         assert_eq!(
-            t!("movies-sort-button", field = "Date added").as_ref(),
+            t!("library-sort-button", field = "Date added").as_ref(),
             "Sort: Date added"
         );
     }

@@ -14,7 +14,9 @@ use gpui::{
 };
 
 use i18n::t;
-use jellyfin::{Item, MovieFilter, Session, SortField, SortOrder};
+use jellyfin::{
+    Item, JellyfinError, LibraryPage, MovieFilter, Session, ShowFilter, SortField, SortOrder,
+};
 use router::Destination;
 use state::toast::{Kind, Toasts};
 use ui::{
@@ -40,11 +42,163 @@ const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
 const PAGE_SIZE: usize = 35;
 const LOAD_MORE_MARGIN: f32 = 450.0;
 
-pub enum MoviesEvent {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LibraryKind {
+    Movies,
+    Shows,
+}
+
+impl LibraryKind {
+    fn root_id(self) -> &'static str {
+        return match self {
+            LibraryKind::Movies => "movies-root",
+            LibraryKind::Shows => "shows-root",
+        };
+    }
+
+    fn scroll_id(self) -> &'static str {
+        return match self {
+            LibraryKind::Movies => "movies-scroll",
+            LibraryKind::Shows => "shows-scroll",
+        };
+    }
+
+    fn title_id(self) -> &'static str {
+        return match self {
+            LibraryKind::Movies => "movies-title",
+            LibraryKind::Shows => "shows-title",
+        };
+    }
+
+    fn filter_id(self) -> &'static str {
+        return match self {
+            LibraryKind::Movies => "movies-filter",
+            LibraryKind::Shows => "shows-filter",
+        };
+    }
+
+    fn sort_id(self) -> &'static str {
+        return match self {
+            LibraryKind::Movies => "movies-sort",
+            LibraryKind::Shows => "shows-sort",
+        };
+    }
+
+    fn retry_id(self) -> &'static str {
+        return match self {
+            LibraryKind::Movies => "movies-retry",
+            LibraryKind::Shows => "shows-retry",
+        };
+    }
+
+    fn load_more_retry_id(self) -> &'static str {
+        return match self {
+            LibraryKind::Movies => "movies-load-more-retry",
+            LibraryKind::Shows => "shows-load-more-retry",
+        };
+    }
+
+    fn title(self) -> SharedString {
+        return match self {
+            LibraryKind::Movies => t!("movies-title"),
+            LibraryKind::Shows => t!("shows-title"),
+        };
+    }
+
+    fn count_label(self, count: usize) -> SharedString {
+        return match self {
+            LibraryKind::Movies => t!("movies-count", count = count),
+            LibraryKind::Shows => t!("shows-count", count = count),
+        };
+    }
+
+    fn load_failed(self) -> SharedString {
+        return match self {
+            LibraryKind::Movies => t!("movies-load-failed"),
+            LibraryKind::Shows => t!("shows-load-failed"),
+        };
+    }
+
+    fn load_more_failed(self) -> SharedString {
+        return match self {
+            LibraryKind::Movies => t!("movies-load-more-failed"),
+            LibraryKind::Shows => t!("shows-load-more-failed"),
+        };
+    }
+
+    fn filters(self) -> Vec<(LibraryFilter, SharedString)> {
+        return match self {
+            LibraryKind::Movies => vec![
+                (LibraryFilter::All, t!("movies-filter-all")),
+                (LibraryFilter::Unwatched, t!("movies-filter-unwatched")),
+                (LibraryFilter::Favorites, t!("movies-filter-favorites")),
+            ],
+            LibraryKind::Shows => vec![
+                (LibraryFilter::All, t!("shows-filter-all")),
+                (LibraryFilter::Continuing, t!("shows-filter-continuing")),
+                (LibraryFilter::Unwatched, t!("shows-filter-unwatched")),
+                (LibraryFilter::Favorites, t!("shows-filter-favorites")),
+            ],
+        };
+    }
+
+    fn empty_label(self, filter: LibraryFilter) -> SharedString {
+        return match (self, filter) {
+            (LibraryKind::Movies, LibraryFilter::Unwatched) => t!("movies-empty-unwatched"),
+            (LibraryKind::Movies, LibraryFilter::Favorites) => t!("movies-empty-favorites"),
+            (LibraryKind::Movies, _) => t!("movies-empty"),
+            (LibraryKind::Shows, LibraryFilter::Continuing) => t!("shows-empty-continuing"),
+            (LibraryKind::Shows, LibraryFilter::Unwatched) => t!("shows-empty-unwatched"),
+            (LibraryKind::Shows, LibraryFilter::Favorites) => t!("shows-empty-favorites"),
+            (LibraryKind::Shows, LibraryFilter::All) => t!("shows-empty"),
+        };
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum LibraryFilter {
+    #[default]
+    All,
+    Continuing,
+    Unwatched,
+    Favorites,
+}
+
+fn fetch_page(
+    kind: LibraryKind,
+    session: &Session,
+    filter: LibraryFilter,
+    sort: SortField,
+    order: SortOrder,
+    start: usize,
+    limit: usize,
+) -> Result<LibraryPage, JellyfinError> {
+    return match kind {
+        LibraryKind::Movies => {
+            let movie_filter = match filter {
+                LibraryFilter::Unwatched => MovieFilter::Unwatched,
+                LibraryFilter::Favorites => MovieFilter::Favorites,
+                _ => MovieFilter::All,
+            };
+            jellyfin::movies(session, movie_filter, sort, order, start, limit)
+        }
+        LibraryKind::Shows => {
+            let show_filter = match filter {
+                LibraryFilter::Continuing => ShowFilter::Continuing,
+                LibraryFilter::Unwatched => ShowFilter::Unwatched,
+                LibraryFilter::Favorites => ShowFilter::Favorites,
+                LibraryFilter::All => ShowFilter::All,
+            };
+            jellyfin::shows(session, show_filter, sort, order, start, limit)
+        }
+    };
+}
+
+pub enum LibraryEvent {
     Dropdown(Entity<DropdownView>),
 }
 
-impl EventEmitter<MoviesEvent> for MoviesView {}
+impl EventEmitter<LibraryEvent> for LibraryView {}
 
 enum Load {
     Loading,
@@ -52,9 +206,10 @@ enum Load {
     Ready,
 }
 
-pub struct MoviesView {
+pub struct LibraryView {
+    kind: LibraryKind,
     session: Session,
-    filter: MovieFilter,
+    filter: LibraryFilter,
     sort: SortField,
     order: SortOrder,
     load: Load,
@@ -76,19 +231,20 @@ pub struct MoviesView {
     focused: Option<usize>,
 }
 
-impl Focusable for MoviesView {
+impl Focusable for LibraryView {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         return self.focus_handle.clone();
     }
 }
 
-impl MoviesView {
-    pub fn new(session: Session, cx: &mut Context<Self>) -> Self {
+impl LibraryView {
+    pub fn new(kind: LibraryKind, session: Session, cx: &mut Context<Self>) -> Self {
         let me = cx.entity_id();
         let scrollbar = cx.new(move |_| Scrollbar::new(ScrollHandle::new()).watching(me));
         let mut this = Self {
+            kind,
             session,
-            filter: MovieFilter::default(),
+            filter: LibraryFilter::default(),
             sort: SortField::default(),
             order: SortOrder::default(),
             load: Load::Loading,
@@ -132,6 +288,7 @@ impl MoviesView {
             .scroll()
             .set_offset(point(px(0.0), px(0.0)));
 
+        let kind = self.kind;
         let session = self.session.clone();
         let filter = self.filter;
         let sort = self.sort;
@@ -140,7 +297,7 @@ impl MoviesView {
             let read = cx
                 .background_executor()
                 .spawn(async move {
-                    return jellyfin::movies(&session, filter, sort, order, 0, PAGE_SIZE);
+                    return fetch_page(kind, &session, filter, sort, order, 0, PAGE_SIZE);
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -182,6 +339,7 @@ impl MoviesView {
         self.load_more_failed = false;
         let generation = self.load_gen;
         let start = self.items.len();
+        let kind = self.kind;
         let session = self.session.clone();
         let filter = self.filter;
         let sort = self.sort;
@@ -190,7 +348,7 @@ impl MoviesView {
             let read = cx
                 .background_executor()
                 .spawn(async move {
-                    return jellyfin::movies(&session, filter, sort, order, start, PAGE_SIZE);
+                    return fetch_page(kind, &session, filter, sort, order, start, PAGE_SIZE);
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -204,7 +362,7 @@ impl MoviesView {
                         this.load_more_failed = true;
                         Toasts::with_detail(
                             Kind::Failed,
-                            t!("movies-load-more-failed"),
+                            this.kind.load_more_failed(),
                             err.to_string(),
                             cx,
                         );
@@ -241,7 +399,7 @@ impl MoviesView {
         return card;
     }
 
-    fn set_filter(&mut self, filter: MovieFilter, cx: &mut Context<Self>) {
+    fn set_filter(&mut self, filter: LibraryFilter, cx: &mut Context<Self>) {
         if self.filter == filter {
             return;
         }
@@ -268,25 +426,25 @@ impl MoviesView {
 
     fn sort_label(sort: SortField) -> SharedString {
         return match sort {
-            SortField::DateAdded => t!("movies-sort-date-added"),
-            SortField::Title => t!("movies-sort-title"),
-            SortField::Year => t!("movies-sort-year"),
-            SortField::Rating => t!("movies-sort-rating"),
-            SortField::Runtime => t!("movies-sort-runtime"),
-            SortField::DatePlayed => t!("movies-sort-date-played"),
+            SortField::DateAdded => t!("library-sort-date-added"),
+            SortField::Title => t!("library-sort-title"),
+            SortField::Year => t!("library-sort-year"),
+            SortField::Rating => t!("library-sort-rating"),
+            SortField::Runtime => t!("library-sort-runtime"),
+            SortField::DatePlayed => t!("library-sort-date-played"),
         };
     }
 
     fn order_label(sort: SortField, order: SortOrder) -> SharedString {
         return match (sort, order) {
-            (SortField::Title, SortOrder::Ascending) => t!("movies-sort-title-asc"),
-            (SortField::Title, SortOrder::Descending) => t!("movies-sort-title-desc"),
-            (SortField::Rating, SortOrder::Descending) => t!("movies-sort-highest"),
-            (SortField::Rating, SortOrder::Ascending) => t!("movies-sort-lowest"),
-            (SortField::Runtime, SortOrder::Descending) => t!("movies-sort-longest"),
-            (SortField::Runtime, SortOrder::Ascending) => t!("movies-sort-shortest"),
-            (_, SortOrder::Descending) => t!("movies-sort-descending"),
-            (_, SortOrder::Ascending) => t!("movies-sort-ascending"),
+            (SortField::Title, SortOrder::Ascending) => t!("library-sort-title-asc"),
+            (SortField::Title, SortOrder::Descending) => t!("library-sort-title-desc"),
+            (SortField::Rating, SortOrder::Descending) => t!("library-sort-highest"),
+            (SortField::Rating, SortOrder::Ascending) => t!("library-sort-lowest"),
+            (SortField::Runtime, SortOrder::Descending) => t!("library-sort-longest"),
+            (SortField::Runtime, SortOrder::Ascending) => t!("library-sort-shortest"),
+            (_, SortOrder::Descending) => t!("library-sort-descending"),
+            (_, SortOrder::Ascending) => t!("library-sort-ascending"),
         };
     }
 
@@ -322,7 +480,7 @@ impl MoviesView {
             ));
         }
         let dropdown = cx.new(|cx| return DropdownView::menu(position, rows, cx));
-        cx.emit(MoviesEvent::Dropdown(dropdown));
+        cx.emit(LibraryEvent::Dropdown(dropdown));
     }
 
     fn open_dropdown_for(
@@ -347,7 +505,7 @@ impl MoviesView {
             }
             return view;
         });
-        cx.emit(MoviesEvent::Dropdown(dropdown));
+        cx.emit(LibraryEvent::Dropdown(dropdown));
     }
 
     fn set_card_focused(&self, idx: usize, focused: bool, cx: &mut Context<Self>) {
@@ -600,7 +758,7 @@ impl MoviesView {
                                     },
                                     cx,
                                 );
-                                if !favorite && this.filter == MovieFilter::Favorites {
+                                if !favorite && this.filter == LibraryFilter::Favorites {
                                     this.drop_item(&id, cx);
                                 }
                             }
@@ -651,7 +809,7 @@ impl MoviesView {
                                     },
                                     cx,
                                 );
-                                if played && this.filter == MovieFilter::Unwatched {
+                                if played && this.filter == LibraryFilter::Unwatched {
                                     this.drop_item(&id, cx);
                                 }
                             }
@@ -793,14 +951,10 @@ impl MoviesView {
 
     fn header(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let weak_filter = cx.weak_entity();
-        let filter_options = [
-            (MovieFilter::All, t!("movies-filter-all")),
-            (MovieFilter::Unwatched, t!("movies-filter-unwatched")),
-            (MovieFilter::Favorites, t!("movies-filter-favorites")),
-        ];
+        let filter_options = self.kind.filters();
         let sort_label = Self::sort_label(self.sort);
         let title_count = match self.load {
-            Load::Ready => Some(t!("movies-count", count = self.total)),
+            Load::Ready => Some(self.kind.count_label(self.total)),
             _ => None,
         };
         return div()
@@ -813,8 +967,8 @@ impl MoviesView {
                     .items_baseline()
                     .gap(px(TITLE_GAP))
                     .child(
-                        Label::new(t!("movies-title"))
-                            .heading("movies-title", 1)
+                        Label::new(self.kind.title())
+                            .heading(self.kind.title_id(), 1)
                             .text_size(theme.text(Text::Display))
                             .font_weight(FontWeight::BOLD),
                     )
@@ -834,7 +988,7 @@ impl MoviesView {
                     .justify_between()
                     .gap(px(12.0))
                     .child(TabBar::segmented(
-                        "movies-filter",
+                        self.kind.filter_id(),
                         filter_options,
                         self.filter,
                         move |filter, _, cx| {
@@ -845,10 +999,10 @@ impl MoviesView {
                         },
                     ))
                     .child(
-                        Button::new("movies-sort")
+                        Button::new(self.kind.sort_id())
                             .outline()
                             .small()
-                            .label(t!("movies-sort-button", field = &sort_label))
+                            .label(t!("library-sort-button", field = &sort_label))
                             .trailing("icons/chevron-down.svg")
                             .on_click(cx.listener(|this, _event, window, cx| {
                                 this.open_sort_menu(window.mouse_position(), cx);
@@ -902,16 +1056,16 @@ impl MoviesView {
             .justify_center()
             .py(px(64.0))
             .gap_3()
-            .child(Label::new(t!("movies-load-failed")).vacant())
+            .child(Label::new(self.kind.load_failed()).vacant())
             .child(
                 Label::new(err.to_owned())
                     .text_size(theme.text(Text::Label))
                     .text_color(theme.muted_foreground),
             )
             .child(
-                Button::new("movies-retry")
+                Button::new(self.kind.retry_id())
                     .ghost()
-                    .label(t!("movies-retry"))
+                    .label(t!("library-retry"))
                     .on_click(cx.listener(|this, _event, _window, cx| {
                         this.reload(cx);
                     })),
@@ -919,11 +1073,7 @@ impl MoviesView {
     }
 
     fn empty_label(&self) -> SharedString {
-        return match self.filter {
-            MovieFilter::All => t!("movies-empty"),
-            MovieFilter::Unwatched => t!("movies-empty-unwatched"),
-            MovieFilter::Favorites => t!("movies-empty-favorites"),
-        };
+        return self.kind.empty_label(self.filter);
     }
 
     fn grid(&self, cols: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -974,9 +1124,9 @@ impl MoviesView {
                     .justify_center()
                     .py(px(16.0))
                     .child(
-                        Button::new("movies-load-more-retry")
+                        Button::new(self.kind.load_more_retry_id())
                             .ghost()
-                            .label(t!("movies-retry"))
+                            .label(t!("library-retry"))
                             .on_click(cx.listener(|this, _event, _window, cx| {
                                 this.load_more(cx);
                             })),
@@ -1001,7 +1151,7 @@ fn should_load_more(offset: f32, hidden: f32) -> bool {
     return hidden <= 0.0 || (hidden - offset) <= LOAD_MORE_MARGIN;
 }
 
-impl Render for MoviesView {
+impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.needs_focus {
             self.needs_focus = false;
@@ -1053,7 +1203,7 @@ impl Render for MoviesView {
             self.measured_count.set(self.items.len());
         }
         return div()
-            .id("movies-root")
+            .id(self.kind.root_id())
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(
@@ -1079,7 +1229,7 @@ impl Render for MoviesView {
                         scroller_bounds.set(bounds.into_iter().next());
                     })
                     .child(
-                        Scroller::new("movies-scroll", &self.scrollbar)
+                        Scroller::new(self.kind.scroll_id(), &self.scrollbar)
                             .size_full()
                             .px(px(PANEL_PAD))
                             .pt(px(head))
