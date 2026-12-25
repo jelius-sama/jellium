@@ -2955,6 +2955,7 @@ name = "jellium"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ashpd 0.13.13",
  "fastrand",
  "futures",
  "gpui",
