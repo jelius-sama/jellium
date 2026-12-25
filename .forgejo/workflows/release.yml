@@ -9,11 +9,14 @@
 #
 # Built:
 #   - linux/amd64   (x86_64-unknown-linux-gnu)      Tier 1, native host build
-#   - linux/386     (i686-unknown-linux-gnu)        Tier 2, Fedora i686 multilib
 #   - linux/aarch64 (aarch64-unknown-linux-gnu)     Tier 1, Fedora sysroot
 #   - linux/ppc64le (powerpc64le-unknown-linux-gnu) Tier 2, Fedora sysroot
 #
 # Excluded (Linux):
+#   - linux/386 (i686-unknown-linux-gnu): pinned sonorahq/gpui fails to
+#     compile on 32-bit Linux (gpui_platform_linux/src/linux/x11/client.rs
+#     casts x_window to u64 and passes it to ashpd::WindowIdentifier::from_xid,
+#     which expects c_ulong / u32 on ILP32); 32-bit is untested in GPUI.
 #   - linux/aarch (arm/armv7): Fedora retired armhfp in Fedora 37; no official
 #     Fedora sysroot packages (including mpv-devel) are published.
 #   - linux/loong64: not shipped in official Fedora or fedora-secondary repos.
@@ -97,7 +100,6 @@ jobs:
           cargo --version
           rustup target add \
             x86_64-unknown-linux-gnu \
-            i686-unknown-linux-gnu \
             aarch64-unknown-linux-gnu \
             powerpc64le-unknown-linux-gnu
 
@@ -195,79 +197,6 @@ jobs:
             cargo build --locked --release --target x86_64-unknown-linux-gnu
           )
           package_target amd64 x86_64-unknown-linux-gnu strip
-
-          # linux/386 (isolated /opt/i686-sysroot; exclude *-devel.x86_64 so dnf5
-          # never pulls glib2-devel.x86_64 alongside glib2-devel.i686, and use
-          # mpv-libs.i686 + libmpv.so symlink since crates/mpv only passes -lmpv)
-          echo "=== Building linux/386 (i686-unknown-linux-gnu) ==="
-          I686_SYSROOT="/opt/i686-sysroot"
-          mkdir -p "${I686_SYSROOT}"
-          dnf install \
-            --installroot="${I686_SYSROOT}" \
-            --releasever="${FEDORA_VER}" \
-            --use-host-config \
-            --setopt=install_weak_deps=False \
-            --exclude='*-devel.x86_64' \
-            -y \
-            system-release \
-            glibc-devel.i686 \
-            libgcc.i686 \
-            mpv-libs.i686 \
-            freetype-devel.i686 \
-            fontconfig-devel.i686 \
-            libxkbcommon-devel.i686 \
-            libxkbcommon-x11-devel.i686 \
-            libxcb-devel.i686 \
-            wayland-devel.i686 \
-            sqlite-devel.i686 \
-            brotli-devel.i686 \
-            bzip2-devel.i686 \
-            cairo-devel.i686 \
-            glib2-devel.i686 \
-            graphite2-devel.i686 \
-            harfbuzz-devel.i686 \
-            libX11-devel.i686 \
-            libXau-devel.i686 \
-            libXext-devel.i686 \
-            libXrender-devel.i686 \
-            libblkid-devel.i686 \
-            libffi-devel.i686 \
-            libicu-devel.i686 \
-            libmount-devel.i686 \
-            libpng-devel.i686 \
-            libselinux-devel.i686 \
-            libsepol-devel.i686 \
-            libxcrypt-devel.i686 \
-            libxml2-devel.i686 \
-            lzo-devel.i686 \
-            pcre2-devel.i686 \
-            pixman-devel.i686 \
-            sysprof-capture-devel.i686 \
-            xz-devel.i686 \
-            zlib-ng-compat-devel.i686
-          test -e "${I686_SYSROOT}/usr/lib/libmpv.so.2"
-          ln -sf libmpv.so.2 "${I686_SYSROOT}/usr/lib/libmpv.so"
-          test -e "${I686_SYSROOT}/usr/lib/libxcb.so"
-          (
-            unset CFLAGS CXXFLAGS LDFLAGS
-            export PKG_CONFIG_SYSROOT_DIR="${I686_SYSROOT}"
-            export PKG_CONFIG_LIBDIR="${I686_SYSROOT}/usr/lib/pkgconfig:${I686_SYSROOT}/usr/share/pkgconfig"
-            export PKG_CONFIG_DIR=""
-            export PKG_CONFIG_ALLOW_CROSS=1
-            export LIBSQLITE3_SYS_USE_PKG_CONFIG=1
-
-            export CC_i686_unknown_linux_gnu="clang"
-            export CXX_i686_unknown_linux_gnu="clang++"
-            export CFLAGS_i686_unknown_linux_gnu="--target=i686-unknown-linux-gnu --sysroot=${I686_SYSROOT}"
-            export CXXFLAGS_i686_unknown_linux_gnu="--target=i686-unknown-linux-gnu --sysroot=${I686_SYSROOT}"
-
-            export CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_LINKER="clang"
-            export CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=--target=i686-unknown-linux-gnu -C link-arg=--sysroot=${I686_SYSROOT} -C link-arg=-fuse-ld=lld -C link-arg=-Wl,--allow-shlib-undefined -C link-arg=-Wl,--build-id=sha1"
-
-            pkg-config --libs --cflags freetype2 fontconfig xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl sqlite3 >/dev/null
-            cargo build --locked --release --target i686-unknown-linux-gnu
-          )
-          package_target 386 i686-unknown-linux-gnu strip
 
           # linux/aarch64 (Fedora sysroot cross-build)
           build_sysroot_target \
