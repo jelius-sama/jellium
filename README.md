@@ -9,47 +9,67 @@ A native, Linux-only Jellyfin media client built with Rust and
 drawn by the GPU, built to feel like a desktop application and not a website in
 a wrapper.
 
-Jellium talks to a Jellyfin server over its REST API, keeps the access token it
-earns in a sqlite database under the XDG data directory, and draws every surface
-itself. On [Hyprland](https://hyprland.org) it reads the compositor's own window
-opacity and compensates for it, so a window the compositor fades stays readable
-while the wallpaper behind it shows through, and it keeps that in step across
-compositor config reloads.
+Jellium talks to a Jellyfin server over its REST API, stores sessions,
+preferences, housekeeping metadata, and search history in SQLite under the XDG
+data directory, writes sharded timestamped logs under the XDG state directory,
+and draws every surface itself. On [Hyprland](https://hyprland.org) it reads the
+compositor's own window opacity and compensates for it, so a window the
+compositor fades stays readable while the wallpaper behind it shows through,
+and it keeps that in step across compositor config reloads.
 
-> Jellium is in early development. Signing in works end to end; the library
-> views are what comes next.
+> Jellium **v0.1.0** covers browsing, context-scoped and global search,
+> full-window `libmpv` video playback, multi-session accounts, desktop
+> integrations, and full settings (including Network configuration).
 
 ## Features
 
-- Runs against your own server — no accounts, no cloud, no telemetry
-- Sign-in with a username and password, where the address can be typed without
-  its scheme
-- Sessions that survive a restart: the app comes back signed in, and asks
-  again only when the server no longer knows the session
-- A shell that adapts to its window: the sidebar stands as a column on a wide
-  window and rides as a sheet on a narrow one, and search waits as a pill on a
-  wide window or as a button beside the refresh on a narrow one
-- Motion that reads as motion: springs on the walks between pages, on the
-  fold and on the sheet, and a dissolve when the startup hands over to the
-  page the session earned
-- A polished dark interface built on Catppuccin Mocha, drawn by the GPU from
-  top to bottom
+- **Multi-session accounts:** sign in to one or more Jellyfin servers with
+  username and password (scheme optional), switch between saved sessions,
+  update or delete saved sessions, and persist the active session across
+  restarts
+- **Library browsing:** Home (Continue Watching hero and carousels), Movies,
+  Shows, Favorites (instant unfavorite), Recents (played history), scoped
+  server Media libraries (Movies, Shows, Music videos, Playlists), individual
+  Playlist detail pages, and Movie/Series detail screens with infinite scroll
+  pagination and persistent sort, order, and filter preferences
+- **Search palette and global Search:** open a context-scoped command palette
+  from the top-bar pill, `/`, or `Ctrl+K` (strictly scoped to the active
+  library, with per-context SQLite search history and a scope chip to widen to
+  all libraries). Press `Tab` to animate closed and forward the query to the
+  dedicated global Search page with aggregated history across all contexts,
+  genre browsing, counted filter tabs, top result card, and people avatars
+- **Full-window video player (`libmpv`):** software-rendered on a dedicated
+  render thread with zero-copy mailbox presentation, context-aware lazy queues
+  (Home, Movies, Shows, Series across seasons, Music videos, Playlists,
+  single-item Recents), resume rewind buffer and Play from start, intro/outro
+  segment skipping (Off / Ask / Automatic with undo toast), Up Next countdown
+  card, trickplay hover preview, audio/subtitle track switching and external
+  subtitles, speed/aspect/quality controls, stats overlay, and playback
+  progress / watched-threshold reporting
+- **Desktop integrations:** MPRIS2 media controls
+  (`org.mpris.MediaPlayer2.jellium`), Discord Rich Presence over Unix IPC
+  sockets, desktop notifications for newly added series episodes, and sharded
+  timestamped logging with configurable retention (12 hours to 1 year) and
+  binary-search background cleanup
+- **Appearance and keyboard:** Catppuccin Mocha (Dark), Latte (Light), and
+  live XDG Desktop Portal `System` theme switching, Reduce motion toggle,
+  configurable image quality (`Original` / `High` / `Medium` / `Low`), and
+  optional Vim-style `h/j/k/l` navigation replacing arrow keys
+- **Network settings:** server address connection test, timeout and retry
+  controls, self-signed certificate toggle, custom CA certificate path, local
+  cache management, and HTTP proxy configuration
+- **Zero telemetry:** no accounts outside your server, no cloud, no analytics
 
-## Roadmap
+## Roadmap (post-v0.1.0)
 
-- Browsing and searching movie and show libraries
-- Playback through mpv, with subtitles and audio track selection
-- Watch state and playback progress reported back to the server
-- Transcoding for when a file does not fit the connection
-- Motion throughout: springs and smooth transitions on every view, the way a
-  native app moves
-- The command palette the search pill promises, scoped to the library on show
-- Keyboard navigation across the whole interface
-- Settings, including the switch to the light theme
+- Music library browsing and audio playback
+- User profile editing and server administration tools for admin accounts
+- Material-style scale-up transition for top-level page navigation
+- Additional translations beyond English (`en-US`)
 
 ## Screenshots
 
-> The interface is still taking shape. Screenshots land here as it settles.
+> Screenshots will be added as the v0.1.0 release settles.
 
 ## Design
 
@@ -65,6 +85,8 @@ You need:
 - Rust 1.100 or newer — [rustup](https://rustup.rs) is the easy way, since the
   project builds on edition 2024
 - A C toolchain — the repo's `.cargo/config.toml` links with `clang` and `mold`
+- `libmpv` development headers and runtime library (e.g., `mpv-libs-devel` on
+  Fedora or `libmpv-dev` on Debian/Ubuntu)
 - A Linux session on Wayland or X11, with a GPU that has working Vulkan drivers
 
 ```sh

@@ -805,7 +805,6 @@ impl HomeView {
         );
     }
 
-    // TODO: wire the hero's press to playback and favorites once those views exist.
     fn hero(&self, item: &Item, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let head = match item.remaining() {
             Some(left) => {

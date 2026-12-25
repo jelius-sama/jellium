@@ -40,7 +40,7 @@ pub enum Destination {
     },
     Settings,
     Account,
-    /// The page playback would open an item in, stood in for until the player exists.
+    /// Full-window video player screen backed by libmpv.
     Watch,
     /// Movie or series detail screen, addressed directly so Back/Forward keep the item.
     Detail {
