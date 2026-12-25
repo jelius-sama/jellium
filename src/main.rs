@@ -123,6 +123,13 @@ fn main() {
                 storage::VimNavigation::Off => views::nav_keys::NavMode::Off,
             };
             views::nav_keys::set(nav_mode, cx);
+            let art_quality = match startup_settings.image_quality {
+                storage::ImageQuality::Original => views::image_quality::ArtQuality::Original,
+                storage::ImageQuality::High => views::image_quality::ArtQuality::High,
+                storage::ImageQuality::Medium => views::image_quality::ArtQuality::Medium,
+                storage::ImageQuality::Low => views::image_quality::ArtQuality::Low,
+            };
+            views::image_quality::set(art_quality, cx);
             router::init(Destination::Login, cx);
 
             cx.on_action(|_: &Quit, cx| {

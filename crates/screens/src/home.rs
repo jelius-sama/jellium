@@ -186,7 +186,7 @@ impl HomeView {
         to: Destination,
         cx: &mut Context<Self>,
     ) -> gpui::Entity<CardView> {
-        let card = cx.new(|_| return cards::card(session, item, wide, to));
+        let card = cx.new(|cx| return cards::card(session, item, wide, to, cx));
         cx.subscribe(&card, Self::on_card_event).detach();
         return card;
     }
