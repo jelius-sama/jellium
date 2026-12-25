@@ -38,6 +38,8 @@ const OP_FRAME: u32 = 1;
 const OP_PING: u32 = 3;
 const OP_PONG: u32 = 4;
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(3);
+/// Default Discord application ID used when `JELLIUM_DISCORD_CLIENT_ID` is unset.
+const DEFAULT_CLIENT_ID: &str = "1585956317107851387";
 
 enum WorkerMsg {
     Enabled(bool),
@@ -70,22 +72,22 @@ impl DiscordPresence {
     }
 }
 
-fn configured_client_id() -> Option<String> {
+fn configured_client_id() -> String {
     if let Ok(id) = env::var("JELLIUM_DISCORD_CLIENT_ID")
         && !id.trim().is_empty()
     {
-        return Some(id.trim().to_owned());
+        return id.trim().to_owned();
     }
     return option_env!("JELLIUM_DISCORD_CLIENT_ID")
         .filter(|id| return !id.trim().is_empty())
-        .map(|id| return id.trim().to_owned());
+        .map(|id| return id.trim().to_owned())
+        .unwrap_or_else(|| return DEFAULT_CLIENT_ID.to_owned());
 }
 
-fn worker_loop(rx: mpsc::Receiver<WorkerMsg>, client_id: Option<String>, mut enabled: bool) {
+fn worker_loop(rx: mpsc::Receiver<WorkerMsg>, client_id: String, mut enabled: bool) {
     let mut socket: Option<IpcSocket> = None;
     let mut current = NowPlaying::default();
     let mut last_sent: Option<(String, bool, i64)> = None;
-    let mut warned_missing_id = false;
     let mut nonce: u64 = 1;
 
     while let Ok(msg) = rx.recv() {
@@ -110,15 +112,7 @@ fn worker_loop(rx: mpsc::Receiver<WorkerMsg>, client_id: Option<String>, mut ena
         if !enabled {
             continue;
         }
-        let Some(ref id) = client_id else {
-            if !warned_missing_id {
-                log::warn!(
-                    "discord: rich presence enabled, but JELLIUM_DISCORD_CLIENT_ID is not set"
-                );
-                warned_missing_id = true;
-            }
-            continue;
-        };
+        let id = client_id.as_str();
 
         if !current.active {
             if let Some(ipc) = &mut socket {
