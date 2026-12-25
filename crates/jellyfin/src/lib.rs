@@ -25,7 +25,7 @@ pub use acts::{
     playlist_entries, playlists, refresh, remove_from_playlist,
 };
 pub use auth::device_name;
-pub use client::{Session, sign_in, sign_out, verify_session};
+pub use client::{NetworkConfig, Session, build_client, configure_network, retry_count, sign_in, sign_out, verify_session};
 pub use devices::{RemoteDevice, devices, revoke_device};
 pub use playback::{
     Chapter, MediaSegment, PlaybackInfo, SegmentKind, TrickplayInfo, duration_to_ticks,
