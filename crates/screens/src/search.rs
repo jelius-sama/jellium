@@ -1672,22 +1672,9 @@ impl Render for SearchView {
                     .child(
                         div()
                             .w_full()
-                            .px(px(16.0))
-                            .py(px(10.0))
-                            .rounded_full()
-                            .bg(theme.sidebar.opacity(0.8))
-                            .border_1()
-                            .border_color(theme.border.opacity(0.8))
                             .flex()
                             .items_center()
                             .gap_3()
-                            .child(
-                                svg()
-                                    .path("icons/search.svg")
-                                    .size(px(18.0))
-                                    .flex_none()
-                                    .text_color(theme.muted_foreground),
-                            )
                             .child(div().flex_1().min_w_0().child(self.input.clone()))
                             .when_some(self.active_genre.clone(), |this, genre| {
                                 return this.child(

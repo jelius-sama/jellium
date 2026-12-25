@@ -199,7 +199,9 @@ impl RootView {
             let mods = event.keystroke.modifiers;
             if key == "escape" {
                 let _ = weak.update(cx, |this, cx| {
-                    if this.dropdown.is_some() {
+                    if let Some(palette) = this.search_palette.clone() {
+                        palette.update(cx, |p, cx| p.begin_close(false, cx));
+                    } else if this.dropdown.is_some() {
                         this.dropdown = None;
                         this.refocus_screen = true;
                         cx.notify();
