@@ -2795,7 +2795,7 @@ impl PlayerView {
                                 div().flex().flex_col().gap(px(4.0)).children(
                                     items.iter().enumerate().map(|(idx, item)| {
                                         let active = idx == current_idx;
-                                        let cover = jellyfin::cover(&self.session, item, 220);
+                                        let cover = views::image_quality::cover(&self.session, item, 220, cx);
                                         let title = match (item.episode, item.kind) {
                                             (Some(ep), ItemKind::Episode) => {
                                                 format!("{ep} · {}", item.name)
@@ -3063,7 +3063,7 @@ impl PlayerView {
         theme: &ui::Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let cover = jellyfin::cover(&self.session, next, 280);
+        let cover = views::image_quality::cover(&self.session, next, 280, cx);
         let (title, sub) = Self::title_parts(next);
         let settled_bottom = 44.0 + 98.0 * controls_p;
         let bottom = settled_bottom - 28.0 * (1.0 - progress);

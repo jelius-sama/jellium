@@ -668,7 +668,7 @@ impl DetailView {
 
     fn hero(&self, detail: &ItemDetail, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let item = &detail.item;
-        let cover = jellyfin::cover(&self.session, item, POSTER_EDGE);
+        let cover = views::image_quality::cover(&self.session, item, POSTER_EDGE, cx);
         let meta = self.meta_line(detail);
         let (play_label, play_target) = self.primary_action(detail);
         let resumable_movie = self.kind == DetailKind::Movie && item.position.is_some();
@@ -1047,7 +1047,7 @@ impl DetailView {
                     .gap_2()
                     .children(list.iter().map(|ep| {
                         let item = &ep.item;
-                        let cover = jellyfin::cover(&self.session, item, EPISODE_EDGE);
+                        let cover = views::image_quality::cover(&self.session, item, EPISODE_EDGE, cx);
                         let mut row = MediaRow::new(
                             format!("detail-ep-{}", item.id),
                             cover,

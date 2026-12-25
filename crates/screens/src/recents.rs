@@ -452,7 +452,7 @@ impl RecentsView {
     }
 
     fn row_for(&self, item: &Item, cx: &mut Context<Self>) -> MediaRow {
-        let cover = jellyfin::cover(&self.session, item, THUMB_EDGE);
+        let cover = views::image_quality::cover(&self.session, item, THUMB_EDGE, cx);
         let (title, subtitle) = match item.kind {
             jellyfin::Kind::Episode => {
                 let title = item

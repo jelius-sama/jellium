@@ -16,6 +16,7 @@ use router::Destination;
 use ui::{ActiveTheme as _, Artwork, Button, Label, PRESS_SCALE_CARD, Pressing as _, Text};
 
 use crate::dropdown::Row;
+use crate::image_quality;
 use crate::pick;
 use crate::playback::{self, PlayRequest};
 
@@ -300,10 +301,16 @@ impl Render for CardView {
     }
 }
 
-pub fn card(session: &jellyfin::Session, item: &Item, wide: bool, to: Destination) -> CardView {
+pub fn card(
+    session: &jellyfin::Session,
+    item: &Item,
+    wide: bool,
+    to: Destination,
+    cx: &App,
+) -> CardView {
     return CardView::new(
         item.clone(),
-        jellyfin::cover(session, item, edge_of(wide)),
+        image_quality::cover(session, item, edge_of(wide), cx),
         wide,
         to,
     );

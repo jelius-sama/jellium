@@ -26,6 +26,7 @@ use ui::{
 
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
 use views::dropdown::{DropdownView, Row};
+use views::image_quality::{self, ArtQuality};
 use views::nav_keys::{self, NavMode};
 
 const PANEL_PAD: f32 = 32.0;
@@ -316,6 +317,7 @@ impl SettingsView {
                     this.suppress_input_save = false;
                     this.settings = defaults;
                     nav_keys::set(Self::to_nav_mode(this.settings.vim_navigation), cx);
+                    image_quality::set(Self::to_art_quality(this.settings.image_quality), cx);
                     cx.emit(SettingsEvent::AppearanceChanged {
                         theme: this.settings.theme,
                         reduce_motion: this.settings.reduce_motion,
@@ -598,11 +600,23 @@ impl SettingsView {
         };
     }
 
+    fn to_art_quality(val: ImageQuality) -> ArtQuality {
+        return match val {
+            ImageQuality::Original => ArtQuality::Original,
+            ImageQuality::High => ArtQuality::High,
+            ImageQuality::Medium => ArtQuality::Medium,
+            ImageQuality::Low => ArtQuality::Low,
+        };
+    }
+
     fn filter_key_label(key: &str) -> SharedString {
         return match key {
             "continuing" => t!("shows-filter-continuing"),
             "unwatched" => t!("movies-filter-unwatched"),
             "favorites" => t!("movies-filter-favorites"),
+            "movies" => t!("favorites-filter-movies"),
+            "shows" => t!("favorites-filter-shows"),
+            "episodes" => t!("favorites-filter-episodes"),
             _ => t!("movies-filter-all"),
         };
     }
@@ -1161,6 +1175,12 @@ impl SettingsView {
             ("unwatched", || return SettingsView::filter_key_label("unwatched")),
             ("favorites", || return SettingsView::filter_key_label("favorites")),
         ];
+        const FAVORITE_FILTERS: &[ChoiceOption] = &[
+            ("all", || return SettingsView::filter_key_label("all")),
+            ("movies", || return SettingsView::filter_key_label("movies")),
+            ("shows", || return SettingsView::filter_key_label("shows")),
+            ("episodes", || return SettingsView::filter_key_label("episodes")),
+        ];
 
         let weak_img = cx.weak_entity();
         let cur_img = self.settings.image_quality;
@@ -1176,6 +1196,7 @@ impl SettingsView {
                     let _ = weak_item.update(cx, |this, cx| {
                         this.settings.image_quality = val;
                         this.persist("image_quality", val.as_str().to_owned(), cx);
+                        image_quality::set(Self::to_art_quality(val), cx);
                         cx.notify();
                     });
                 }));
@@ -1200,7 +1221,7 @@ impl SettingsView {
                     |s, v| s.default_movies_sort = v,
                     cx,
                 ),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -1214,7 +1235,7 @@ impl SettingsView {
                     |s, v| s.default_movies_filter = v,
                     cx,
                 ),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -1228,7 +1249,7 @@ impl SettingsView {
                     |s, v| s.default_shows_sort = v,
                     cx,
                 ),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -1242,10 +1263,66 @@ impl SettingsView {
                     |s, v| s.default_shows_filter = v,
                     cx,
                 ),
-                false,
+                true,
                 theme,
             ))
-            .child(Self::setting_row(t!("settings-image-quality"), t!("settings-image-quality-desc"), img_btn, false, theme))
+            .child(Self::setting_row(
+                t!("settings-library-favorites-sort"),
+                t!("settings-library-sort-filter-desc"),
+                self.string_picker(
+                    "settings-favorites-sort",
+                    "default_favorites_sort",
+                    &self.settings.default_favorites_sort,
+                    SORTS,
+                    |s, v| s.default_favorites_sort = v,
+                    cx,
+                ),
+                true,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-library-favorites-filter"),
+                t!("settings-library-sort-filter-desc"),
+                self.string_picker(
+                    "settings-favorites-filter",
+                    "default_favorites_filter",
+                    &self.settings.default_favorites_filter,
+                    FAVORITE_FILTERS,
+                    |s, v| s.default_favorites_filter = v,
+                    cx,
+                ),
+                true,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-library-music-videos-sort"),
+                t!("settings-library-sort-filter-desc"),
+                self.string_picker(
+                    "settings-music-videos-sort",
+                    "default_music_videos_sort",
+                    &self.settings.default_music_videos_sort,
+                    SORTS,
+                    |s, v| s.default_music_videos_sort = v,
+                    cx,
+                ),
+                true,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-library-music-videos-filter"),
+                t!("settings-library-sort-filter-desc"),
+                self.string_picker(
+                    "settings-music-videos-filter",
+                    "default_music_videos_filter",
+                    &self.settings.default_music_videos_filter,
+                    MOVIE_FILTERS,
+                    |s, v| s.default_music_videos_filter = v,
+                    cx,
+                ),
+                true,
+                theme,
+            ))
+            .child(Self::setting_row(t!("settings-image-quality"), t!("settings-image-quality-desc"), img_btn, true, theme))
             .into_any_element();
     }
 
@@ -1623,6 +1700,7 @@ impl Render for SettingsView {
                                         self.section != Section::About
                                             && self.section != Section::Appearance
                                             && self.section != Section::Keyboard
+                                            && self.section != Section::Library
                                             && self.section != Section::System,
                                         |this| {
                                             return this.child(Self::unwired_banner(&theme));

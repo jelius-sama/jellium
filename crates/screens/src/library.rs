@@ -20,6 +20,7 @@ use jellyfin::{
 };
 use router::Destination;
 use state::toast::{Kind, Toasts};
+use storage::Settings;
 use ui::{
     ActiveTheme as _, Button, CoverPalette, Label, Scrollbar, Scroller, Skeleton, TabBar, Text,
 };
@@ -226,6 +227,123 @@ impl LibraryKind {
     }
 }
 
+fn pref_keys(kind: LibraryKind) -> (&'static str, &'static str, &'static str) {
+    return match kind {
+        LibraryKind::Movies => (
+            "default_movies_sort",
+            "default_movies_filter",
+            "default_movies_order",
+        ),
+        LibraryKind::Shows => (
+            "default_shows_sort",
+            "default_shows_filter",
+            "default_shows_order",
+        ),
+        LibraryKind::Favorites => (
+            "default_favorites_sort",
+            "default_favorites_filter",
+            "default_favorites_order",
+        ),
+        LibraryKind::MusicVideos => (
+            "default_music_videos_sort",
+            "default_music_videos_filter",
+            "default_music_videos_order",
+        ),
+    };
+}
+
+fn sort_to_key(sort: SortField) -> &'static str {
+    return match sort {
+        SortField::DateAdded => "date_added",
+        SortField::Title => "title",
+        SortField::Year => "year",
+        SortField::Rating => "rating",
+        SortField::Runtime => "runtime",
+        SortField::DatePlayed => "date_played",
+    };
+}
+
+fn parse_sort(raw: &str) -> SortField {
+    return match raw {
+        "title" => SortField::Title,
+        "year" => SortField::Year,
+        "rating" => SortField::Rating,
+        "runtime" => SortField::Runtime,
+        "date_played" => SortField::DatePlayed,
+        _ => SortField::DateAdded,
+    };
+}
+
+fn order_to_key(order: SortOrder) -> &'static str {
+    return match order {
+        SortOrder::Ascending => "asc",
+        SortOrder::Descending => "desc",
+    };
+}
+
+fn parse_order(raw: &str, sort: SortField) -> SortOrder {
+    return match raw {
+        "asc" => SortOrder::Ascending,
+        "desc" => SortOrder::Descending,
+        _ => sort.default_order(),
+    };
+}
+
+fn filter_to_key(filter: LibraryFilter) -> &'static str {
+    return match filter {
+        LibraryFilter::All => "all",
+        LibraryFilter::Continuing => "continuing",
+        LibraryFilter::Unwatched => "unwatched",
+        LibraryFilter::Favorites => "favorites",
+        LibraryFilter::Movies => "movies",
+        LibraryFilter::Shows => "shows",
+        LibraryFilter::Episodes => "episodes",
+    };
+}
+
+fn parse_filter(kind: LibraryKind, raw: &str) -> LibraryFilter {
+    return match (kind, raw) {
+        (LibraryKind::Movies | LibraryKind::MusicVideos, "unwatched") => LibraryFilter::Unwatched,
+        (LibraryKind::Movies | LibraryKind::MusicVideos, "favorites") => LibraryFilter::Favorites,
+        (LibraryKind::Shows, "continuing") => LibraryFilter::Continuing,
+        (LibraryKind::Shows, "unwatched") => LibraryFilter::Unwatched,
+        (LibraryKind::Shows, "favorites") => LibraryFilter::Favorites,
+        (LibraryKind::Favorites, "movies") => LibraryFilter::Movies,
+        (LibraryKind::Favorites, "shows") => LibraryFilter::Shows,
+        (LibraryKind::Favorites, "episodes") => LibraryFilter::Episodes,
+        _ => LibraryFilter::All,
+    };
+}
+
+fn load_prefs(kind: LibraryKind, settings: &Settings) -> (SortField, SortOrder, LibraryFilter) {
+    let (sort_raw, filter_raw, order_raw) = match kind {
+        LibraryKind::Movies => (
+            settings.default_movies_sort.as_str(),
+            settings.default_movies_filter.as_str(),
+            settings.default_movies_order.as_str(),
+        ),
+        LibraryKind::Shows => (
+            settings.default_shows_sort.as_str(),
+            settings.default_shows_filter.as_str(),
+            settings.default_shows_order.as_str(),
+        ),
+        LibraryKind::Favorites => (
+            settings.default_favorites_sort.as_str(),
+            settings.default_favorites_filter.as_str(),
+            settings.default_favorites_order.as_str(),
+        ),
+        LibraryKind::MusicVideos => (
+            settings.default_music_videos_sort.as_str(),
+            settings.default_music_videos_filter.as_str(),
+            settings.default_music_videos_order.as_str(),
+        ),
+    };
+    let sort = parse_sort(sort_raw);
+    let order = parse_order(order_raw, sort);
+    let filter = parse_filter(kind, filter_raw);
+    return (sort, order, filter);
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum LibraryFilter {
     #[default]
@@ -388,13 +506,15 @@ impl LibraryView {
     ) -> Self {
         let me = cx.entity_id();
         let scrollbar = cx.new(move |_| Scrollbar::new(ScrollHandle::new()).watching(me));
+        let prefs = storage::load_settings();
+        let (sort, order, filter) = load_prefs(kind, &prefs);
         let mut this = Self {
             kind,
             scope,
             session,
-            filter: LibraryFilter::default(),
-            sort: SortField::default(),
-            order: SortOrder::default(),
+            filter,
+            sort,
+            order,
             load: Load::Loading,
             load_gen: 0,
             items: Vec::new(),
@@ -585,8 +705,8 @@ impl LibraryView {
             },
         };
         let wide = kind.wide();
-        let card = cx.new(|_| {
-            let card = cards::card(session, item, wide, to);
+        let card = cx.new(|cx| {
+            let card = cards::card(session, item, wide, to, cx);
             return match kind.show_favorite_button() {
                 true => card.with_favorite_button(),
                 false => card,
@@ -601,6 +721,13 @@ impl LibraryView {
             return;
         }
         self.filter = filter;
+        let (_, filter_key, _) = pref_keys(self.kind);
+        let value = filter_to_key(filter);
+        cx.background_executor()
+            .spawn(async move {
+                let _ = storage::set_setting(filter_key, value);
+            })
+            .detach();
         self.reload(cx);
     }
 
@@ -610,6 +737,15 @@ impl LibraryView {
         }
         self.sort = sort;
         self.order = sort.default_order();
+        let (sort_key, _, order_key) = pref_keys(self.kind);
+        let sort_val = sort_to_key(sort);
+        let order_val = order_to_key(self.order);
+        cx.background_executor()
+            .spawn(async move {
+                let _ = storage::set_setting(sort_key, sort_val);
+                let _ = storage::set_setting(order_key, order_val);
+            })
+            .detach();
         self.reload(cx);
     }
 
@@ -618,6 +754,13 @@ impl LibraryView {
             return;
         }
         self.order = order;
+        let (_, _, order_key) = pref_keys(self.kind);
+        let order_val = order_to_key(order);
+        cx.background_executor()
+            .spawn(async move {
+                let _ = storage::set_setting(order_key, order_val);
+            })
+            .detach();
         self.reload(cx);
     }
 
@@ -1557,5 +1700,47 @@ mod tests {
         assert!(should_load_more(0.0, 0.0));
         assert!(should_load_more(600.0, 900.0));
         assert!(!should_load_more(100.0, 1200.0));
+    }
+
+    #[test]
+    fn library_prefs_round_trip_and_isolate_kinds() {
+        let settings = Settings {
+            default_movies_sort: "title".to_owned(),
+            default_movies_filter: "unwatched".to_owned(),
+            default_movies_order: "desc".to_owned(),
+            default_shows_sort: "year".to_owned(),
+            default_shows_filter: "continuing".to_owned(),
+            default_favorites_sort: "rating".to_owned(),
+            default_favorites_filter: "episodes".to_owned(),
+            default_music_videos_sort: "runtime".to_owned(),
+            default_music_videos_filter: "favorites".to_owned(),
+            ..Settings::default()
+        };
+
+        assert_eq!(
+            load_prefs(LibraryKind::Movies, &settings),
+            (SortField::Title, SortOrder::Descending, LibraryFilter::Unwatched)
+        );
+        assert_eq!(
+            load_prefs(LibraryKind::Shows, &settings),
+            (SortField::Year, SortOrder::Descending, LibraryFilter::Continuing)
+        );
+        assert_eq!(
+            load_prefs(LibraryKind::Favorites, &settings),
+            (SortField::Rating, SortOrder::Descending, LibraryFilter::Episodes)
+        );
+        assert_eq!(
+            load_prefs(LibraryKind::MusicVideos, &settings),
+            (SortField::Runtime, SortOrder::Descending, LibraryFilter::Favorites)
+        );
+        assert_eq!(
+            pref_keys(LibraryKind::Movies),
+            ("default_movies_sort", "default_movies_filter", "default_movies_order")
+        );
+        assert_eq!(
+            pref_keys(LibraryKind::Favorites),
+            ("default_favorites_sort", "default_favorites_filter", "default_favorites_order")
+        );
+        assert_eq!(parse_filter(LibraryKind::Movies, "episodes"), LibraryFilter::All);
     }
 }

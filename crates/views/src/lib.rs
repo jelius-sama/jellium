@@ -9,6 +9,7 @@ pub mod branding;
 pub mod cards;
 pub mod chrome;
 pub mod dropdown;
+pub mod image_quality;
 pub mod media_row;
 pub mod nav_keys;
 pub mod pick;
