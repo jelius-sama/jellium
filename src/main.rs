@@ -6,8 +6,12 @@
 mod actions;
 mod assets;
 mod config;
+mod discord;
 mod http;
 mod hyprland;
+mod logging;
+mod mpris;
+mod notifications;
 mod root;
 mod themes;
 
@@ -21,6 +25,7 @@ use crate::actions::{NavigateBack, NavigateForward, Quit};
 use crate::config::{TARGET_OPACITY, WINDOW_HEIGHT, WINDOW_WIDTH};
 use crate::root::RootView;
 use router::Destination;
+use state::SystemState;
 use state::toast::Toasts;
 use ui::{
     ActiveTheme as _, Backspace, BackspaceToStart, BackspaceWord, Copy, Cut, Delete, DeleteToEnd,
@@ -83,6 +88,9 @@ fn bindings() -> Vec<KeyBinding> {
 }
 
 fn main() {
+    let initial_settings = storage::load_settings();
+    logging::init(initial_settings.log_level);
+
     application()
         .with_assets(assets::Assets)
         // The artwork the pages draw is fetched through this client, which gpui asks for
@@ -107,6 +115,7 @@ fn main() {
                 Err(err) => eprintln!("[fonts] the bundled Inter could not be loaded: {err}"),
             }
             Toasts::install(cx);
+            SystemState::install(cx);
             router::init(Destination::Login, cx);
 
             cx.on_action(|_: &Quit, cx| {

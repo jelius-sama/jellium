@@ -11,12 +11,17 @@ use gpui::{
 };
 
 use router::Direction;
+use state::{SystemEvent, SystemState};
 use state::toast::{Kind, Toast, Toasts};
 use ui::{Springs, Sprung, css_ease};
 use views::sidebar::SIDEBAR_WIDTH;
 
 use crate::config::TARGET_OPACITY;
+use crate::discord::DiscordPresence;
 use crate::hyprland;
+use crate::logging;
+use crate::mpris::MprisService;
+use crate::notifications::NotificationWatcher;
 use jellyfin::{JellyfinError, Session};
 use router::{Destination, DetailKind, Navigation, NavigationEvent};
 use ui::ActiveTheme as _;
@@ -131,12 +136,22 @@ pub struct RootView {
     /// stands over whatever opened it.
     dropdown: Option<Entity<DropdownView>>,
     session: Option<Session>,
+    discord: DiscordPresence,
+    mpris: MprisService,
+    notifications: NotificationWatcher,
     opacity: f32,
     refocus_screen: bool,
 }
 
 impl RootView {
     pub fn new(opacity: f32, cx: &mut Context<Self>) -> Self {
+        let settings = storage::load_settings();
+        let discord = DiscordPresence::spawn(settings.rich_presence_enabled);
+        let mpris = MprisService::new(settings.mpris_enabled, cx);
+        let notifications = NotificationWatcher::spawn(settings.notifications_enabled);
+        if let Some(system) = SystemState::entity(cx) {
+            cx.subscribe(&system, Self::on_system_event).detach();
+        }
         let stack = cx.new(ToastStack::new);
         let navigation = router::trail(cx);
         cx.subscribe(&navigation, Self::on_navigation).detach();
@@ -157,6 +172,9 @@ impl RootView {
             stack,
             dropdown: None,
             session: None,
+            discord,
+            mpris,
+            notifications,
             opacity,
             refocus_screen: false,
         };
@@ -455,8 +473,31 @@ impl RootView {
     ) {
         match event {
             PlayerEvent::Exit => {
+                SystemState::clear_now_playing(cx);
                 views::playback::clear(cx);
                 router::exit_discard(cx);
+            }
+        }
+    }
+
+    fn on_system_event(
+        this: &mut Self,
+        _system: Entity<SystemState>,
+        event: &SystemEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            SystemEvent::SettingsChanged => {
+                let settings = storage::load_settings();
+                logging::set_level(settings.log_level);
+                logging::trigger_cleanup_check();
+                this.mpris.set_enabled(settings.mpris_enabled, cx);
+                this.discord.set_enabled(settings.rich_presence_enabled);
+                this.notifications.set_enabled(settings.notifications_enabled);
+            }
+            SystemEvent::NowPlaying(np) => {
+                this.mpris.update(np.clone());
+                this.discord.update(np.clone());
             }
         }
     }
@@ -511,6 +552,7 @@ impl RootView {
 
     /// Takes the session the pages run under, and with it the sidebar that walks for it.
     fn set_session(&mut self, session: Option<Session>, cx: &mut Context<Self>) {
+        self.notifications.set_session(session.clone());
         self.session = session;
         self.sidebar = self
             .session
