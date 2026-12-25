@@ -1174,6 +1174,10 @@ impl SettingsView {
             ("shows", || return SettingsView::filter_key_label("shows")),
             ("episodes", || return SettingsView::filter_key_label("episodes")),
         ];
+        const PLAYLIST_FILTERS: &[ChoiceOption] = &[
+            ("all", || return SettingsView::filter_key_label("all")),
+            ("favorites", || return SettingsView::filter_key_label("favorites")),
+        ];
 
         let weak_img = cx.weak_entity();
         let cur_img = self.settings.image_quality;
@@ -1310,6 +1314,34 @@ impl SettingsView {
                     &self.settings.default_music_videos_filter,
                     MOVIE_FILTERS,
                     |s, v| s.default_music_videos_filter = v,
+                    cx,
+                ),
+                true,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-library-playlists-sort"),
+                t!("settings-library-sort-filter-desc"),
+                self.string_picker(
+                    "settings-playlists-sort",
+                    "default_playlists_sort",
+                    &self.settings.default_playlists_sort,
+                    SORTS,
+                    |s, v| s.default_playlists_sort = v,
+                    cx,
+                ),
+                true,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-library-playlists-filter"),
+                t!("settings-library-sort-filter-desc"),
+                self.string_picker(
+                    "settings-playlists-filter",
+                    "default_playlists_filter",
+                    &self.settings.default_playlists_filter,
+                    PLAYLIST_FILTERS,
+                    |s, v| s.default_playlists_filter = v,
                     cx,
                 ),
                 true,

@@ -29,12 +29,15 @@ top-bar-toggle-sidebar = Toggle sidebar
 
 # Item actions and cards
 action-add-favorite = Add to favorites
+action-delete-playlist = Delete playlist
 action-mark-unwatched = Mark as unwatched
 action-mark-watched = Mark as watched
+action-open-playlist = Open playlist
 action-play = Play
 action-play-from-start = Play from start
 action-refresh-metadata = Refresh metadata
 action-remove-favorite = Remove from favorites
+action-remove-from-playlist = Remove from playlist
 card-episode = S{ $season } · E{ $episode }
 card-seasons = { $count ->
     [one] { $count } season
@@ -197,6 +200,25 @@ music-videos-load-failed = Music videos could not be loaded.
 music-videos-load-more-failed = Failed to load more music videos
 music-videos-title = Music videos
 
+# Playlists screens
+playlists-count = { $count ->
+    [one] { $count } playlist
+    *[other] { $count } playlists
+}
+playlists-empty = No playlists found.
+playlists-empty-favorites = No favorite playlists yet.
+playlists-filter-all = All
+playlists-filter-favorites = Favorites
+playlists-load-failed = Playlists could not be loaded.
+playlists-load-more-failed = Failed to load more playlists
+playlists-title = Playlists
+playlist-detail-empty = This playlist is empty.
+playlist-detail-load-failed = Playlist items could not be loaded.
+playlist-items = { $count ->
+    [one] { $count } item
+    *[other] { $count } items
+}
+
 # Player screen
 player-aspect-auto = Auto
 player-aspect-fill = Fill
@@ -336,6 +358,8 @@ settings-library-movies-filter = Default Movies filter
 settings-library-movies-sort = Default Movies sort
 settings-library-music-videos-filter = Default Music videos filter
 settings-library-music-videos-sort = Default Music videos sort
+settings-library-playlists-filter = Default Playlists filter
+settings-library-playlists-sort = Default Playlists sort
 settings-library-shows-filter = Default Shows filter
 settings-library-shows-sort = Default Shows sort
 settings-library-sort-filter-desc = Initial selection when opening this library. Changes made inside the library also update this setting.
@@ -466,6 +490,10 @@ toast-favorite-failed = Failed to update favorite status
 toast-favorite-removed = Removed from favorites
 toast-metadata-failed = Failed to refresh metadata
 toast-metadata-refreshed = Metadata refreshed
+toast-playlist-delete-failed = Could not delete playlist
+toast-playlist-deleted = Playlist deleted
+toast-playlist-remove-failed = Could not remove item from playlist
+toast-playlist-removed = Removed from playlist
 toast-unwatched = Marked as unwatched
 toast-watched = Marked as watched
 toast-watched-failed = Failed to update watched status

@@ -96,6 +96,7 @@ fn media_kind(collection_type: Option<&str>) -> Option<LibraryKind> {
         Some("movies") => Some(LibraryKind::Movies),
         Some("tvshows") => Some(LibraryKind::Shows),
         Some("musicvideos") => Some(LibraryKind::MusicVideos),
+        Some("playlists") => Some(LibraryKind::Playlists),
         _ => None,
     };
 }
@@ -294,6 +295,33 @@ impl RootView {
                             session,
                             id.clone(),
                             *kind,
+                            cx,
+                        )))
+                    }
+                }
+                None => Some(Screen::Login(Self::open_login(false, cx))),
+            },
+            Destination::Playlist { id, name } => match &self.session {
+                Some(session) => {
+                    let keep = match &self.screen {
+                        Screen::Library(library) => {
+                            let lib = library.read(cx);
+                            lib.kind() == LibraryKind::PlaylistDetail
+                                && lib.scope_id() == Some(id.as_str())
+                        }
+                        _ => false,
+                    };
+                    if keep {
+                        None
+                    } else {
+                        let scope = LibraryScope {
+                            id: id.clone(),
+                            name: name.clone(),
+                        };
+                        Some(Screen::Library(Self::open_scoped_library(
+                            LibraryKind::PlaylistDetail,
+                            scope,
+                            session,
                             cx,
                         )))
                     }
@@ -695,6 +723,17 @@ impl RootView {
             Destination::Detail { id, kind } => {
                 if let Some(session) = &self.session {
                     self.screen = Screen::Detail(Self::open_detail(session, id, kind, cx));
+                }
+            }
+            Destination::Playlist { id, name } => {
+                if let Some(session) = &self.session {
+                    let scope = LibraryScope { id, name };
+                    self.screen = Screen::Library(Self::open_scoped_library(
+                        LibraryKind::PlaylistDetail,
+                        scope,
+                        session,
+                        cx,
+                    ));
                 }
             }
             Destination::Settings => {

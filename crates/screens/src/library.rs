@@ -59,11 +59,13 @@ pub enum LibraryKind {
     Shows,
     Favorites,
     MusicVideos,
+    Playlists,
+    PlaylistDetail,
 }
 
 impl LibraryKind {
     fn wide(self) -> bool {
-        return matches!(self, LibraryKind::MusicVideos);
+        return matches!(self, LibraryKind::MusicVideos | LibraryKind::Playlists);
     }
 
     fn card_size(self) -> (f32, f32) {
@@ -79,6 +81,8 @@ impl LibraryKind {
             LibraryKind::Shows => "shows-root",
             LibraryKind::Favorites => "favorites-root",
             LibraryKind::MusicVideos => "music-videos-root",
+            LibraryKind::Playlists => "playlists-root",
+            LibraryKind::PlaylistDetail => "playlist-detail-root",
         };
     }
 
@@ -88,6 +92,8 @@ impl LibraryKind {
             LibraryKind::Shows => "shows-scroll",
             LibraryKind::Favorites => "favorites-scroll",
             LibraryKind::MusicVideos => "music-videos-scroll",
+            LibraryKind::Playlists => "playlists-scroll",
+            LibraryKind::PlaylistDetail => "playlist-detail-scroll",
         };
     }
 
@@ -97,6 +103,8 @@ impl LibraryKind {
             LibraryKind::Shows => "shows-title",
             LibraryKind::Favorites => "favorites-title",
             LibraryKind::MusicVideos => "music-videos-title",
+            LibraryKind::Playlists => "playlists-title",
+            LibraryKind::PlaylistDetail => "playlist-detail-title",
         };
     }
 
@@ -106,6 +114,8 @@ impl LibraryKind {
             LibraryKind::Shows => "shows-filter",
             LibraryKind::Favorites => "favorites-filter",
             LibraryKind::MusicVideos => "music-videos-filter",
+            LibraryKind::Playlists => "playlists-filter",
+            LibraryKind::PlaylistDetail => "playlist-detail-filter",
         };
     }
 
@@ -115,6 +125,8 @@ impl LibraryKind {
             LibraryKind::Shows => "shows-sort",
             LibraryKind::Favorites => "favorites-sort",
             LibraryKind::MusicVideos => "music-videos-sort",
+            LibraryKind::Playlists => "playlists-sort",
+            LibraryKind::PlaylistDetail => "playlist-detail-sort",
         };
     }
 
@@ -124,6 +136,8 @@ impl LibraryKind {
             LibraryKind::Shows => "shows-retry",
             LibraryKind::Favorites => "favorites-retry",
             LibraryKind::MusicVideos => "music-videos-retry",
+            LibraryKind::Playlists => "playlists-retry",
+            LibraryKind::PlaylistDetail => "playlist-detail-retry",
         };
     }
 
@@ -133,6 +147,8 @@ impl LibraryKind {
             LibraryKind::Shows => "shows-load-more-retry",
             LibraryKind::Favorites => "favorites-load-more-retry",
             LibraryKind::MusicVideos => "music-videos-load-more-retry",
+            LibraryKind::Playlists => "playlists-load-more-retry",
+            LibraryKind::PlaylistDetail => "playlist-detail-load-more-retry",
         };
     }
 
@@ -142,6 +158,8 @@ impl LibraryKind {
             LibraryKind::Shows => t!("shows-title"),
             LibraryKind::Favorites => t!("favorites-title"),
             LibraryKind::MusicVideos => t!("music-videos-title"),
+            LibraryKind::Playlists => t!("playlists-title"),
+            LibraryKind::PlaylistDetail => t!("playlists-title"),
         };
     }
 
@@ -151,6 +169,8 @@ impl LibraryKind {
             LibraryKind::Shows => t!("shows-count", count = count),
             LibraryKind::Favorites => t!("favorites-count", count = count),
             LibraryKind::MusicVideos => t!("music-videos-count", count = count),
+            LibraryKind::Playlists => t!("playlists-count", count = count),
+            LibraryKind::PlaylistDetail => t!("favorites-count", count = count),
         };
     }
 
@@ -160,6 +180,8 @@ impl LibraryKind {
             LibraryKind::Shows => t!("shows-load-failed"),
             LibraryKind::Favorites => t!("favorites-load-failed"),
             LibraryKind::MusicVideos => t!("music-videos-load-failed"),
+            LibraryKind::Playlists => t!("playlists-load-failed"),
+            LibraryKind::PlaylistDetail => t!("playlist-detail-load-failed"),
         };
     }
 
@@ -169,11 +191,13 @@ impl LibraryKind {
             LibraryKind::Shows => t!("shows-load-more-failed"),
             LibraryKind::Favorites => t!("favorites-load-more-failed"),
             LibraryKind::MusicVideos => t!("music-videos-load-more-failed"),
+            LibraryKind::Playlists => t!("playlists-load-more-failed"),
+            LibraryKind::PlaylistDetail => t!("favorites-load-more-failed"),
         };
     }
 
     fn show_favorite_button(self) -> bool {
-        return matches!(self, LibraryKind::Favorites);
+        return matches!(self, LibraryKind::Favorites | LibraryKind::PlaylistDetail);
     }
 
     fn filters(self) -> Vec<(LibraryFilter, SharedString)> {
@@ -189,7 +213,7 @@ impl LibraryKind {
                 (LibraryFilter::Unwatched, t!("shows-filter-unwatched")),
                 (LibraryFilter::Favorites, t!("shows-filter-favorites")),
             ],
-            LibraryKind::Favorites => vec![
+            LibraryKind::Favorites | LibraryKind::PlaylistDetail => vec![
                 (LibraryFilter::All, t!("favorites-filter-all")),
                 (LibraryFilter::Movies, t!("favorites-filter-movies")),
                 (LibraryFilter::Shows, t!("favorites-filter-shows")),
@@ -199,6 +223,10 @@ impl LibraryKind {
                 (LibraryFilter::All, t!("music-videos-filter-all")),
                 (LibraryFilter::Unwatched, t!("music-videos-filter-unwatched")),
                 (LibraryFilter::Favorites, t!("music-videos-filter-favorites")),
+            ],
+            LibraryKind::Playlists => vec![
+                (LibraryFilter::All, t!("playlists-filter-all")),
+                (LibraryFilter::Favorites, t!("playlists-filter-favorites")),
             ],
         };
     }
@@ -223,32 +251,41 @@ impl LibraryKind {
                 t!("music-videos-empty-favorites")
             }
             (LibraryKind::MusicVideos, _) => t!("music-videos-empty"),
+            (LibraryKind::Playlists, LibraryFilter::Favorites) => t!("playlists-empty-favorites"),
+            (LibraryKind::Playlists, _) => t!("playlists-empty"),
+            (LibraryKind::PlaylistDetail, _) => t!("playlist-detail-empty"),
         };
     }
 }
 
-fn pref_keys(kind: LibraryKind) -> (&'static str, &'static str, &'static str) {
+fn pref_keys(kind: LibraryKind) -> Option<(&'static str, &'static str, &'static str)> {
     return match kind {
-        LibraryKind::Movies => (
+        LibraryKind::Movies => Some((
             "default_movies_sort",
             "default_movies_filter",
             "default_movies_order",
-        ),
-        LibraryKind::Shows => (
+        )),
+        LibraryKind::Shows => Some((
             "default_shows_sort",
             "default_shows_filter",
             "default_shows_order",
-        ),
-        LibraryKind::Favorites => (
+        )),
+        LibraryKind::Favorites => Some((
             "default_favorites_sort",
             "default_favorites_filter",
             "default_favorites_order",
-        ),
-        LibraryKind::MusicVideos => (
+        )),
+        LibraryKind::MusicVideos => Some((
             "default_music_videos_sort",
             "default_music_videos_filter",
             "default_music_videos_order",
-        ),
+        )),
+        LibraryKind::Playlists => Some((
+            "default_playlists_sort",
+            "default_playlists_filter",
+            "default_playlists_order",
+        )),
+        LibraryKind::PlaylistDetail => None,
     };
 }
 
@@ -304,13 +341,17 @@ fn filter_to_key(filter: LibraryFilter) -> &'static str {
 fn parse_filter(kind: LibraryKind, raw: &str) -> LibraryFilter {
     return match (kind, raw) {
         (LibraryKind::Movies | LibraryKind::MusicVideos, "unwatched") => LibraryFilter::Unwatched,
-        (LibraryKind::Movies | LibraryKind::MusicVideos, "favorites") => LibraryFilter::Favorites,
+        (LibraryKind::Movies | LibraryKind::MusicVideos | LibraryKind::Playlists, "favorites") => {
+            LibraryFilter::Favorites
+        }
         (LibraryKind::Shows, "continuing") => LibraryFilter::Continuing,
         (LibraryKind::Shows, "unwatched") => LibraryFilter::Unwatched,
         (LibraryKind::Shows, "favorites") => LibraryFilter::Favorites,
-        (LibraryKind::Favorites, "movies") => LibraryFilter::Movies,
-        (LibraryKind::Favorites, "shows") => LibraryFilter::Shows,
-        (LibraryKind::Favorites, "episodes") => LibraryFilter::Episodes,
+        (LibraryKind::Favorites | LibraryKind::PlaylistDetail, "movies") => LibraryFilter::Movies,
+        (LibraryKind::Favorites | LibraryKind::PlaylistDetail, "shows") => LibraryFilter::Shows,
+        (LibraryKind::Favorites | LibraryKind::PlaylistDetail, "episodes") => {
+            LibraryFilter::Episodes
+        }
         _ => LibraryFilter::All,
     };
 }
@@ -337,6 +378,12 @@ fn load_prefs(kind: LibraryKind, settings: &Settings) -> (SortField, SortOrder, 
             settings.default_music_videos_filter.as_str(),
             settings.default_music_videos_order.as_str(),
         ),
+        LibraryKind::Playlists => (
+            settings.default_playlists_sort.as_str(),
+            settings.default_playlists_filter.as_str(),
+            settings.default_playlists_order.as_str(),
+        ),
+        LibraryKind::PlaylistDetail => return (SortField::DateAdded, SortOrder::Descending, LibraryFilter::All),
     };
     let sort = parse_sort(sort_raw);
     let order = parse_order(order_raw, sort);
@@ -433,6 +480,41 @@ fn fetch_page(session: &Session, query: PageQuery<'_>) -> Result<LibraryPage, Je
                 query.limit,
             )
         }
+        LibraryKind::Playlists => {
+            let playlist_filter = match query.filter {
+                LibraryFilter::Favorites => MovieFilter::Favorites,
+                _ => MovieFilter::All,
+            };
+            jellyfin::playlists_in(
+                session,
+                query.parent_id,
+                playlist_filter,
+                query.sort,
+                query.order,
+                query.start,
+                query.limit,
+            )
+        }
+        LibraryKind::PlaylistDetail => {
+            let Some(playlist_id) = query.parent_id else {
+                return Err(JellyfinError::EmptyAddress);
+            };
+            let entry_filter = match query.filter {
+                LibraryFilter::Movies => FavoriteFilter::Movies,
+                LibraryFilter::Shows => FavoriteFilter::Shows,
+                LibraryFilter::Episodes => FavoriteFilter::Episodes,
+                _ => FavoriteFilter::All,
+            };
+            jellyfin::playlist_entries_page(
+                session,
+                playlist_id,
+                entry_filter,
+                query.sort,
+                query.order,
+                query.start,
+                query.limit,
+            )
+        }
     };
 }
 
@@ -496,6 +578,10 @@ impl LibraryView {
 
     pub fn scope_id(&self) -> Option<&str> {
         return self.scope.as_ref().map(|scope| return scope.id.as_str());
+    }
+
+    pub fn kind(&self) -> LibraryKind {
+        return self.kind;
     }
 
     fn build(
@@ -695,6 +781,10 @@ impl LibraryView {
     ) -> Entity<CardView> {
         let to = match item.kind {
             jellyfin::Kind::Episode | jellyfin::Kind::MusicVideo => Destination::Watch,
+            jellyfin::Kind::Playlist => Destination::Playlist {
+                id: item.id.clone(),
+                name: item.name.clone(),
+            },
             jellyfin::Kind::Series => Destination::Detail {
                 id: item.id.clone(),
                 kind: router::DetailKind::Series,
@@ -721,13 +811,14 @@ impl LibraryView {
             return;
         }
         self.filter = filter;
-        let (_, filter_key, _) = pref_keys(self.kind);
-        let value = filter_to_key(filter);
-        cx.background_executor()
-            .spawn(async move {
-                let _ = storage::set_setting(filter_key, value);
-            })
-            .detach();
+        if let Some((_, filter_key, _)) = pref_keys(self.kind) {
+            let value = filter_to_key(filter);
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = storage::set_setting(filter_key, value);
+                })
+                .detach();
+        }
         self.reload(cx);
     }
 
@@ -737,15 +828,16 @@ impl LibraryView {
         }
         self.sort = sort;
         self.order = sort.default_order();
-        let (sort_key, _, order_key) = pref_keys(self.kind);
-        let sort_val = sort_to_key(sort);
-        let order_val = order_to_key(self.order);
-        cx.background_executor()
-            .spawn(async move {
-                let _ = storage::set_setting(sort_key, sort_val);
-                let _ = storage::set_setting(order_key, order_val);
-            })
-            .detach();
+        if let Some((sort_key, _, order_key)) = pref_keys(self.kind) {
+            let sort_val = sort_to_key(sort);
+            let order_val = order_to_key(self.order);
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = storage::set_setting(sort_key, sort_val);
+                    let _ = storage::set_setting(order_key, order_val);
+                })
+                .detach();
+        }
         self.reload(cx);
     }
 
@@ -754,13 +846,14 @@ impl LibraryView {
             return;
         }
         self.order = order;
-        let (_, _, order_key) = pref_keys(self.kind);
-        let order_val = order_to_key(order);
-        cx.background_executor()
-            .spawn(async move {
-                let _ = storage::set_setting(order_key, order_val);
-            })
-            .detach();
+        if let Some((_, _, order_key)) = pref_keys(self.kind) {
+            let order_val = order_to_key(order);
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = storage::set_setting(order_key, order_val);
+                })
+                .detach();
+        }
         self.reload(cx);
     }
 
@@ -887,6 +980,12 @@ impl LibraryView {
                 order: self.order,
                 total: self.total,
             },
+            LibraryKind::PlaylistDetail | LibraryKind::Playlists => {
+                views::playback::QueueContext::List {
+                    items: self.items.clone(),
+                    start_index,
+                }
+            }
         };
         return views::playback::PlayRequest {
             initial: item.clone(),
@@ -917,7 +1016,91 @@ impl LibraryView {
                 });
             views::playback::launch(req, cx);
         });
-        let rows = cards::rows_with_play(item, on_play, on_act);
+        let rows = if self.kind == LibraryKind::Playlists {
+            let open_dest = Destination::Playlist {
+                id: item.id.clone(),
+                name: item.name.clone(),
+            };
+            let play_id = item.id.clone();
+            let play_session = self.session.clone();
+            let fav_id = item.id.clone();
+            let weak_fav = cx.weak_entity();
+            let delete_id = item.id.clone();
+            let weak_del = cx.weak_entity();
+            cards::playlist_rows(
+                item,
+                move |cx| {
+                    router::navigate(open_dest.clone(), cx);
+                },
+                move |cx| {
+                    let session = play_session.clone();
+                    let pid = play_id.clone();
+                    cx.spawn(async move |cx| {
+                        let entries = cx
+                            .background_executor()
+                            .spawn(async move {
+                                return jellyfin::playlist_entries(&session, &pid);
+                            })
+                            .await;
+                        cx.update(|cx| match entries {
+                            Ok(list) if !list.is_empty() => {
+                                let initial = list[0].clone();
+                                views::playback::launch(
+                                    views::playback::PlayRequest {
+                                        initial,
+                                        from_start: false,
+                                        context: views::playback::QueueContext::List {
+                                            items: list,
+                                            start_index: 0,
+                                        },
+                                    },
+                                    cx,
+                                );
+                            }
+                            Ok(_) => {
+                                Toasts::show(Kind::Failed, t!("playlist-detail-empty"), cx);
+                            }
+                            Err(err) => {
+                                Toasts::with_detail(
+                                    Kind::Failed,
+                                    t!("playlist-detail-load-failed"),
+                                    err.to_string(),
+                                    cx,
+                                );
+                            }
+                        });
+                    })
+                    .detach();
+                },
+                move |cx| {
+                    let _ = weak_fav.update(cx, |this, cx| {
+                        this.act(Act::Favorite(fav_id.clone()), cx);
+                    });
+                },
+                move |cx| {
+                    let _ = weak_del.update(cx, |this, cx| {
+                        this.delete_playlist_item(&delete_id, cx);
+                    });
+                },
+            )
+        } else {
+            let mut rows = cards::rows_with_play(item, on_play, on_act);
+            if self.kind == LibraryKind::PlaylistDetail {
+                let remove_id = item.id.clone();
+                let weak_rm = cx.weak_entity();
+                rows.push(Row::rule());
+                rows.push(Row::act(
+                    t!("action-remove-from-playlist"),
+                    Some("icons/trash-2.svg"),
+                    move |cx: &mut App| {
+                        let _ = weak_rm.update(cx, |this, cx| {
+                            this.remove_playlist_entry(&remove_id, cx);
+                        });
+                    },
+                ));
+            }
+            rows
+        };
         let session = self.session.clone();
         let item_id = item.id.clone();
         let dropdown = cx.new(|cx| {
@@ -1288,6 +1471,74 @@ impl LibraryView {
                 .detach();
             }
         }
+    }
+
+    fn delete_playlist_item(&mut self, playlist_id: &str, cx: &mut Context<Self>) {
+        let session = self.session.clone();
+        let id = playlist_id.to_owned();
+        let drop_id = id.clone();
+        cx.spawn(async move |this, cx| {
+            let answer = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::delete_playlist(&session, &id);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match answer {
+                    Ok(()) => {
+                        this.drop_item(&drop_id, cx);
+                        Toasts::show(Kind::Success, t!("toast-playlist-deleted"), cx);
+                    }
+                    Err(err) => {
+                        Toasts::with_detail(
+                            Kind::Failed,
+                            t!("toast-playlist-delete-failed"),
+                            err.to_string(),
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn remove_playlist_entry(&mut self, item_id: &str, cx: &mut Context<Self>) {
+        let Some(scope) = &self.scope else {
+            return;
+        };
+        let session = self.session.clone();
+        let playlist_id = scope.id.clone();
+        let target_id = item_id.to_owned();
+        let drop_id = target_id.clone();
+        cx.spawn(async move |this, cx| {
+            let answer = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::remove_from_playlist(&session, &playlist_id, &target_id);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match answer {
+                    Ok(()) => {
+                        this.drop_item(&drop_id, cx);
+                        Toasts::show(Kind::Success, t!("toast-playlist-removed"), cx);
+                    }
+                    Err(err) => {
+                        Toasts::with_detail(
+                            Kind::Failed,
+                            t!("toast-playlist-remove-failed"),
+                            err.to_string(),
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn on_card_event(
@@ -1735,12 +1986,17 @@ mod tests {
         );
         assert_eq!(
             pref_keys(LibraryKind::Movies),
-            ("default_movies_sort", "default_movies_filter", "default_movies_order")
+            Some(("default_movies_sort", "default_movies_filter", "default_movies_order"))
         );
         assert_eq!(
             pref_keys(LibraryKind::Favorites),
-            ("default_favorites_sort", "default_favorites_filter", "default_favorites_order")
+            Some(("default_favorites_sort", "default_favorites_filter", "default_favorites_order"))
         );
+        assert_eq!(
+            pref_keys(LibraryKind::Playlists),
+            Some(("default_playlists_sort", "default_playlists_filter", "default_playlists_order"))
+        );
+        assert_eq!(pref_keys(LibraryKind::PlaylistDetail), None);
         assert_eq!(parse_filter(LibraryKind::Movies, "episodes"), LibraryFilter::All);
     }
 }
