@@ -15,6 +15,7 @@ mod detail;
 mod devices;
 mod library;
 mod playback;
+mod search;
 mod wire;
 
 use std::fmt;
@@ -41,6 +42,7 @@ pub use library::{
     music_videos_in, played_history, playlist_entries_page, playlists_in, recent, resume, shows,
     shows_in,
 };
+pub use search::{SearchResults, SearchScope, genres, items_by_genre, search};
 
 /// What can go wrong while talking to a Jellyfin server, as words the login page can show.
 #[derive(Debug)]
