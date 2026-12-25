@@ -29,9 +29,9 @@ use state::SystemState;
 use state::toast::Toasts;
 use ui::{
     ActiveTheme as _, Backspace, BackspaceToStart, BackspaceWord, Copy, Cut, Delete, DeleteToEnd,
-    DeleteWord, Dismiss, End, Home, INPUT_CONTEXT, Left, Pace, Paste, Redo, Right, SelectAll,
-    SelectEnd, SelectHome, SelectLeft, SelectRight, SelectWordLeft, SelectWordRight, Space,
-    Stillness, Undo, WordLeft, WordRight,
+    DeleteWord, Dismiss, End, Home, INPUT_CONTEXT, Left, Paste, Redo, Right, SelectAll,
+    SelectEnd, SelectHome, SelectLeft, SelectRight, SelectWordLeft, SelectWordRight, Space, Undo,
+    WordLeft, WordRight,
 };
 
 /// The keys the app answers: the text fields' editing keys over the ui crate's input
@@ -99,8 +99,9 @@ fn main() {
         .run(|cx: &mut App| {
             cx.bind_keys(bindings());
 
-            themes::install(cx);
-            ui::motion::apply(Stillness::System, Pace::Base, cx);
+            let startup_settings = storage::load_settings();
+            themes::install(startup_settings.theme, cx);
+            themes::apply_motion(startup_settings.reduce_motion, cx);
             icons::set("solar");
             views::branding::install(cx);
             // The design names Inter as the face of the interface, and the bundled copies

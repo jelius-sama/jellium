@@ -217,20 +217,14 @@ pub fn reset_settings() -> Result<(), StorageError> {
 
 /// Reads an internal housekeeping metadata value from the `meta` table.
 pub fn load_meta(key: &str) -> Option<String> {
-    let connection = match open() {
-        Ok(connection) => connection,
-        Err(_) => return None,
-    };
-    return meta::read_meta(&connection, key);
+    return with_db(|connection| return Ok(meta::read_meta(connection, key)))
+        .ok()
+        .flatten();
 }
 
 /// Persists an internal housekeeping metadata value into the `meta` table.
 pub fn set_meta(key: &str, value: &str) -> Result<(), StorageError> {
-    let connection = match open() {
-        Ok(connection) => connection,
-        Err(err) => return Err(err),
-    };
-    return meta::write_meta(&connection, key, value);
+    return with_db(|connection| return meta::write_meta(connection, key, value));
 }
 
 #[cfg(test)]
