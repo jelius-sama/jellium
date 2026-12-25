@@ -1,0 +1,272 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+#
+# Builds release artifacts for supported Linux targets on version tag pushes
+# and attaches them to a Forgejo release using the annotated tag message.
+#
+# Target matrix decisions (evaluated against the requested Linux and FreeBSD
+# architectures):
+#
+# Built:
+#   - linux/amd64   (x86_64-unknown-linux-gnu)      Tier 1, native host build
+#   - linux/386     (i686-unknown-linux-gnu)        Tier 2, Fedora i686 multilib
+#   - linux/aarch64 (aarch64-unknown-linux-gnu)     Tier 1, Fedora sysroot
+#   - linux/ppc64le (powerpc64le-unknown-linux-gnu) Tier 2, Fedora sysroot
+#
+# Excluded (Linux):
+#   - linux/aarch (arm/armv7): Fedora retired armhfp in Fedora 37; no official
+#     Fedora sysroot packages (including mpv-devel) are published.
+#   - linux/loong64: not shipped in official Fedora or fedora-secondary repos.
+#   - linux/riscv64: not shipped in official Fedora or fedora-secondary repos
+#     (secondary community Koji only).
+#   - linux/s390x: big-endian mainframe arch without desktop GPU/Wayland/Vulkan
+#     hardware; GPUI/wgpu/image pipelines are untested on big-endian.
+#   - linux/mips, linux/mips64, linux/mips64le, linux/mipsle: Rust Tier 3 (no
+#     prebuilt std via rustup) and no Fedora repositories.
+#
+# Excluded (FreeBSD):
+#   - All 12 requested FreeBSD architectures: Jellium is currently Linux-only
+#     (FreeBSD is deferred and untested, and src/discord.rs reads
+#     /proc/self/status). Only x86_64, aarch64, and i686 have Rust Tier 2
+#     prebuilt std; armv6/armv7, powerpc64le, and riscv64gc are Tier 3; and
+#     loong64, mips*, and s390x have no FreeBSD rustc target. Cross-building
+#     FreeBSD from Linux amd64 or OpenBSD amd64 also requires a FreeBSD base
+#     sysroot and FreeBSD pkg libraries that Fedora dnf cannot install.
+
+name: Build and Attach Release Artifacts
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-and-release:
+    name: Build and release artifacts
+    runs-on: ubuntu-latest
+
+    container:
+      image: fedora:43
+
+    steps:
+      - name: Install host toolchain and sysroot prerequisites
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            nodejs \
+            git \
+            curl \
+            ca-certificates \
+            tar \
+            gzip \
+            coreutils \
+            findutils \
+            clang \
+            lld \
+            mold \
+            gcc \
+            pkgconf-pkg-config \
+            binutils \
+            binutils-aarch64-linux-gnu \
+            binutils-powerpc64le-linux-gnu \
+            mpv-devel \
+            freetype-devel \
+            fontconfig-devel \
+            libxkbcommon-devel \
+            libxkbcommon-x11-devel \
+            libxcb-devel \
+            wayland-devel \
+            sqlite-devel \
+            glibc-devel.i686 \
+            libgcc.i686 \
+            mpv-devel.i686 \
+            freetype-devel.i686 \
+            fontconfig-devel.i686 \
+            libxkbcommon-devel.i686 \
+            libxkbcommon-x11-devel.i686 \
+            libxcb-devel.i686 \
+            wayland-devel.i686 \
+            sqlite-devel.i686
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Rust toolchain and targets
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
+            sh -s -- -y --no-modify-path --default-toolchain stable --profile minimal
+          echo "$HOME/.cargo/bin" >> "$FORGEJO_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustc --version
+          cargo --version
+          rustup target add \
+            x86_64-unknown-linux-gnu \
+            i686-unknown-linux-gnu \
+            aarch64-unknown-linux-gnu \
+            powerpc64le-unknown-linux-gnu
+
+      - name: Build release artifacts
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+
+          TAG="${{ forgejo.ref_name }}"
+          FEDORA_VER="$(rpm -E %fedora)"
+          export JELLIUM_COMMIT="$(git rev-parse --short HEAD)"
+          export JELLIUM_BUILD_DATE="$(date -u +%Y-%m-%d)"
+
+          rm -rf release
+          mkdir -p release
+
+          package_target() {
+            local arch="$1"
+            local triple="$2"
+            local strip_cmd="$3"
+            local bin="target/${triple}/release/jellium"
+            local pkg="jellium-${TAG}-linux-${arch}"
+            local stage="release/${pkg}"
+
+            "${strip_cmd}" "${bin}"
+            mkdir -p "${stage}"
+            install -Dm0755 "${bin}" "${stage}/jellium"
+            install -Dm0644 README.md "${stage}/README.md"
+            install -Dm0644 LICENSE "${stage}/LICENSE"
+            install -Dm0644 TRADEMARKS.md "${stage}/TRADEMARKS.md"
+            tar -C release -czf "release/${pkg}.tar.gz" "${pkg}"
+            rm -rf "${stage}"
+            echo "Packaged release/${pkg}.tar.gz"
+          }
+
+          build_sysroot_target() {
+            local out_arch="$1"
+            local fedora_arch="$2"
+            local triple="$3"
+            local env_triple="$4"
+            local binutils_prefix="$5"
+            local sysroot="/opt/${fedora_arch}-sysroot"
+
+            echo "=== Building linux/${out_arch} (${triple}) ==="
+            mkdir -p "${sysroot}"
+            dnf install \
+              --installroot="${sysroot}" \
+              --releasever="${FEDORA_VER}" \
+              --forcearch="${fedora_arch}" \
+              --use-host-config \
+              --setopt=install_weak_deps=False \
+              -y \
+              system-release \
+              glibc-devel \
+              gcc \
+              mpv-devel \
+              freetype-devel \
+              fontconfig-devel \
+              libxkbcommon-devel \
+              libxkbcommon-x11-devel \
+              libxcb-devel \
+              wayland-devel \
+              sqlite-devel
+
+            (
+              unset CFLAGS CXXFLAGS LDFLAGS
+              export PKG_CONFIG_SYSROOT_DIR="${sysroot}"
+              export PKG_CONFIG_LIBDIR="${sysroot}/usr/lib64/pkgconfig:${sysroot}/usr/share/pkgconfig"
+              export PKG_CONFIG_DIR=""
+              export PKG_CONFIG_ALLOW_CROSS=1
+              export LIBSQLITE3_SYS_USE_PKG_CONFIG=1
+
+              local cc_suffix="${triple//-/_}"
+              export "CC_${cc_suffix}=clang"
+              export "CXX_${cc_suffix}=clang++"
+              export "CFLAGS_${cc_suffix}=--target=${triple} --sysroot=${sysroot}"
+              export "CXXFLAGS_${cc_suffix}=--target=${triple} --sysroot=${sysroot}"
+              export "AR_${cc_suffix}=${binutils_prefix}-ar"
+
+              export "CARGO_TARGET_${env_triple}_LINKER=clang"
+              export "CARGO_TARGET_${env_triple}_RUSTFLAGS=-C link-arg=--target=${triple} -C link-arg=--sysroot=${sysroot} -C link-arg=-fuse-ld=lld -C link-arg=-Wl,--allow-shlib-undefined -C link-arg=-Wl,--build-id=sha1"
+
+              cargo build --locked --release --target "${triple}"
+            )
+
+            package_target "${out_arch}" "${triple}" "${binutils_prefix}-strip"
+          }
+
+          # linux/amd64 (native host build; uses .cargo/config.toml clang + mold)
+          echo "=== Building linux/amd64 (x86_64-unknown-linux-gnu) ==="
+          (
+            export LIBSQLITE3_SYS_USE_PKG_CONFIG=1
+            cargo build --locked --release --target x86_64-unknown-linux-gnu
+          )
+          package_target amd64 x86_64-unknown-linux-gnu strip
+
+          # linux/386 (Fedora x86_64 multilib .i686 packages installed on host)
+          echo "=== Building linux/386 (i686-unknown-linux-gnu) ==="
+          (
+            unset CFLAGS CXXFLAGS LDFLAGS
+            export PKG_CONFIG_LIBDIR="/usr/lib/pkgconfig:/usr/share/pkgconfig"
+            export PKG_CONFIG_DIR=""
+            export PKG_CONFIG_ALLOW_CROSS=1
+            export LIBSQLITE3_SYS_USE_PKG_CONFIG=1
+
+            export CC_i686_unknown_linux_gnu="clang"
+            export CXX_i686_unknown_linux_gnu="clang++"
+            export CFLAGS_i686_unknown_linux_gnu="--target=i686-unknown-linux-gnu"
+            export CXXFLAGS_i686_unknown_linux_gnu="--target=i686-unknown-linux-gnu"
+
+            export CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_LINKER="clang"
+            export CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=--target=i686-unknown-linux-gnu -C link-arg=-fuse-ld=lld -C link-arg=-Wl,--allow-shlib-undefined -C link-arg=-Wl,--build-id=sha1"
+
+            cargo build --locked --release --target i686-unknown-linux-gnu
+          )
+          package_target 386 i686-unknown-linux-gnu strip
+
+          # linux/aarch64 (Fedora sysroot cross-build)
+          build_sysroot_target \
+            aarch64 \
+            aarch64 \
+            aarch64-unknown-linux-gnu \
+            AARCH64_UNKNOWN_LINUX_GNU \
+            aarch64-linux-gnu
+
+          # linux/ppc64le (Fedora secondary sysroot cross-build)
+          build_sysroot_target \
+            ppc64le \
+            ppc64le \
+            powerpc64le-unknown-linux-gnu \
+            POWERPC64LE_UNKNOWN_LINUX_GNU \
+            powerpc64le-linux-gnu
+
+          (cd release && sha256sum *.tar.gz > SHA256SUMS.txt)
+          ls -la release
+
+      - name: Extract annotated tag message
+        id: tag_info
+        run: |
+          TAG="${{ forgejo.ref_name }}"
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+
+          TITLE="$TAG"
+          BODY=""
+
+          if [ "$(git cat-file -t "refs/tags/$TAG")" = "tag" ]; then
+            SUBJECT=$(git for-each-ref "refs/tags/$TAG" --format='%(contents:subject)')
+            [ -n "$SUBJECT" ] && TITLE="$SUBJECT"
+            BODY=$(git for-each-ref "refs/tags/$TAG" --format='%(contents:body)')
+          fi
+
+          echo "title=$TITLE" >> "$FORGEJO_OUTPUT"
+          {
+            echo "notes<<EOF"
+            printf '%s\n' "$BODY"
+            echo "EOF"
+          } >> "$FORGEJO_OUTPUT"
+
+      - name: Create Forgejo release and upload artifacts
+        uses: actions/forgejo-release@v2.13.4
+        with:
+          direction: upload
+          tag: ${{ forgejo.ref_name }}
+          title: ${{ steps.tag_info.outputs.title }}
+          release-notes: ${{ steps.tag_info.outputs.notes }}
+          release-dir: release
+          token: ${{ forge.token }}
