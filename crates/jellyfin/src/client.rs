@@ -3,6 +3,7 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use reqwest::StatusCode;
@@ -35,19 +36,23 @@ pub struct Session {
     pub device_id: String,
 }
 
-/// A blocking HTTP client for one round of requests. reqwest wants a rustls provider chosen
-/// before it builds a client, so the ring provider is installed here first. The ring provider
-/// is deprecated for its lack of post-quantum algorithms, but it is the one that builds
-/// without a C toolchain beyond a C compiler, so it is what the client asks for.
+/// Shared blocking HTTP client so API calls reuse pooled TCP/TLS connections across
+/// page navigations instead of rebuilding the client and root CA store on every request.
 #[allow(deprecated)]
-pub(crate) fn http_client(timeout: Duration) -> Result<Client, JellyfinError> {
+pub(crate) fn http_client(_timeout: Duration) -> Result<Client, JellyfinError> {
+    static SHARED: OnceLock<Client> = OnceLock::new();
+    if let Some(client) = SHARED.get() {
+        return Ok(client.clone());
+    }
     rustls::crypto::ring::default_provider()
         .install_default()
         .ok();
-    return Client::builder()
-        .timeout(timeout)
-        .build()
-        .map_err(JellyfinError::Unreachable);
+    let built = match Client::builder().timeout(SIGN_IN_TIMEOUT).build() {
+        Ok(client) => client,
+        Err(err) => return Err(JellyfinError::Unreachable(err)),
+    };
+    let _ = SHARED.set(built.clone());
+    return Ok(built);
 }
 
 /// Signs in with a username and password at the server `server_raw` names, by reading the
