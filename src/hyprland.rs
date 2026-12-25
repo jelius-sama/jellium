@@ -1,3 +1,8 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+ */
+
 use std::env;
 use std::fmt;
 use std::io::{self, BufRead, BufReader, Read, Write};

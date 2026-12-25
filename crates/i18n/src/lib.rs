@@ -1,5 +1,9 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+ */
+
 // The language table is this workspace's own adaptation and follows its return style.
-#[allow(clippy::needless_return)]
 mod language;
 
 use std::borrow::Cow;
@@ -335,7 +339,10 @@ mod tests {
             .as_ref(),
             "S2 · E4 · The Tide Table"
         );
-        assert_eq!(t!("recents-movie-year", year = 2024).as_ref(), "Movie · 2024");
+        assert_eq!(
+            t!("recents-movie-year", year = 2024).as_ref(),
+            "Movie · 2024"
+        );
         assert_eq!(
             t!("library-sort-button", field = "Date added").as_ref(),
             "Sort: Date added"

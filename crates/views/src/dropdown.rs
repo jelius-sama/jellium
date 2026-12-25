@@ -325,12 +325,12 @@ impl DropdownView {
                 cx.stop_propagation();
             }
             "right" => {
-                if let Some(idx) = self.selected {
-                    if matches!(self.rows.get(idx), Some(Row::Collection)) {
-                        self.open_submenu_keyboard(window, cx);
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    }
+                if let Some(idx) = self.selected
+                    && matches!(self.rows.get(idx), Some(Row::Collection))
+                {
+                    self.open_submenu_keyboard(window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
                 }
             }
             "enter" => {
@@ -392,24 +392,22 @@ impl DropdownView {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SUBMENU_CLOSE_DELAY).await;
             let inside = cx.update(|cx| {
-                return match cx.update_window(window_handle, |_, window, _| {
-                    return match bounds.get() {
-                        Some(rect) => rect.contains(&window.mouse_position()),
-                        None => false,
-                    };
-                }) {
-                    Ok(val) => val,
-                    Err(_) => false,
-                };
+                return cx
+                    .update_window(window_handle, |_, window, _| {
+                        return match bounds.get() {
+                            Some(rect) => rect.contains(&window.mouse_position()),
+                            None => false,
+                        };
+                    })
+                    .unwrap_or_default();
             });
             let _ = this.update(cx, |this, cx| {
                 let has_query = !this.filter.read(cx).text().trim().is_empty();
-                let filter_focused = match cx.update_window(window_handle, |_, window, cx| {
-                    return this.filter.read(cx).focus_handle(cx).is_focused(window);
-                }) {
-                    Ok(val) => val,
-                    Err(_) => false,
-                };
+                let filter_focused = cx
+                    .update_window(window_handle, |_, window, cx| {
+                        return this.filter.read(cx).focus_handle(cx).is_focused(window);
+                    })
+                    .unwrap_or_default();
                 if this.hover_gen == generation
                     && !this.hover_item
                     && !this.hover_panel

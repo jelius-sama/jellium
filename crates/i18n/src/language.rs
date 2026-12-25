@@ -1,3 +1,8 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+ */
+
 use unic_langid::{LanguageIdentifier, langid};
 
 /// The mark a preference for the system locale goes by, before a language is named. Only
