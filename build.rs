@@ -1,10 +1,11 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
+ */
+
 // Generates the icon registry from `assets/icons`: one entry per icon in every pack, with
 // the bytes embedded straight from the assets folder, plus the sorted list of names every
 // pack may be asked to draw.
-
-// AGENTS.md requires an explicit `return` wherever a value is handed back, which clippy's
-// `needless_return` would otherwise flag on every function.
-#![allow(clippy::needless_return)]
 
 use std::env;
 use std::fmt::Write as _;
