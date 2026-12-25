@@ -110,6 +110,82 @@ pub fn resume(session: &Session, limit: usize) -> Result<Vec<Item>, JellyfinErro
     );
 }
 
+/// Newly added episode summary returned by `GET /Users/{userId}/Items/Latest`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EpisodeNotice {
+    pub id: String,
+    pub name: String,
+    pub series_name: String,
+    pub season: Option<u32>,
+    pub episode: Option<u32>,
+    pub date_created: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct WireEpisodeNotice {
+    id: Option<String>,
+    name: Option<String>,
+    series_name: Option<String>,
+    parent_index_number: Option<i64>,
+    index_number: Option<i64>,
+    date_created: Option<String>,
+}
+
+impl WireEpisodeNotice {
+    fn into_notice(self) -> Option<EpisodeNotice> {
+        let id = match self.id.filter(|s| return !s.is_empty()) {
+            Some(v) => v,
+            None => return None,
+        };
+        let name = match self.name.filter(|s| return !s.is_empty()) {
+            Some(v) => v,
+            None => return None,
+        };
+        let series_name = match self.series_name.filter(|s| return !s.is_empty()) {
+            Some(v) => v,
+            None => return None,
+        };
+        return Some(EpisodeNotice {
+            id,
+            name,
+            series_name,
+            season: self.parent_index_number.filter(|n| return *n > 0).map(|n| return n as u32),
+            episode: self.index_number.filter(|n| return *n > 0).map(|n| return n as u32),
+            date_created: self.date_created.filter(|s| return !s.is_empty()),
+        });
+    }
+}
+
+/// Fetches the most recently added episodes from Jellyfin for new-episode notifications.
+pub fn latest_episodes(session: &Session, limit: usize) -> Result<Vec<EpisodeNotice>, JellyfinError> {
+    let client = match client::http_client(LIBRARY_TIMEOUT) {
+        Ok(client) => client,
+        Err(err) => return Err(err),
+    };
+    let url = format!(
+        "{}/Users/{}/Items/Latest?IncludeItemTypes=Episode&Limit={limit}&Fields=DateCreated",
+        session.server,
+        auth::escape(&session.user_id),
+    );
+    let answer = match client
+        .get(&url)
+        .header(AUTHORIZATION, client::authorization(session))
+        .send()
+    {
+        Ok(answer) => answer,
+        Err(err) => return Err(JellyfinError::Unreachable(err)),
+    };
+    if !answer.status().is_success() {
+        return Err(JellyfinError::Status(answer.status()));
+    }
+    let items: Vec<WireEpisodeNotice> = match answer.json() {
+        Ok(items) => items,
+        Err(_) => return Err(JellyfinError::InvalidAnswer("latest episodes")),
+    };
+    return Ok(items.into_iter().filter_map(WireEpisodeNotice::into_notice).collect());
+}
+
 /// Fetches a page of played movies and episodes ordered by last played date, newest first.
 pub fn played_history(
     session: &Session,
@@ -1055,5 +1131,33 @@ mod tests {
             ..item.clone()
         };
         assert_eq!(cover(&session, &bare, 320), None);
+    }
+
+    #[test]
+    fn latest_episodes_answer_parses_into_notices() {
+        let raw = r#"[
+            {
+                "Id": "ep-9",
+                "Name": "Signal Fire",
+                "SeriesName": "Harbor Lights",
+                "ParentIndexNumber": 2,
+                "IndexNumber": 9,
+                "DateCreated": "2026-12-25T08:00:00.0000000Z"
+            },
+            {
+                "Id": "bad",
+                "Name": "Orphan"
+            }
+        ]"#;
+        let parsed: Vec<WireEpisodeNotice> = serde_json::from_str(raw).expect("parses array");
+        let notices: Vec<EpisodeNotice> = parsed.into_iter().filter_map(WireEpisodeNotice::into_notice).collect();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].id, "ep-9");
+        assert_eq!(notices[0].series_name, "Harbor Lights");
+        assert_eq!((notices[0].season, notices[0].episode), (Some(2), Some(9)));
+        assert_eq!(
+            notices[0].date_created.as_deref(),
+            Some("2026-12-25T08:00:00.0000000Z")
+        );
     }
 }
