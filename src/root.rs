@@ -34,6 +34,7 @@ use screens::login::{LoginEvent, LoginView};
 use screens::placeholder::PlaceholderView;
 use screens::player::{PlayerEvent, PlayerView};
 use screens::recents::{RecentsEvent, RecentsView};
+use screens::search::{SearchContext, SearchPaletteEvent, SearchPaletteView, SearchView};
 use screens::settings::{SettingsEvent, SettingsView};
 use screens::splash::SplashView;
 use views::chrome::toasts::ToastStack;
@@ -62,6 +63,7 @@ enum Screen {
     Shows(Entity<LibraryView>),
     Favorites(Entity<LibraryView>),
     Recents(Entity<RecentsView>),
+    Search(Entity<SearchView>),
     Library(Entity<LibraryView>),
     Detail(Entity<DetailView>),
     Watch(Entity<PlayerView>),
@@ -81,6 +83,7 @@ impl Screen {
             Screen::Shows(shows) => shows.into(),
             Screen::Favorites(favorites) => favorites.into(),
             Screen::Recents(recents) => recents.into(),
+            Screen::Search(search) => search.into(),
             Screen::Library(library) => library.into(),
             Screen::Detail(detail) => detail.into(),
             Screen::Watch(player) => player.into(),
@@ -137,6 +140,8 @@ pub struct RootView {
     /// The dropdown a page opened for one of its items, drawn at the window's foot so it
     /// stands over whatever opened it.
     dropdown: Option<Entity<DropdownView>>,
+    /// Scoped command-palette search overlay opened from the top-bar pill or `/`.
+    search_palette: Option<Entity<SearchPaletteView>>,
     session: Option<Session>,
     discord: DiscordPresence,
     mpris: MprisService,
@@ -173,6 +178,7 @@ impl RootView {
             narrow: false,
             stack,
             dropdown: None,
+            search_palette: None,
             session: None,
             discord,
             mpris,
@@ -189,16 +195,31 @@ impl RootView {
         // the ui menus close on it.
         let weak = cx.weak_entity();
         gpui::App::observe_keystrokes(&mut *cx, move |event, _window, cx| {
-            if event.keystroke.key != "escape" {
+            let key = event.keystroke.key.as_str();
+            let mods = event.keystroke.modifiers;
+            if key == "escape" {
+                let _ = weak.update(cx, |this, cx| {
+                    if this.dropdown.is_some() {
+                        this.dropdown = None;
+                        this.refocus_screen = true;
+                        cx.notify();
+                    }
+                });
                 return;
             }
-            let _ = weak.update(cx, |this, cx| {
-                if this.dropdown.is_some() {
-                    this.dropdown = None;
-                    this.refocus_screen = true;
-                    cx.notify();
-                }
-            });
+            if (key == "/" && !mods.control && !mods.alt && !mods.platform)
+                || (key == "k" && mods.control && !mods.alt)
+            {
+                let _ = weak.update(cx, |this, cx| {
+                    if this.search_palette.is_some() || this.session.is_none() {
+                        return;
+                    }
+                    let current = router::trail(cx).read(cx).current();
+                    if search_scope(&current).is_some() {
+                        this.open_search_palette(cx);
+                    }
+                });
+            }
         })
         .detach();
         return this;
@@ -216,6 +237,7 @@ impl RootView {
             Destination::Shows if matches!(self.screen, Screen::Shows(_)) => None,
             Destination::Favorites if matches!(self.screen, Screen::Favorites(_)) => None,
             Destination::Recents if matches!(self.screen, Screen::Recents(_)) => None,
+            Destination::Search if matches!(self.screen, Screen::Search(_)) => None,
             Destination::Settings if matches!(self.screen, Screen::Settings(_)) => None,
             Destination::Account if matches!(self.screen, Screen::Account(_)) => None,
             Destination::Login => Some(Screen::Login(Self::open_login(signed_in, cx))),
@@ -243,6 +265,10 @@ impl RootView {
             }),
             Destination::Recents => Some(match &self.session {
                 Some(session) => Screen::Recents(Self::open_recents(session, cx)),
+                None => Screen::Login(Self::open_login(false, cx)),
+            }),
+            Destination::Search => Some(match &self.session {
+                Some(session) => Screen::Search(Self::open_search(session, cx)),
                 None => Screen::Login(Self::open_login(false, cx)),
             }),
             Destination::Library {
@@ -354,23 +380,6 @@ impl RootView {
                 Some(session) => Screen::Account(Self::open_account(session, cx)),
                 None => Screen::Login(Self::open_login(false, cx)),
             }),
-            _ if signed_in => {
-                // A stand-in already on show stands in for another page unless it is this
-                // one's, so walking between the pages without views swaps the view while
-                // walking back to the same page keeps it, the way the home page's does.
-                let keep = match &self.screen {
-                    Screen::Placeholder(placeholder) => {
-                        placeholder.read(cx).destination() == destination
-                    }
-                    _ => false,
-                };
-                if keep {
-                    None
-                } else {
-                    Some(Screen::Placeholder(Self::open_placeholder(destination, cx)))
-                }
-            }
-            _ => Some(Screen::Login(Self::open_login(false, cx))),
         };
         let Some(incoming) = incoming else {
             return;
@@ -469,6 +478,42 @@ impl RootView {
         let recents = cx.new(|cx| return RecentsView::new(session.clone(), cx));
         cx.subscribe(&recents, Self::on_recents_event).detach();
         return recents;
+    }
+
+    /// Builds the dedicated global search screen.
+    fn open_search(session: &Session, cx: &mut Context<Self>) -> Entity<SearchView> {
+        return cx.new(|cx| return SearchView::new(session.clone(), cx));
+    }
+
+    fn open_search_palette(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let current = router::trail(cx).read(cx).current();
+        let context = SearchContext::from_destination(&current);
+        let palette = cx.new(|cx| return SearchPaletteView::new(session, context, cx));
+        cx.subscribe(&palette, Self::on_search_palette_event).detach();
+        self.dropdown = None;
+        self.search_palette = Some(palette);
+        cx.notify();
+    }
+
+    fn on_search_palette_event(
+        this: &mut Self,
+        _palette: Entity<SearchPaletteView>,
+        event: &SearchPaletteEvent,
+        cx: &mut Context<Self>,
+    ) {
+        this.search_palette = None;
+        this.refocus_screen = true;
+        match event {
+            SearchPaletteEvent::Close => {}
+            SearchPaletteEvent::OpenGlobalSearch(query) => {
+                screens::search::set_pending_query(query.clone(), cx);
+                router::navigate(Destination::Search, cx);
+            }
+        }
+        cx.notify();
     }
 
     /// Builds a movie or show detail screen and subscribes to its dropdown events.
@@ -602,6 +647,7 @@ impl RootView {
                 Screen::Shows(shows) => shows.clone().into(),
                 Screen::Favorites(favorites) => favorites.clone().into(),
                 Screen::Recents(recents) => recents.clone().into(),
+                Screen::Search(search) => search.clone().into(),
                 Screen::Library(library) => library.clone().into(),
                 Screen::Detail(detail) => detail.clone().into(),
                 Screen::Watch(player) => player.clone().into(),
@@ -696,6 +742,11 @@ impl RootView {
             Destination::Recents => {
                 if let Some(session) = &self.session {
                     self.screen = Screen::Recents(Self::open_recents(session, cx));
+                }
+            }
+            Destination::Search => {
+                if let Some(session) = &self.session {
+                    self.screen = Screen::Search(Self::open_search(session, cx));
                 }
             }
             Destination::Library {
@@ -880,6 +931,9 @@ impl RootView {
             }
             TopBarEvent::Refresh => {
                 this.refresh(cx);
+            }
+            TopBarEvent::OpenSearch => {
+                this.open_search_palette(cx);
             }
         }
     }
@@ -1468,6 +1522,9 @@ impl Render for RootView {
                     // the way the toast stack does.
                     .when_some(self.dropdown.clone(), |this, dropdown| {
                         return this.child(dropdown);
+                    })
+                    .when_some(self.search_palette.clone(), |this, palette| {
+                        return this.child(palette);
                     })
                     .child(ui::lingers())
                     .child(self.stack.clone())
