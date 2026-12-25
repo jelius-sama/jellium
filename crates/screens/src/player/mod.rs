@@ -50,6 +50,8 @@ const POPOVER_WIDTH: f32 = 310.0;
 const DOCK_PAD: f32 = 20.0;
 const SEEK_HEIGHT: f32 = 6.0;
 const VOL_WIDTH: f32 = 90.0;
+const PLAYER_BLUR: Pixels = px(20.0);
+const PLAYER_SATURATE: f32 = 1.4;
 
 /// What the player tells `RootView`.
 pub enum PlayerEvent {
@@ -188,6 +190,9 @@ pub struct PlayerView {
     video_size: (u32, u32),
     /// Current item metadata from Jellyfin `/Items/{id}/PlaybackInfo`.
     info: Option<PlaybackInfo>,
+    /// The item ID that `info` and `mpv` are actually loaded with (separate from
+    /// `queue.current()`, which advances before the previous item finishes stopping).
+    active_item_id: Option<String>,
     segments: Vec<MediaSegment>,
     loading_item: bool,
     position: f64,
@@ -298,6 +303,7 @@ impl PlayerView {
             frame: None,
             video_size: (1280, 720),
             info: None,
+            active_item_id: None,
             segments: Vec::new(),
             loading_item: true,
             position: 0.0,
@@ -444,11 +450,16 @@ impl PlayerView {
     }
 
     fn start_item(&mut self, item: Item, start: Duration, cx: &mut Context<Self>) {
+        // Stop and report the PREVIOUS active item BEFORE clearing state or advancing mpv.
         self.report_stopped_bg();
+        if let Some(mpv) = &mut self.mpv {
+            mpv.stop();
+        }
         self.load_gen += 1;
         let generation = self.load_gen;
         self.loading_item = true;
         self.info = None;
+        self.active_item_id = None;
         self.segments.clear();
         self.skipped_segments.clear();
         self.auto_skip_undo = None;
@@ -470,6 +481,7 @@ impl PlayerView {
 
         let session = self.session.clone();
         let item_id = item.id.clone();
+        let report_item_id = item_id.clone();
         let max_bitrate = self
             .quality
             .max_bitrate()
@@ -495,7 +507,7 @@ impl PlayerView {
                         &info.chapters,
                         info.run_time,
                     );
-                    return Ok((info, segments));
+                    return Ok((report_item_id, info, segments));
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -504,7 +516,7 @@ impl PlayerView {
                 }
                 this.loading_item = false;
                 match result {
-                    Ok((info, segments)) => {
+                    Ok((loaded_id, info, segments)) => {
                         let start_secs = start.as_secs_f64();
                         if let Some(mpv) = &mut this.mpv {
                             if let Err(err) =
@@ -522,6 +534,7 @@ impl PlayerView {
                         if let Some(rt) = info.run_time {
                             this.duration = rt.as_secs_f64();
                         }
+                        this.active_item_id = Some(loaded_id);
                         this.info = Some(info);
                         this.segments = segments;
                         this.maybe_prefetch_ahead(cx);
@@ -812,13 +825,16 @@ impl PlayerView {
         let now = Instant::now();
         let mut dirty = false;
 
+        let item_ready = !self.loading_item && self.info.is_some() && self.active_item_id.is_some();
         let mut eof_now = false;
         let mut need_track_prefs = false;
         let mut need_report_start = false;
         if let Some(mpv) = &mut self.mpv {
             let (snap, eof) = mpv.poll();
-            eof_now = eof;
-            if snap.file_loaded {
+            if item_ready {
+                eof_now = eof;
+            }
+            if item_ready && snap.file_loaded {
                 if !self.dragging_seek && (snap.position - self.position).abs() > 0.05 {
                     self.position = snap.position;
                     dirty = true;
@@ -869,17 +885,16 @@ impl PlayerView {
         }
 
         // Report progress every 3 seconds and auto-mark watched at configured threshold.
-        if self.reported_start && now.duration_since(self.last_report) >= REPORT_INTERVAL {
+        if item_ready && self.reported_start && now.duration_since(self.last_report) >= REPORT_INTERVAL {
             self.last_report = now;
             self.report_progress_bg();
         }
-        if self.reported_start && !self.marked_watched && self.duration > 0.0 {
+        if item_ready && self.reported_start && !self.marked_watched && self.duration > 0.0 {
             let threshold = f64::from(self.settings.watched_threshold.clamp(50, 100)) / 100.0;
             if self.position / self.duration >= threshold {
                 self.marked_watched = true;
-                if let Some(item) = self.queue.current() {
+                if let Some(id) = self.active_item_id.clone() {
                     let session = self.session.clone();
-                    let id = item.id.clone();
                     cx.background_executor()
                         .spawn(async move {
                             let _ = jellyfin::played(&session, &id, true);
@@ -890,12 +905,14 @@ impl PlayerView {
         }
 
         // Handle intro/outro segment skipping.
-        self.handle_segments(now, cx);
+        if item_ready {
+            self.handle_segments(now, cx);
+        }
 
         // Handle Up Next countdown strictly during the final `UP_NEXT_COUNTDOWN_SECS` seconds
         // (never during a long outro), tied directly to playback position so it counts
         // exhaustively (10 -> 1) and freezes naturally while paused.
-        if self.duration >= UP_NEXT_MIN_DURATION {
+        if item_ready && self.duration >= UP_NEXT_MIN_DURATION {
             let remaining = (self.duration - self.position).max(0.0);
             if remaining > UP_NEXT_COUNTDOWN_SECS {
                 if self.up_next_remaining.is_some() || self.up_next_cancelled {
@@ -1307,11 +1324,10 @@ impl PlayerView {
     }
 
     fn report_playing_bg(&self) {
-        let (Some(item), Some(info)) = (self.queue.current(), &self.info) else {
+        let (Some(item_id), Some(info)) = (self.active_item_id.clone(), &self.info) else {
             return;
         };
         let session = self.session.clone();
-        let item_id = item.id.clone();
         let ms_id = info.media_source_id.clone();
         let ps_id = info.play_session_id.clone();
         let pos = Duration::from_secs_f64(self.position.max(0.0));
@@ -1324,11 +1340,13 @@ impl PlayerView {
     }
 
     fn report_progress_bg(&self) {
-        let (Some(item), Some(info)) = (self.queue.current(), &self.info) else {
+        if !self.reported_start {
+            return;
+        }
+        let (Some(item_id), Some(info)) = (self.active_item_id.clone(), &self.info) else {
             return;
         };
         let session = self.session.clone();
-        let item_id = item.id.clone();
         let ms_id = info.media_source_id.clone();
         let ps_id = info.play_session_id.clone();
         let pos = Duration::from_secs_f64(self.position.max(0.0));
@@ -1341,11 +1359,13 @@ impl PlayerView {
     }
 
     fn report_stopped_bg(&self) {
-        let (Some(item), Some(info)) = (self.queue.current(), &self.info) else {
+        if !self.reported_start {
+            return;
+        }
+        let (Some(item_id), Some(info)) = (self.active_item_id.clone(), &self.info) else {
             return;
         };
         let session = self.session.clone();
-        let item_id = item.id.clone();
         let ms_id = info.media_source_id.clone();
         let ps_id = info.play_session_id.clone();
         let pos = Duration::from_secs_f64(self.position.max(0.0));
@@ -1639,7 +1659,12 @@ impl PlayerView {
             .right(px(DOCK_PAD))
             .bottom(px(DOCK_PAD))
             .rounded(px(16.0))
-            .bg(theme.sidebar.opacity(0.80))
+            .bg(theme.sidebar.opacity(0.68))
+            .when(ui::blurring(cx), |this| {
+                return this
+                    .backdrop_blur(PLAYER_BLUR)
+                    .backdrop_saturate(PLAYER_SATURATE);
+            })
             .border_1()
             .border_color(gpui::white().opacity(0.12))
             .px(px(20.0))
@@ -1808,7 +1833,12 @@ impl PlayerView {
                                         .w(px(180.0))
                                         .rounded(px(10.0))
                                         .overflow_hidden()
-                                        .bg(theme.sidebar.opacity(0.92))
+                                        .bg(theme.sidebar.opacity(0.76))
+                                        .when(ui::blurring(cx), |this| {
+                                            return this
+                                                .backdrop_blur(PLAYER_BLUR)
+                                                .backdrop_saturate(PLAYER_SATURATE);
+                                        })
                                         .border_1()
                                         .border_color(gpui::white().opacity(0.14))
                                         .shadow_lg()
@@ -2395,7 +2425,12 @@ impl PlayerView {
             .w(px(POPOVER_WIDTH))
             .p(px(10.0))
             .rounded(px(14.0))
-            .bg(theme.sidebar.opacity(0.88))
+            .bg(theme.sidebar.opacity(0.74))
+            .when(ui::blurring(cx), |this| {
+                return this
+                    .backdrop_blur(PLAYER_BLUR)
+                    .backdrop_saturate(PLAYER_SATURATE);
+            })
             .border_1()
             .border_color(gpui::white().opacity(0.14))
             .shadow_lg()
@@ -2427,7 +2462,12 @@ impl PlayerView {
             .w(px(POPOVER_WIDTH))
             .p(px(12.0))
             .rounded(px(14.0))
-            .bg(theme.sidebar.opacity(0.88))
+            .bg(theme.sidebar.opacity(0.74))
+            .when(ui::blurring(cx), |this| {
+                return this
+                    .backdrop_blur(PLAYER_BLUR)
+                    .backdrop_saturate(PLAYER_SATURATE);
+            })
             .border_1()
             .border_color(gpui::white().opacity(0.14))
             .shadow_lg()
@@ -2614,7 +2654,12 @@ impl PlayerView {
             .w(px(290.0))
             .p(px(14.0))
             .rounded(px(12.0))
-            .bg(theme.sidebar.opacity(0.84))
+            .bg(theme.sidebar.opacity(0.72))
+            .when(theme.blur, |this| {
+                return this
+                    .backdrop_blur(PLAYER_BLUR)
+                    .backdrop_saturate(PLAYER_SATURATE);
+            })
             .border_1()
             .border_color(gpui::white().opacity(0.14))
             .flex()
@@ -2648,7 +2693,12 @@ impl PlayerView {
             .bottom(px(136.0))
             .w(px(QUEUE_WIDTH))
             .rounded(px(16.0))
-            .bg(theme.sidebar.opacity(0.88))
+            .bg(theme.sidebar.opacity(0.74))
+            .when(ui::blurring(cx), |this| {
+                return this
+                    .backdrop_blur(PLAYER_BLUR)
+                    .backdrop_saturate(PLAYER_SATURATE);
+            })
             .border_1()
             .border_color(gpui::white().opacity(0.14))
             .shadow_lg()
@@ -2881,11 +2931,16 @@ impl PlayerView {
             .absolute()
             .right(px(36.0))
             .bottom(px(bottom))
-            .opacity(progress.clamp(0.0, 1.0))
+            .when(progress < 0.995, |this| return this.opacity(progress.clamp(0.0, 1.0)))
             .h(px(46.0))
             .px(px(22.0))
             .rounded_full()
-            .bg(theme.sidebar.opacity(0.84))
+            .bg(theme.sidebar.opacity(0.72))
+            .when(ui::blurring(cx), |this| {
+                return this
+                    .backdrop_blur(PLAYER_BLUR)
+                    .backdrop_saturate(PLAYER_SATURATE);
+            })
             .border_1()
             .border_color(gpui::white().opacity(0.16))
             .cursor_pointer()
@@ -2956,11 +3011,16 @@ impl PlayerView {
             .absolute()
             .right(px(36.0))
             .bottom(px(bottom))
-            .opacity(progress.clamp(0.0, 1.0))
+            .when(progress < 0.995, |this| return this.opacity(progress.clamp(0.0, 1.0)))
             .w(px(360.0))
             .p(px(14.0))
             .rounded(px(16.0))
-            .bg(theme.sidebar.opacity(0.88))
+            .bg(theme.sidebar.opacity(0.74))
+            .when(ui::blurring(cx), |this| {
+                return this
+                    .backdrop_blur(PLAYER_BLUR)
+                    .backdrop_saturate(PLAYER_SATURATE);
+            })
             .border_1()
             .border_color(gpui::white().opacity(0.14))
             .shadow_lg()
@@ -3339,7 +3399,7 @@ impl Render for PlayerView {
                             .left_0()
                             .right_0()
                             .bottom(px(-22.0 * (1.0 - controls_p)))
-                            .opacity(controls_p)
+                            .when(controls_p < 0.995, |this| return this.opacity(controls_p))
                             .child(self.dock(&theme, cx)),
                     );
             })
@@ -3349,7 +3409,7 @@ impl Render for PlayerView {
                     div()
                         .absolute()
                         .inset_0()
-                        .opacity(controls_p)
+                        .when(controls_p < 0.995, |this| return this.opacity(controls_p))
                         .child(self.stats_overlay(&theme)),
                 );
             })
@@ -3365,7 +3425,7 @@ impl Render for PlayerView {
                         .absolute()
                         .inset_0()
                         .mb(px(-18.0 * (1.0 - popover_p)))
-                        .opacity(popover_p)
+                        .when(popover_p < 0.995, |this| return this.opacity(popover_p))
                         .child(inner),
                 );
             })
@@ -3375,7 +3435,7 @@ impl Render for PlayerView {
                         .absolute()
                         .inset_0()
                         .mr(px(-40.0 * (1.0 - queue_p)))
-                        .opacity(queue_p)
+                        .when(queue_p < 0.995, |this| return this.opacity(queue_p))
                         .child(self.queue_panel(&theme, cx)),
                 );
             })
@@ -3413,7 +3473,7 @@ impl Render for PlayerView {
                     div()
                         .absolute()
                         .top(px(36.0 - 16.0 * (1.0 - vol_osd_p)))
-                        .opacity(vol_osd_p)
+                        .when(vol_osd_p < 0.995, |this| return this.opacity(vol_osd_p))
                         .left_0()
                         .right_0()
                         .flex()
@@ -3423,7 +3483,12 @@ impl Render for PlayerView {
                                 .rounded_full()
                                 .px(px(20.0))
                                 .py(px(10.0))
-                                .bg(theme.sidebar.opacity(0.84))
+                                .bg(theme.sidebar.opacity(0.72))
+                                .when(ui::blurring(cx), |this| {
+                                    return this
+                                        .backdrop_blur(PLAYER_BLUR)
+                                        .backdrop_saturate(PLAYER_SATURATE);
+                                })
                                 .border_1()
                                 .border_color(gpui::white().opacity(0.14))
                                 .flex()
@@ -3462,7 +3527,7 @@ impl Render for PlayerView {
                     div()
                         .absolute()
                         .right(px(84.0))
-                        .opacity(seek_osd_p)
+                        .when(seek_osd_p < 0.995, |this| return this.opacity(seek_osd_p))
                         .top_0()
                         .bottom_0()
                         .flex()
@@ -3472,7 +3537,12 @@ impl Render for PlayerView {
                                 .rounded_full()
                                 .px(px(20.0))
                                 .py(px(10.0))
-                                .bg(theme.sidebar.opacity(0.84))
+                                .bg(theme.sidebar.opacity(0.72))
+                                .when(ui::blurring(cx), |this| {
+                                    return this
+                                        .backdrop_blur(PLAYER_BLUR)
+                                        .backdrop_saturate(PLAYER_SATURATE);
+                                })
                                 .border_1()
                                 .border_color(gpui::white().opacity(0.14))
                                 .child(
@@ -3496,7 +3566,7 @@ impl Render for PlayerView {
                             .left_0()
                             .right_0()
                             .bottom(px(44.0 - 20.0 * (1.0 - undo_p)))
-                            .opacity(undo_p)
+                            .when(undo_p < 0.995, |this| return this.opacity(undo_p))
                             .flex()
                             .justify_center()
                             .child(
@@ -3505,7 +3575,12 @@ impl Render for PlayerView {
                                     .pl(px(16.0))
                                     .pr(px(10.0))
                                     .py(px(8.0))
-                                    .bg(theme.sidebar.opacity(0.88))
+                                    .bg(theme.sidebar.opacity(0.74))
+                                    .when(ui::blurring(cx), |this| {
+                                        return this
+                                            .backdrop_blur(PLAYER_BLUR)
+                                            .backdrop_saturate(PLAYER_SATURATE);
+                                    })
                                     .border_1()
                                     .border_color(gpui::white().opacity(0.14))
                                     .flex()
