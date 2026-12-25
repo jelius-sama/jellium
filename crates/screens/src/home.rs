@@ -24,6 +24,7 @@ use views::cards::{
 };
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
 use views::dropdown::DropdownView;
+use views::nav_keys::{self, NavDirection};
 use views::pick;
 
 const PANEL_PAD: f32 = 32.0;
@@ -411,9 +412,9 @@ impl HomeView {
             return;
         }
 
-        match key {
-            "left" => {
-                let next = match self.focused {
+        if let Some(dir) = nav_keys::direction(key, cx) {
+            let next = match dir {
+                NavDirection::Left => match self.focused {
                     Some(pos) => Some(FocusPos {
                         row: pos.row,
                         col: pos.col.saturating_sub(1),
@@ -421,14 +422,8 @@ impl HomeView {
                     None => self
                         .first_non_empty_row()
                         .map(|row| return FocusPos { row, col: 0 }),
-                };
-                if next.is_some() {
-                    self.set_focus(next, window, cx);
-                    cx.stop_propagation();
-                }
-            }
-            "right" => {
-                let next = match self.focused {
+                },
+                NavDirection::Right => match self.focused {
                     Some(pos) => {
                         let len = self.row_cards(pos.row).len();
                         match len > 0 {
@@ -442,14 +437,8 @@ impl HomeView {
                     None => self
                         .first_non_empty_row()
                         .map(|row| return FocusPos { row, col: 0 }),
-                };
-                if next.is_some() {
-                    self.set_focus(next, window, cx);
-                    cx.stop_propagation();
-                }
-            }
-            "down" => {
-                let next = match self.focused {
+                },
+                NavDirection::Down => match self.focused {
                     Some(pos) => match pos.row {
                         FocusRow::Resume if !self.recent_cards.is_empty() => Some(FocusPos {
                             row: FocusRow::Recent,
@@ -460,14 +449,8 @@ impl HomeView {
                     None => self
                         .first_non_empty_row()
                         .map(|row| return FocusPos { row, col: 0 }),
-                };
-                if next.is_some() {
-                    self.set_focus(next, window, cx);
-                    cx.stop_propagation();
-                }
-            }
-            "up" => {
-                let next = match self.focused {
+                },
+                NavDirection::Up => match self.focused {
                     Some(pos) => match pos.row {
                         FocusRow::Recent if !self.resume_cards.is_empty() => Some(FocusPos {
                             row: FocusRow::Resume,
@@ -478,12 +461,16 @@ impl HomeView {
                     None => self
                         .first_non_empty_row()
                         .map(|row| return FocusPos { row, col: 0 }),
-                };
-                if next.is_some() {
-                    self.set_focus(next, window, cx);
-                    cx.stop_propagation();
-                }
+                },
+            };
+            if next.is_some() {
+                self.set_focus(next, window, cx);
+                cx.stop_propagation();
             }
+            return;
+        }
+
+        match key {
             "enter" => {
                 let Some(pos) = self.focused else {
                     return;

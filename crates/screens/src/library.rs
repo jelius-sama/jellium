@@ -29,6 +29,7 @@ use views::cards::{
     WIDE_WIDTH,
 };
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
+use views::nav_keys::{self, NavDirection};
 use views::dropdown::{DropdownView, Row};
 use views::pick;
 
@@ -894,39 +895,31 @@ impl LibraryView {
 
         let len = self.cards.len();
         let cols = self.last_cols.get().max(1);
-        match key {
-            "left" => {
-                let next = match self.focused {
+        if let Some(dir) = nav_keys::direction(key, cx) {
+            let next = match dir {
+                NavDirection::Left => match self.focused {
                     Some(idx) => idx.saturating_sub(1),
                     None => 0,
-                };
-                self.set_focus(Some(next), window, cx);
-                cx.stop_propagation();
-            }
-            "right" => {
-                let next = match self.focused {
+                },
+                NavDirection::Right => match self.focused {
                     Some(idx) => (idx + 1).min(len - 1),
                     None => 0,
-                };
-                self.set_focus(Some(next), window, cx);
-                cx.stop_propagation();
-            }
-            "down" => {
-                let next = match self.focused {
+                },
+                NavDirection::Down => match self.focused {
                     Some(idx) => (idx + cols).min(len - 1),
                     None => 0,
-                };
-                self.set_focus(Some(next), window, cx);
-                cx.stop_propagation();
-            }
-            "up" => {
-                let next = match self.focused {
+                },
+                NavDirection::Up => match self.focused {
                     Some(idx) => idx.saturating_sub(cols),
                     None => 0,
-                };
-                self.set_focus(Some(next), window, cx);
-                cx.stop_propagation();
-            }
+                },
+            };
+            self.set_focus(Some(next), window, cx);
+            cx.stop_propagation();
+            return;
+        }
+
+        match key {
             "enter" => {
                 let Some(idx) = self.focused else {
                     return;

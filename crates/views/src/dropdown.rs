@@ -18,6 +18,8 @@ use jellyfin::Session;
 use state::toast::{Kind, Toasts};
 use ui::{ActiveTheme as _, Button, Glass as _, Input, Linger, Rising as _};
 
+use crate::nav_keys::{self, NavDirection};
+
 const SUBMENU_CLOSE_DELAY: Duration = Duration::from_millis(160);
 const SUBMENU_WIDTH: f32 = 220.0;
 const SUBMENU_GAP: f32 = 4.0;
@@ -313,47 +315,51 @@ impl DropdownView {
             }
         }
 
-        match key {
-            "down" => {
-                self.step_main(1, cx);
-                window.prevent_default();
-                cx.stop_propagation();
-            }
-            "up" => {
-                self.step_main(-1, cx);
-                window.prevent_default();
-                cx.stop_propagation();
-            }
-            "right" => {
-                if let Some(idx) = self.selected
-                    && matches!(self.rows.get(idx), Some(Row::Collection))
-                {
-                    self.open_submenu_keyboard(window, cx);
+        if let Some(dir) = nav_keys::direction(key, cx) {
+            match dir {
+                NavDirection::Down => {
+                    self.step_main(1, cx);
                     window.prevent_default();
                     cx.stop_propagation();
                 }
-            }
-            "enter" => {
-                let Some(idx) = self.selected else {
-                    return;
-                };
-                match self.rows.get(idx) {
-                    Some(Row::Act { run, .. }) => {
-                        let run = run.clone();
-                        (run)(cx);
-                        cx.emit(DropdownEvent::Close);
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    }
-                    Some(Row::Collection) => {
+                NavDirection::Up => {
+                    self.step_main(-1, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+                NavDirection::Right => {
+                    if let Some(idx) = self.selected
+                        && matches!(self.rows.get(idx), Some(Row::Collection))
+                    {
                         self.open_submenu_keyboard(window, cx);
                         window.prevent_default();
                         cx.stop_propagation();
                     }
-                    _ => {}
                 }
+                NavDirection::Left => {}
             }
-            _ => {}
+            return;
+        }
+
+        if key == "enter" {
+            let Some(idx) = self.selected else {
+                return;
+            };
+            match self.rows.get(idx) {
+                Some(Row::Act { run, .. }) => {
+                    let run = run.clone();
+                    (run)(cx);
+                    cx.emit(DropdownEvent::Close);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+                Some(Row::Collection) => {
+                    self.open_submenu_keyboard(window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+                _ => {}
+            }
         }
     }
 

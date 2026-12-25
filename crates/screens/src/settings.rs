@@ -26,6 +26,7 @@ use ui::{
 
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
 use views::dropdown::{DropdownView, Row};
+use views::nav_keys::{self, NavMode};
 
 const PANEL_PAD: f32 = 32.0;
 const NAV_WIDTH: f32 = 192.0;
@@ -314,6 +315,7 @@ impl SettingsView {
                         .update(cx, |f, cx| f.set_text(&defaults.http_proxy_url, cx));
                     this.suppress_input_save = false;
                     this.settings = defaults;
+                    nav_keys::set(Self::to_nav_mode(this.settings.vim_navigation), cx);
                     cx.emit(SettingsEvent::AppearanceChanged {
                         theme: this.settings.theme,
                         reduce_motion: this.settings.reduce_motion,
@@ -1103,6 +1105,14 @@ impl SettingsView {
             .into_any_element();
     }
 
+    fn to_nav_mode(val: VimNavigation) -> NavMode {
+        return match val {
+            VimNavigation::Default => NavMode::Default,
+            VimNavigation::On => NavMode::Vim,
+            VimNavigation::Off => NavMode::Off,
+        };
+    }
+
     fn keyboard_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> AnyElement {
         let weak = cx.weak_entity();
         let options = [
@@ -1121,10 +1131,11 @@ impl SettingsView {
                     let _ = weak.update(cx, |this, cx| {
                         this.settings.vim_navigation = val;
                         this.persist("vim_navigation", val.as_str().to_owned(), cx);
+                        nav_keys::set(Self::to_nav_mode(val), cx);
                         cx.notify();
                     });
                 }),
-                false,
+                true,
                 theme,
             ))
             .into_any_element();
@@ -1611,6 +1622,7 @@ impl Render for SettingsView {
                                     .when(
                                         self.section != Section::About
                                             && self.section != Section::Appearance
+                                            && self.section != Section::Keyboard
                                             && self.section != Section::System,
                                         |this| {
                                             return this.child(Self::unwired_banner(&theme));
