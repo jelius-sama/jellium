@@ -331,6 +331,76 @@ impl LogLevel {
     }
 }
 
+/// How long sharded log entries are retained before the background cleanup removes them.
+/// Capped at one year.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LogRetention {
+    TwelveHours,
+    OneDay,
+    #[default]
+    OneWeek,
+    ThreeMonths,
+    SixMonths,
+    OneYear,
+}
+
+impl LogRetention {
+    pub const ALL: [Self; 6] = [
+        Self::TwelveHours,
+        Self::OneDay,
+        Self::OneWeek,
+        Self::ThreeMonths,
+        Self::SixMonths,
+        Self::OneYear,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        return match self {
+            Self::TwelveHours => "12h",
+            Self::OneDay => "1d",
+            Self::OneWeek => "1w",
+            Self::ThreeMonths => "3m",
+            Self::SixMonths => "6m",
+            Self::OneYear => "1y",
+        };
+    }
+
+    /// Maximum age of retained log entries in seconds.
+    pub fn secs(self) -> u64 {
+        return match self {
+            Self::TwelveHours => 12 * 3_600,
+            Self::OneDay => 86_400,
+            Self::OneWeek => 7 * 86_400,
+            Self::ThreeMonths => 90 * 86_400,
+            Self::SixMonths => 180 * 86_400,
+            Self::OneYear => 365 * 86_400,
+        };
+    }
+
+    /// How often the background cleanup thread should run a retention pass for this horizon.
+    pub fn cleanup_interval_secs(self) -> u64 {
+        return match self {
+            Self::TwelveHours => 3_600,
+            Self::OneDay => 6 * 3_600,
+            Self::OneWeek => 86_400,
+            Self::ThreeMonths => 7 * 86_400,
+            Self::SixMonths => 7 * 86_400,
+            Self::OneYear => 7 * 86_400,
+        };
+    }
+
+    fn parse(raw: &str) -> Self {
+        return match raw {
+            "12h" => Self::TwelveHours,
+            "1d" => Self::OneDay,
+            "3m" => Self::ThreeMonths,
+            "6m" => Self::SixMonths,
+            "1y" => Self::OneYear,
+            _ => Self::OneWeek,
+        };
+    }
+}
+
 /// All persisted user preferences stored in the `settings` table of `jellium.db`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -382,6 +452,7 @@ pub struct Settings {
     pub mpris_enabled: bool,
     pub rich_presence_enabled: bool,
     pub log_level: LogLevel,
+    pub log_retention: LogRetention,
 }
 
 impl Default for Settings {
@@ -428,6 +499,7 @@ impl Default for Settings {
             mpris_enabled: true,
             rich_presence_enabled: false,
             log_level: LogLevel::default(),
+            log_retention: LogRetention::default(),
         };
     }
 }
@@ -578,6 +650,10 @@ pub(crate) fn read_settings(connection: &Connection) -> Settings {
             .get("log_level")
             .map(|v| return LogLevel::parse(v))
             .unwrap_or(defaults.log_level),
+        log_retention: map
+            .get("log_retention")
+            .map(|v| return LogRetention::parse(v))
+            .unwrap_or(defaults.log_retention),
     };
 }
 

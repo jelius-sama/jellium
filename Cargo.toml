@@ -24,6 +24,7 @@ gpui = { git = "https://github.com/sonorahq/gpui", rev = "2fc3b6b0abb980665e3400
 gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "2fc3b6b0abb980665e3400bbafb0a678f15011a2", features = ["font-kit", "wayland", "x11"] }
 image = { version = "0.25", default-features = false }
 log = "0.4"
+mpris-server = "0.10"
 qrcodegen = "1"
 resvg = "0.49"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
@@ -32,6 +33,7 @@ serde_json = "1"
 unicode-bidi = "0.3"
 unicode-segmentation = "1.13"
 usvg = "0.49"
+zbus = "5.19"
 
 ashpd = { version = "0.13", default-features = false, features = [
     "async-io",
@@ -75,11 +77,14 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+ashpd.workspace = true
 futures.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 icons.workspace = true
 jellyfin.workspace = true
+log.workspace = true
+mpris-server.workspace = true
 reqwest.workspace = true
 router.workspace = true
 rustls.workspace = true
@@ -90,9 +95,13 @@ state.workspace = true
 storage.workspace = true
 ui.workspace = true
 views.workspace = true
+zbus.workspace = true
 
 [profile.dev.package.gpui]
 opt-level = 3
 
 [profile.dev.package.gpui_platform]
 opt-level = 3
+
+[dev-dependencies]
+fastrand.workspace = true

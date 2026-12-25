@@ -21,6 +21,7 @@ use jellyfin::{
     Item, Kind as ItemKind, MediaSegment, PlaybackInfo, SegmentKind, Session, TrickplayInfo,
 };
 use mpv::{MpvPlayer, SubtitleOptions, TrackInfo, TrackKind};
+use state::{MediaCommand, NowPlaying, SystemState};
 use state::toast::{Kind as ToastKind, Toasts};
 use storage::{HwDec, MaxQuality, Settings, SkipMode, SubtitleColor, SubtitleEdge, SubtitleMode};
 use ui::{
@@ -763,6 +764,7 @@ impl PlayerView {
     }
 
     fn emit_exit(&mut self, cx: &mut Context<Self>) {
+        SystemState::clear_now_playing(cx);
         cx.show_cursor();
         if let Some(old) = self.frame.take() {
             cx.drop_image(old, None);
@@ -989,6 +991,64 @@ impl PlayerView {
         if self.auto_skip_undo.as_ref().is_some_and(|o| return now >= o.expires) {
             self.auto_skip_undo = None;
             dirty = true;
+        }
+
+        // Handle incoming external media commands (MPRIS).
+        for cmd in SystemState::drain_commands(cx) {
+            match cmd {
+                MediaCommand::Play => {
+                    if self.paused {
+                        self.toggle_pause(cx);
+                    }
+                }
+                MediaCommand::Pause => {
+                    if !self.paused {
+                        self.toggle_pause(cx);
+                    }
+                }
+                MediaCommand::PlayPause => self.toggle_pause(cx),
+                MediaCommand::Stop => {
+                    self.emit_exit(cx);
+                    return;
+                }
+                MediaCommand::Next => {
+                    self.play_next(cx);
+                    return;
+                }
+                MediaCommand::Previous => {
+                    self.play_prev(cx);
+                    return;
+                }
+                MediaCommand::SeekBy(delta) => self.seek_by(delta, false, cx),
+                MediaCommand::SetPosition(secs) => self.seek_to(secs, cx),
+                MediaCommand::SetVolume(vol) => self.set_volume(vol * 100.0, false, cx),
+            }
+        }
+
+        // Publish normalized playback state to MPRIS and Discord Rich Presence.
+        if item_ready
+            && let Some(item_id) = &self.active_item_id
+            && let Some(item) = self.queue.current()
+        {
+            let subtitle = match (&item.series, item.season, item.episode) {
+                (Some(_), Some(s), Some(e)) => Some(format!("S{s} · E{e} · {}", item.name)),
+                (Some(_), None, Some(e)) => Some(format!("E{e} · {}", item.name)),
+                _ => item.year.map(|y| return y.to_string()),
+            };
+            SystemState::publish_now_playing(
+                NowPlaying {
+                    active: true,
+                    item_id: item_id.clone(),
+                    title: item.name.clone(),
+                    subtitle,
+                    series_name: item.series.clone(),
+                    playing: !self.paused,
+                    position_secs: self.position.round(),
+                    duration_secs: self.duration,
+                    volume: (self.volume / 100.0).clamp(0.0, 1.0),
+                },
+                cx,
+            );
         }
 
         if dirty {

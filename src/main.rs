@@ -6,8 +6,12 @@
 mod actions;
 mod assets;
 mod config;
+mod discord;
 mod http;
 mod hyprland;
+mod logging;
+mod mpris;
+mod notifications;
 mod root;
 mod themes;
 
@@ -21,12 +25,13 @@ use crate::actions::{NavigateBack, NavigateForward, Quit};
 use crate::config::{TARGET_OPACITY, WINDOW_HEIGHT, WINDOW_WIDTH};
 use crate::root::RootView;
 use router::Destination;
+use state::SystemState;
 use state::toast::Toasts;
 use ui::{
     ActiveTheme as _, Backspace, BackspaceToStart, BackspaceWord, Copy, Cut, Delete, DeleteToEnd,
-    DeleteWord, Dismiss, End, Home, INPUT_CONTEXT, Left, Pace, Paste, Redo, Right, SelectAll,
-    SelectEnd, SelectHome, SelectLeft, SelectRight, SelectWordLeft, SelectWordRight, Space,
-    Stillness, Undo, WordLeft, WordRight,
+    DeleteWord, Dismiss, End, Home, INPUT_CONTEXT, Left, Paste, Redo, Right, SelectAll,
+    SelectEnd, SelectHome, SelectLeft, SelectRight, SelectWordLeft, SelectWordRight, Space, Undo,
+    WordLeft, WordRight,
 };
 
 /// The keys the app answers: the text fields' editing keys over the ui crate's input
@@ -83,6 +88,9 @@ fn bindings() -> Vec<KeyBinding> {
 }
 
 fn main() {
+    let initial_settings = storage::load_settings();
+    logging::init(initial_settings.log_level);
+
     application()
         .with_assets(assets::Assets)
         // The artwork the pages draw is fetched through this client, which gpui asks for
@@ -91,8 +99,9 @@ fn main() {
         .run(|cx: &mut App| {
             cx.bind_keys(bindings());
 
-            themes::install(cx);
-            ui::motion::apply(Stillness::System, Pace::Base, cx);
+            let startup_settings = storage::load_settings();
+            themes::install(startup_settings.theme, cx);
+            themes::apply_motion(startup_settings.reduce_motion, cx);
             icons::set("solar");
             views::branding::install(cx);
             // The design names Inter as the face of the interface, and the bundled copies
@@ -107,7 +116,8 @@ fn main() {
                 Err(err) => eprintln!("[fonts] the bundled Inter could not be loaded: {err}"),
             }
             Toasts::install(cx);
-            let nav_mode = match storage::load_settings().vim_navigation {
+            SystemState::install(cx);
+            let nav_mode = match startup_settings.vim_navigation {
                 storage::VimNavigation::Default => views::nav_keys::NavMode::Default,
                 storage::VimNavigation::On => views::nav_keys::NavMode::Vim,
                 storage::VimNavigation::Off => views::nav_keys::NavMode::Off,

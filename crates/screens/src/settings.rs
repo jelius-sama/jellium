@@ -14,10 +14,11 @@ use gpui::{
 use i18n::t;
 use jellyfin::Session;
 use router::Destination;
+use state::SystemState;
 use state::toast::{Kind, Toasts};
 use storage::{
-    HwDec, ImageQuality, LogLevel, MaxQuality, Settings, SkipMode, SubtitleColor, SubtitleEdge,
-    SubtitleMode, ThemeChoice, VimNavigation,
+    HwDec, ImageQuality, LogLevel, LogRetention, MaxQuality, Settings, SkipMode, SubtitleColor,
+    SubtitleEdge, SubtitleMode, ThemeChoice, VimNavigation,
 };
 use ui::{
     ActiveTheme as _, Button, Input, Label, Scrollbar, Scroller, Switch, TabBar, Text, Wash,
@@ -41,6 +42,10 @@ type ChoiceOption = (&'static str, fn() -> SharedString);
 
 pub enum SettingsEvent {
     Dropdown(Entity<DropdownView>),
+    AppearanceChanged {
+        theme: ThemeChoice,
+        reduce_motion: bool,
+    },
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -280,6 +285,12 @@ impl SettingsView {
         }
     }
 
+    fn open_log_folder(&self) {
+        if let Ok(dir) = storage::log_dir() {
+            let _ = Command::new("xdg-open").arg(dir).spawn();
+        }
+    }
+
     fn reset_all(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -305,6 +316,11 @@ impl SettingsView {
                     this.suppress_input_save = false;
                     this.settings = defaults;
                     nav_keys::set(Self::to_nav_mode(this.settings.vim_navigation), cx);
+                    cx.emit(SettingsEvent::AppearanceChanged {
+                        theme: this.settings.theme,
+                        reduce_motion: this.settings.reduce_motion,
+                    });
+                    SystemState::notify_settings_changed(cx);
                     Toasts::show(Kind::Success, t!("settings-about-reset-done"), cx);
                     cx.notify();
                 }
@@ -560,6 +576,17 @@ impl SettingsView {
         };
     }
 
+    fn log_retention_label(value: LogRetention) -> SharedString {
+        return match value {
+            LogRetention::TwelveHours => t!("settings-log-retention-12h"),
+            LogRetention::OneDay => t!("settings-log-retention-1d"),
+            LogRetention::OneWeek => t!("settings-log-retention-1w"),
+            LogRetention::ThreeMonths => t!("settings-log-retention-3m"),
+            LogRetention::SixMonths => t!("settings-log-retention-6m"),
+            LogRetention::OneYear => t!("settings-log-retention-1y"),
+        };
+    }
+
     fn sort_key_label(key: &str) -> SharedString {
         return match key {
             "title" => t!("library-sort-title"),
@@ -670,10 +697,14 @@ impl SettingsView {
                     let _ = weak.update(cx, |this, cx| {
                         this.settings.theme = val;
                         this.persist("theme", val.as_str().to_owned(), cx);
+                        cx.emit(SettingsEvent::AppearanceChanged {
+                            theme: this.settings.theme,
+                            reduce_motion: this.settings.reduce_motion,
+                        });
                         cx.notify();
                     });
                 }),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -684,9 +715,13 @@ impl SettingsView {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.settings.reduce_motion = !this.settings.reduce_motion;
                         this.persist_bool("reduce_motion", this.settings.reduce_motion, cx);
+                        cx.emit(SettingsEvent::AppearanceChanged {
+                            theme: this.settings.theme,
+                            reduce_motion: this.settings.reduce_motion,
+                        });
                         cx.notify();
                     })),
-                false,
+                true,
                 theme,
             ))
             .into_any_element();
@@ -1344,6 +1379,7 @@ impl SettingsView {
                     let _ = weak_item.update(cx, |this, cx| {
                         this.settings.log_level = val;
                         this.persist("log_level", val.as_str().to_owned(), cx);
+                        SystemState::notify_settings_changed(cx);
                         cx.notify();
                     });
                 }));
@@ -1353,6 +1389,39 @@ impl SettingsView {
                 this.open_menu(pos, rows, cx);
             });
         });
+
+        let weak_ret = cx.weak_entity();
+        let cur_ret = self.settings.log_retention;
+        let retention_btn = Self::picker_button(
+            "settings-log-retention",
+            Self::log_retention_label(cur_ret),
+            move |window, cx| {
+                let mut rows = Vec::new();
+                for val in LogRetention::ALL {
+                    let weak_item = weak_ret.clone();
+                    let icon = match cur_ret == val {
+                        true => Some("icons/check.svg"),
+                        false => None,
+                    };
+                    rows.push(Row::act(
+                        Self::log_retention_label(val),
+                        icon,
+                        move |cx: &mut App| {
+                            let _ = weak_item.update(cx, |this, cx| {
+                                this.settings.log_retention = val;
+                                this.persist("log_retention", val.as_str().to_owned(), cx);
+                                SystemState::notify_settings_changed(cx);
+                                cx.notify();
+                            });
+                        },
+                    ));
+                }
+                let pos = window.mouse_position();
+                let _ = weak_ret.update(cx, |this, cx| {
+                    this.open_menu(pos, rows, cx);
+                });
+            },
+        );
 
         return div()
             .flex()
@@ -1365,9 +1434,10 @@ impl SettingsView {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.settings.notifications_enabled = !this.settings.notifications_enabled;
                         this.persist_bool("notifications_enabled", this.settings.notifications_enabled, cx);
+                        SystemState::notify_settings_changed(cx);
                         cx.notify();
                     })),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -1378,9 +1448,10 @@ impl SettingsView {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.settings.mpris_enabled = !this.settings.mpris_enabled;
                         this.persist_bool("mpris_enabled", this.settings.mpris_enabled, cx);
+                        SystemState::notify_settings_changed(cx);
                         cx.notify();
                     })),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -1391,12 +1462,26 @@ impl SettingsView {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.settings.rich_presence_enabled = !this.settings.rich_presence_enabled;
                         this.persist_bool("rich_presence_enabled", this.settings.rich_presence_enabled, cx);
+                        SystemState::notify_settings_changed(cx);
                         cx.notify();
                     })),
-                false,
+                true,
                 theme,
             ))
-            .child(Self::setting_row(t!("settings-log-level"), t!("settings-log-level-desc"), log_btn, false, theme))
+            .child(Self::setting_row(
+                t!("settings-log-level"),
+                t!("settings-log-level-desc"),
+                log_btn,
+                true,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-log-retention"),
+                t!("settings-log-retention-desc"),
+                retention_btn,
+                true,
+                theme,
+            ))
             .child(Self::setting_row(
                 t!("settings-open-log-folder"),
                 t!("settings-open-log-folder-desc"),
@@ -1405,9 +1490,9 @@ impl SettingsView {
                     .small()
                     .label(t!("settings-action-open"))
                     .on_click(cx.listener(|this, _, _, _| {
-                        this.open_data_folder();
+                        this.open_log_folder();
                     })),
-                false,
+                true,
                 theme,
             ))
             .child(Self::info_row(
@@ -1536,7 +1621,9 @@ impl Render for SettingsView {
                                     )
                                     .when(
                                         self.section != Section::About
-                                            && self.section != Section::Keyboard,
+                                            && self.section != Section::Appearance
+                                            && self.section != Section::Keyboard
+                                            && self.section != Section::System,
                                         |this| {
                                             return this.child(Self::unwired_banner(&theme));
                                         },
