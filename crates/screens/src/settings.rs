@@ -4,11 +4,12 @@
  */
 
 use std::process::Command;
+use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    IntoElement, Point, Pixels, Render, ScrollHandle, SharedString, Window, div, point, prelude::*,
-    px, svg,
+    Animation, AnimationExt as _, AnyElement, App, Context, ElementId, Entity, EventEmitter,
+    FocusHandle, Focusable, FontWeight, Hsla, IntoElement, Point, Pixels, Render, ScrollHandle,
+    SharedString, Window, div, ease_out_quint, point, prelude::*, px, svg,
 };
 
 use i18n::t;
@@ -38,6 +39,8 @@ const WASH_ALPHA: f32 = 0.35;
 const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
 const ENTRY_HEIGHT: f32 = 36.0;
 const ENTRY_ICON: f32 = 16.0;
+const SECTION_ENTER_SPAN: Duration = Duration::from_millis(220);
+const SECTION_ENTER_SCALE: f32 = 0.965;
 
 type ChoiceOption = (&'static str, fn() -> SharedString);
 
@@ -129,6 +132,7 @@ pub struct SettingsView {
     focus_handle: FocusHandle,
     needs_focus: bool,
     suppress_input_save: bool,
+    section_anim_gen: u64,
 }
 
 impl Focusable for SettingsView {
@@ -187,6 +191,7 @@ impl SettingsView {
             focus_handle: cx.focus_handle(),
             needs_focus: true,
             suppress_input_save: false,
+            section_anim_gen: 0,
         };
     }
 
@@ -246,6 +251,7 @@ impl SettingsView {
             return;
         }
         self.section = section;
+        self.section_anim_gen = self.section_anim_gen.wrapping_add(1);
         self.scrollbar
             .read(cx)
             .scroll()
@@ -373,17 +379,9 @@ impl SettingsView {
         title: SharedString,
         description: SharedString,
         control: impl IntoElement,
-        wired: bool,
+        _wired: bool,
         theme: &ui::Theme,
     ) -> impl IntoElement {
-        let row_bg = match wired {
-            true => Hsla::transparent_black(),
-            false => theme.status_warning.opacity(0.08),
-        };
-        let stripe = match wired {
-            true => Hsla::transparent_black(),
-            false => theme.status_warning.opacity(0.55),
-        };
         return div()
             .w_full()
             .flex()
@@ -393,13 +391,8 @@ impl SettingsView {
             .gap_4()
             .px(px(14.0))
             .py(px(14.0))
-            .bg(row_bg)
-            .border_l_2()
             .border_b_1()
             .border_color(theme.border.opacity(0.6))
-            .when(!wired, |this| {
-                return this.border_color(stripe);
-            })
             .child(
                 div()
                     .flex_1()
@@ -1669,6 +1662,49 @@ impl Render for SettingsView {
             Section::System => self.system_section(&theme, cx),
             Section::About => self.about_section(&theme, cx),
         };
+        let section_content = div()
+            .max_w(px(CONTENT_MAX_WIDTH))
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                Label::new(self.section.label())
+                    .heading("settings-section-title", 2)
+                    .text_size(theme.text(Text::Title))
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
+            .when(self.section == Section::Network, |this| {
+                return this.child(Self::unwired_banner(&theme));
+            })
+            .child(
+                div()
+                    .rounded(theme.radius)
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(theme.border.opacity(0.6))
+                    .child(section_body),
+            );
+        let animated_section = if cx.reduce_motion() {
+            section_content.into_any_element()
+        } else {
+            let anim_id = ElementId::Name(
+                format!("settings-section-enter-{}", self.section_anim_gen).into(),
+            );
+            section_content
+                .with_animation(
+                    anim_id,
+                    Animation::new(SECTION_ENTER_SPAN).with_easing(ease_out_quint()),
+                    |this, delta| {
+                        let scale = SECTION_ENTER_SCALE + (1.0 - SECTION_ENTER_SCALE) * delta;
+                        return this
+                            .layer_scale(scale)
+                            .when(delta < 0.995, |el| {
+                                return el.opacity(0.25 + 0.75 * delta);
+                            });
+                    },
+                )
+                .into_any_element()
+        };
         let layout = div()
             .flex()
             .flex_1()
@@ -1684,37 +1720,7 @@ impl Render for SettingsView {
                         Scroller::new("settings-scroll", &self.scrollbar)
                             .size_full()
                             .pb(px(PANEL_PAD))
-                            .child(
-                                div()
-                                    .max_w(px(CONTENT_MAX_WIDTH))
-                                    .flex()
-                                    .flex_col()
-                                    .gap_4()
-                                    .child(
-                                        Label::new(self.section.label())
-                                            .heading("settings-section-title", 2)
-                                            .text_size(theme.text(Text::Title))
-                                            .font_weight(FontWeight::SEMIBOLD),
-                                    )
-                                    .when(
-                                        self.section != Section::About
-                                            && self.section != Section::Appearance
-                                            && self.section != Section::Keyboard
-                                            && self.section != Section::Library
-                                            && self.section != Section::System,
-                                        |this| {
-                                            return this.child(Self::unwired_banner(&theme));
-                                        },
-                                    )
-                                    .child(
-                                        div()
-                                            .rounded(theme.radius)
-                                            .overflow_hidden()
-                                            .border_1()
-                                            .border_color(theme.border.opacity(0.6))
-                                            .child(section_body),
-                                    ),
-                            ),
+                            .child(animated_section),
                     ),
             );
         return div()
