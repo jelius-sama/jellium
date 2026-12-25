@@ -23,6 +23,7 @@ pub enum Kind {
     Series,
     Episode,
     MusicVideo,
+    Playlist,
     /// Anything else the server answers with, which the views draw without a special case.
     Other,
 }
@@ -562,6 +563,68 @@ pub fn music_videos_in(
     );
 }
 
+/// Fetches a page of user playlists matching `filter`, scoped to `parent_id` when provided.
+pub fn playlists_in(
+    session: &Session,
+    parent_id: Option<&str>,
+    filter: MovieFilter,
+    sort: SortField,
+    order: SortOrder,
+    start: usize,
+    limit: usize,
+) -> Result<LibraryPage, JellyfinError> {
+    let start_s = start.to_string();
+    let limit_s = limit.to_string();
+    let escaped_parent = parent_id.map(auth::escape);
+    let mut params = library_params(
+        "Playlist",
+        escaped_parent.as_deref(),
+        filter.params(),
+        sort,
+        order,
+        &start_s,
+        &limit_s,
+    );
+    // Playlists list child counts reliably when requested with ChildCount.
+    params.push(("Fields", "ChildCount"));
+    return query_page(
+        session,
+        format!("/Users/{}/Items", session.user_id),
+        &params,
+    );
+}
+
+/// Fetches a page of items inside a single playlist, matching `filter`, `sort`, and `order`.
+pub fn playlist_entries_page(
+    session: &Session,
+    playlist_id: &str,
+    filter: FavoriteFilter,
+    sort: SortField,
+    order: SortOrder,
+    start: usize,
+    limit: usize,
+) -> Result<LibraryPage, JellyfinError> {
+    let start_s = start.to_string();
+    let limit_s = limit.to_string();
+    let user_id = session.user_id.as_str();
+    let mut params = vec![
+        ("UserId", user_id),
+        ("Fields", "Genres"),
+        ("SortBy", sort.query_value()),
+        ("SortOrder", order.query_value()),
+        ("StartIndex", start_s.as_str()),
+        ("Limit", limit_s.as_str()),
+    ];
+    if filter != FavoriteFilter::All {
+        params.push(("IncludeItemTypes", filter.item_types()));
+    }
+    return query_page(
+        session,
+        format!("/Playlists/{}/Items", auth::escape(playlist_id)),
+        &params,
+    );
+}
+
 /// Fetches a page of favorite items matching `filter`, ordered by `sort` and `order`.
 pub fn favorites(
     session: &Session,
@@ -764,6 +827,7 @@ impl WireItem {
                 Some("Series") => Kind::Series,
                 Some("Episode") => Kind::Episode,
                 Some("MusicVideo") => Kind::MusicVideo,
+                Some("Playlist") => Kind::Playlist,
                 _ => Kind::Other,
             },
             year: item.production_year.filter(|year| *year > 0).map(|year| year as u32),

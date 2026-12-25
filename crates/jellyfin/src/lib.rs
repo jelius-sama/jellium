@@ -20,8 +20,8 @@ mod wire;
 use std::fmt;
 
 pub use acts::{
-    ItemState, Playlist, add_to_playlist, create_playlist, favorite, item, played, playlist_entries,
-    playlists, refresh, remove_from_playlist,
+    ItemState, Playlist, add_to_playlist, create_playlist, delete_playlist, favorite, item, played,
+    playlist_entries, playlists, refresh, remove_from_playlist,
 };
 pub use auth::device_name;
 pub use client::{Session, sign_in, sign_out, verify_session};
@@ -38,7 +38,8 @@ pub use detail::{
 pub use library::{
     EpisodeNotice, FavoriteFilter, Item, Kind, LibraryPage, MediaLibrary, MovieFilter, ShowFilter,
     SortField, SortOrder, cover, favorites, latest_episodes, media_libraries, movies, movies_in,
-    music_videos_in, played_history, recent, resume, shows, shows_in,
+    music_videos_in, played_history, playlist_entries_page, playlists_in, recent, resume, shows,
+    shows_in,
 };
 
 /// What can go wrong while talking to a Jellyfin server, as words the login page can show.

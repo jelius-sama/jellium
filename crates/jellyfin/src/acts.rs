@@ -290,9 +290,22 @@ pub(crate) fn add_path(playlist: &str) -> String {
     return format!("/Playlists/{}/Items", auth::escape(playlist));
 }
 
+/// Permanently deletes a playlist (or collection item) on the server via `DELETE /Items/{id}`.
+pub fn delete_playlist(session: &Session, playlist_id: &str) -> Result<(), JellyfinError> {
+    return match request(session, Method::DELETE, delete_item_path(playlist_id), &[]) {
+        Ok(_) => Ok(()),
+        Err(err) => Err(err),
+    };
+}
+
 /// The route that makes a new collection, the name riding in the body.
 pub(crate) fn create_path() -> &'static str {
     return "/Playlists";
+}
+
+/// The route that deletes an item or playlist by ID.
+pub(crate) fn delete_item_path(item_id: &str) -> String {
+    return format!("/Items/{}", auth::escape(item_id));
 }
 
 #[cfg(test)]
@@ -308,6 +321,7 @@ mod tests {
         assert_eq!(played_path("u1", "it1"), "/Users/u1/PlayedItems/it1");
         assert_eq!(refresh_path("it1"), "/Items/it1/Refresh");
         assert_eq!(add_path("pl1"), "/Playlists/pl1/Items");
+        assert_eq!(delete_item_path("pl 1"), "/Items/pl%201");
     }
 
     #[test]
