@@ -18,6 +18,7 @@ use views::sidebar::SIDEBAR_WIDTH;
 
 use crate::config::TARGET_OPACITY;
 use crate::discord::DiscordPresence;
+use crate::http;
 use crate::hyprland;
 use crate::logging;
 use crate::mpris::MprisService;
@@ -570,6 +571,9 @@ impl RootView {
                 this.mpris.set_enabled(settings.mpris_enabled, cx);
                 this.discord.set_enabled(settings.rich_presence_enabled);
                 this.notifications.set_enabled(settings.notifications_enabled);
+                let net_cfg = crate::network_config(&settings);
+                jellyfin::configure_network(net_cfg.clone());
+                http::reconfigure(&net_cfg, settings.cache_max_mb);
             }
             SystemEvent::NowPlaying(np) => {
                 this.mpris.update(np.clone());
