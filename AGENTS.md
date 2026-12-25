@@ -23,8 +23,8 @@ crates/
   jellyfin/     server API protocol: auth, pooled client, library, detail, playback,
                 devices, search, genres, playlists (no GPUI)
   mpv/          libmpv software-render thread and zero-copy frame mailbox (no GPUI)
-  storage/      SQLite database (v3 migrations) under XDG data dir: sessions, settings,
-                meta, search_history; XDG log dir helper
+  storage/      SQLite database (v4 migrations) under XDG data dir: sessions, settings,
+                meta, search_history, http_cache; XDG log and cache dir helpers
   state/        GPUI entities for app state: toast stack and system bridge (no views)
   views/        reusable UI components, chrome, and helpers: branding, cards, media rows,
                 top bar/search pill, toast stack, dropdown menu, pick, playback, sidebar,

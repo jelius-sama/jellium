@@ -52,8 +52,8 @@ a wrapper.
 - User profile editing and server administration tools for admin accounts
 - Material-style scale-up transition for top-level page navigation
 - Additional translations beyond English (`en-US`)
-- Refinements throught the app UI
-- Better support for smaller window size
+- Refinements throughout the app UI
+- Better support for smaller window sizes
 
 ## Screenshots
 
