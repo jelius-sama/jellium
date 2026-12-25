@@ -2955,11 +2955,14 @@ name = "jellium"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "fastrand",
  "futures",
  "gpui",
  "gpui_platform",
  "icons",
  "jellyfin",
+ "log",
+ "mpris-server",
  "reqwest",
  "router",
  "rustls",
@@ -2970,6 +2973,7 @@ dependencies = [
  "storage",
  "ui",
  "views",
+ "zbus 5.19.0",
 ]
 
 [[package]]
@@ -3414,6 +3418,19 @@ checksum = "c43bc72de2af4ccf9054523f29f90a5d5358c7fa55b10cbed92de2208ba71191"
 dependencies = [
  "num-traits",
  "pxfm",
+]
+
+[[package]]
+name = "mpris-server"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "70cf358e9a9516cc35ed40eebd56cbe80f5190a7a2b3cd0c2d358c86b879132b"
+dependencies = [
+ "async-channel",
+ "futures-channel",
+ "serde",
+ "trait-variant",
+ "zbus 5.19.0",
 ]
 
 [[package]]
@@ -6037,6 +6054,17 @@ name = "tracing-core"
 version = "0.1.37"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
+
+[[package]]
+name = "trait-variant"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b19a4867a870f6edc4c283f2b455804b1879c0baf0e642f26b03ed8ee262d9d3"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "try-lock"

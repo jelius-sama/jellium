@@ -3,6 +3,7 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
+mod meta;
 mod sessions;
 mod settings;
 
@@ -15,8 +16,8 @@ use rusqlite::Connection;
 use jellyfin::Session;
 pub use sessions::StoredSession;
 pub use settings::{
-    HwDec, ImageQuality, LogLevel, MaxQuality, Settings, SkipMode, SubtitleColor, SubtitleEdge,
-    SubtitleMode, ThemeChoice, VimNavigation,
+    HwDec, ImageQuality, LogLevel, LogRetention, MaxQuality, Settings, SkipMode, SubtitleColor,
+    SubtitleEdge, SubtitleMode, ThemeChoice, VimNavigation,
 };
 
 /// The name of the database file inside the app's own data directory.
@@ -38,6 +39,10 @@ const SCHEMA: &str = "
         UNIQUE (server, user_id)
     );
     CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS meta (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
     );
@@ -80,6 +85,19 @@ pub fn data_dir() -> Result<PathBuf, StorageError> {
         return Err(StorageError::CreateDir(err));
     }
     return Ok(dir);
+}
+
+/// Returns the app's XDG log directory (`$XDG_STATE_HOME/jellium/logs`, falling back to
+/// `$XDG_DATA_HOME/jellium/logs` when no state directory is available), creating it if missing.
+pub fn log_dir() -> Result<PathBuf, StorageError> {
+    let base = match dirs::state_dir().or_else(dirs::data_dir) {
+        Some(dir) => dir.join("jellium").join("logs"),
+        None => return Err(StorageError::NoDataDir),
+    };
+    if let Err(err) = std::fs::create_dir_all(&base) {
+        return Err(StorageError::CreateDir(err));
+    }
+    return Ok(base);
 }
 
 /// The path the app keeps its data at, under the XDG data directory, with the directory
@@ -195,6 +213,18 @@ pub fn set_setting(key: &str, value: &str) -> Result<(), StorageError> {
 /// Deletes all stored settings so defaults apply again.
 pub fn reset_settings() -> Result<(), StorageError> {
     return with_db(|connection| return settings::clear_settings(connection));
+}
+
+/// Reads an internal housekeeping metadata value from the `meta` table.
+pub fn load_meta(key: &str) -> Option<String> {
+    return with_db(|connection| return Ok(meta::read_meta(connection, key)))
+        .ok()
+        .flatten();
+}
+
+/// Persists an internal housekeeping metadata value into the `meta` table.
+pub fn set_meta(key: &str, value: &str) -> Result<(), StorageError> {
+    return with_db(|connection| return meta::write_meta(connection, key, value));
 }
 
 #[cfg(test)]
@@ -402,6 +432,7 @@ mod tests {
         assert!(settings::write_setting(&conn, "watched_threshold", "85").is_ok());
         assert!(settings::write_setting(&conn, "hwdec", "vaapi").is_ok());
         assert!(settings::write_setting(&conn, "subtitle_languages", "eng, jpn").is_ok());
+        assert!(settings::write_setting(&conn, "log_retention", "3m").is_ok());
 
         let loaded = settings::read_settings(&conn);
         assert_eq!(loaded.theme, ThemeChoice::Light);
@@ -409,9 +440,25 @@ mod tests {
         assert_eq!(loaded.watched_threshold, 85);
         assert_eq!(loaded.hwdec, HwDec::Vaapi);
         assert_eq!(loaded.subtitle_languages, "eng, jpn");
+        assert_eq!(loaded.log_retention, LogRetention::ThreeMonths);
 
         assert!(settings::clear_settings(&conn).is_ok());
         assert_eq!(settings::read_settings(&conn), Settings::default());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn meta_round_trip_survives_settings_reset() {
+        let path = scratch();
+        let conn = open_at(&path).expect("database opens");
+        assert!(meta::read_meta(&conn, "log_last_cleanup").is_none());
+        assert!(meta::write_meta(&conn, "log_last_cleanup", "1700000000").is_ok());
+        assert!(settings::write_setting(&conn, "log_retention", "1d").is_ok());
+        assert!(settings::clear_settings(&conn).is_ok());
+        assert_eq!(
+            meta::read_meta(&conn, "log_last_cleanup").as_deref(),
+            Some("1700000000")
+        );
         let _ = std::fs::remove_file(&path);
     }
 }

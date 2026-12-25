@@ -36,9 +36,9 @@ pub use detail::{
     seasons,
 };
 pub use library::{
-    FavoriteFilter, Item, Kind, LibraryPage, MediaLibrary, MovieFilter, ShowFilter, SortField,
-    SortOrder, cover, favorites, media_libraries, movies, movies_in, music_videos_in,
-    played_history, recent, resume, shows, shows_in,
+    EpisodeNotice, FavoriteFilter, Item, Kind, LibraryPage, MediaLibrary, MovieFilter, ShowFilter,
+    SortField, SortOrder, cover, favorites, latest_episodes, media_libraries, movies, movies_in,
+    music_videos_in, played_history, recent, resume, shows, shows_in,
 };
 
 /// What can go wrong while talking to a Jellyfin server, as words the login page can show.
