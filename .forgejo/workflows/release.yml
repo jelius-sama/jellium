@@ -196,7 +196,9 @@ jobs:
           )
           package_target amd64 x86_64-unknown-linux-gnu strip
 
-          # linux/386 (isolated /opt/i686-sysroot to avoid glib2-devel multilib .gir conflict)
+          # linux/386 (isolated /opt/i686-sysroot; exclude *-devel.x86_64 so dnf5
+          # never pulls glib2-devel.x86_64 alongside glib2-devel.i686, and use
+          # mpv-libs.i686 + libmpv.so symlink since crates/mpv only passes -lmpv)
           echo "=== Building linux/386 (i686-unknown-linux-gnu) ==="
           I686_SYSROOT="/opt/i686-sysroot"
           mkdir -p "${I686_SYSROOT}"
@@ -205,11 +207,12 @@ jobs:
             --releasever="${FEDORA_VER}" \
             --use-host-config \
             --setopt=install_weak_deps=False \
+            --exclude='*-devel.x86_64' \
             -y \
             system-release \
             glibc-devel.i686 \
             libgcc.i686 \
-            mpv-devel.i686 \
+            mpv-libs.i686 \
             freetype-devel.i686 \
             fontconfig-devel.i686 \
             libxkbcommon-devel.i686 \
@@ -219,16 +222,31 @@ jobs:
             sqlite-devel.i686 \
             brotli-devel.i686 \
             bzip2-devel.i686 \
+            cairo-devel.i686 \
             glib2-devel.i686 \
             graphite2-devel.i686 \
             harfbuzz-devel.i686 \
+            libX11-devel.i686 \
             libXau-devel.i686 \
+            libXext-devel.i686 \
+            libXrender-devel.i686 \
+            libblkid-devel.i686 \
             libffi-devel.i686 \
+            libicu-devel.i686 \
+            libmount-devel.i686 \
             libpng-devel.i686 \
+            libselinux-devel.i686 \
+            libsepol-devel.i686 \
+            libxcrypt-devel.i686 \
             libxml2-devel.i686 \
+            lzo-devel.i686 \
             pcre2-devel.i686 \
+            pixman-devel.i686 \
             sysprof-capture-devel.i686 \
+            xz-devel.i686 \
             zlib-ng-compat-devel.i686
+          test -e "${I686_SYSROOT}/usr/lib/libmpv.so.2"
+          ln -sf libmpv.so.2 "${I686_SYSROOT}/usr/lib/libmpv.so"
           test -e "${I686_SYSROOT}/usr/lib/libxcb.so"
           (
             unset CFLAGS CXXFLAGS LDFLAGS
