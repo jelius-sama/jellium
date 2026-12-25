@@ -236,11 +236,10 @@ impl HomeView {
     }
 
     fn set_focus(&mut self, next: Option<FocusPos>, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(prev) = self.focused {
-            if self.focused != next {
+        if let Some(prev) = self.focused
+            && self.focused != next {
                 self.set_card_focused(prev, false, cx);
             }
-        }
         self.focused = next;
         if let Some(pos) = next {
             self.set_card_focused(pos, true, cx);
@@ -497,12 +496,11 @@ impl HomeView {
                 self.press(&item, &to, cx);
                 cx.stop_propagation();
             }
-            "escape" => {
-                if self.focused.is_some() {
+            "escape"
+                if self.focused.is_some() => {
                     self.clear_focus(cx);
                     cx.stop_propagation();
                 }
-            }
             _ => {}
         }
     }
@@ -565,8 +563,8 @@ impl HomeView {
         };
         self.resume_cards = self.open_cards(&rest, true, Destination::Watch, cx);
         // Keep keyboard focus valid when a watched item is removed from Continue watching.
-        if let Some(pos) = self.focused {
-            if pos.row == FocusRow::Resume {
+        if let Some(pos) = self.focused
+            && pos.row == FocusRow::Resume {
                 if !self.resume_cards.is_empty() {
                     let clamped = FocusPos {
                         row: FocusRow::Resume,
@@ -585,7 +583,6 @@ impl HomeView {
                     self.focused = None;
                 }
             }
-        }
         self.sample_tint(cx);
         cx.notify();
     }
