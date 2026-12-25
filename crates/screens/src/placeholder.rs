@@ -45,6 +45,7 @@ impl PlaceholderView {
             Destination::Account => lookup("nav-account", None),
             Destination::Watch => lookup("nav-watch", None),
             Destination::Detail { .. } => lookup("nav-detail", None),
+            Destination::Playlist { name, .. } => SharedString::from(name.clone()),
         };
     }
 }

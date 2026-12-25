@@ -447,6 +447,9 @@ pub struct Settings {
     pub default_music_videos_sort: String,
     pub default_music_videos_filter: String,
     pub default_music_videos_order: String,
+    pub default_playlists_sort: String,
+    pub default_playlists_filter: String,
+    pub default_playlists_order: String,
     pub image_quality: ImageQuality,
     // Network and server
     pub connection_timeout_secs: u32,
@@ -504,6 +507,9 @@ impl Default for Settings {
             default_music_videos_sort: "date_added".to_owned(),
             default_music_videos_filter: "all".to_owned(),
             default_music_videos_order: String::new(),
+            default_playlists_sort: "date_added".to_owned(),
+            default_playlists_filter: "all".to_owned(),
+            default_playlists_order: String::new(),
             image_quality: ImageQuality::default(),
             connection_timeout_secs: 15,
             retry_count: 2,
@@ -676,6 +682,21 @@ pub(crate) fn read_settings(connection: &Connection) -> Settings {
             &map,
             "default_music_videos_order",
             defaults.default_music_videos_order,
+        ),
+        default_playlists_sort: parse_str(
+            &map,
+            "default_playlists_sort",
+            defaults.default_playlists_sort,
+        ),
+        default_playlists_filter: parse_str(
+            &map,
+            "default_playlists_filter",
+            defaults.default_playlists_filter,
+        ),
+        default_playlists_order: parse_str(
+            &map,
+            "default_playlists_order",
+            defaults.default_playlists_order,
         ),
         image_quality: map
             .get("image_quality")

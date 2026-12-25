@@ -151,6 +151,9 @@ impl CardView {
             Kind::Series if item.children > 0 => {
                 return t!("card-seasons", count = item.children).to_string();
             }
+            Kind::Playlist if item.children > 0 => {
+                return t!("playlist-items", count = item.children).to_string();
+            }
             _ => {}
         }
         return match item.year {
@@ -395,5 +398,31 @@ pub fn rows_with_play(item: &Item, on_play: OnPlay, on_act: OnAct) -> Vec<Row> {
             },
         ),
         Row::Collection,
+    ];
+}
+
+/// Builds the context menu rows for a user playlist card (wide 16:9 card in Media → Playlists).
+pub fn playlist_rows(
+    item: &Item,
+    on_open: impl Fn(&mut App) + 'static,
+    on_play: impl Fn(&mut App) + 'static,
+    on_favorite: impl Fn(&mut App) + 'static,
+    on_delete: impl Fn(&mut App) + 'static,
+) -> Vec<Row> {
+    let favorite_label = match item.favorite {
+        true => t!("action-remove-favorite"),
+        false => t!("action-add-favorite"),
+    };
+    let favorite_icon = match item.favorite {
+        true => "icons/heart-filled.svg",
+        false => "icons/heart.svg",
+    };
+    return vec![
+        Row::act(t!("action-open-playlist"), Some("icons/folder-open.svg"), on_open),
+        Row::act(t!("action-play"), Some("icons/play.svg"), on_play),
+        Row::rule(),
+        Row::act(favorite_label, Some(favorite_icon), on_favorite),
+        Row::rule(),
+        Row::act(t!("action-delete-playlist"), Some("icons/trash-2.svg"), on_delete),
     ];
 }

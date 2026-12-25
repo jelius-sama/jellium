@@ -47,6 +47,11 @@ pub enum Destination {
         id: String,
         kind: DetailKind,
     },
+    /// Individual user playlist view showing its entries with Favorites-style layout.
+    Playlist {
+        id: String,
+        name: String,
+    },
 }
 
 /// Which way the trail walked to reach a page: pushing a new one on, returning to one the

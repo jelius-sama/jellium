@@ -23,6 +23,9 @@ pub use settings::{
 /// The name of the database file inside the app's own data directory.
 const FILE: &str = "jellium.db";
 
+/// Current schema version tracked via SQLite `PRAGMA user_version`.
+const SCHEMA_VERSION: i64 = 2;
+
 /// The tables the database starts with, made whenever it is opened and missing.
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS sessions (
@@ -110,6 +113,45 @@ fn database_path() -> Result<PathBuf, StorageError> {
     return Ok(dir.join(FILE));
 }
 
+/// Runs versioned database migrations tracked by `PRAGMA user_version`.
+fn migrate_schema(connection: &mut Connection) -> Result<(), StorageError> {
+    let version: i64 = match connection.query_row("PRAGMA user_version", [], |row| {
+        return row.get(0);
+    }) {
+        Ok(version) => version,
+        Err(err) => return Err(StorageError::Sqlite(err)),
+    };
+    if version >= SCHEMA_VERSION {
+        return Ok(());
+    }
+    let tx = match connection.transaction() {
+        Ok(tx) => tx,
+        Err(err) => return Err(StorageError::Sqlite(err)),
+    };
+    if version < 2 {
+        // Seed default Playlist library preferences without overwriting any user values.
+        for (key, value) in [
+            ("default_playlists_sort", "date_added"),
+            ("default_playlists_filter", "all"),
+            ("default_playlists_order", ""),
+        ] {
+            if let Err(err) = tx.execute(
+                "INSERT OR IGNORE INTO settings (key, value) VALUES (?1, ?2)",
+                rusqlite::params![key, value],
+            ) {
+                return Err(StorageError::Sqlite(err));
+            }
+        }
+    }
+    if let Err(err) = tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};")) {
+        return Err(StorageError::Sqlite(err));
+    }
+    return match tx.commit() {
+        Ok(()) => Ok(()),
+        Err(err) => Err(StorageError::Sqlite(err)),
+    };
+}
+
 /// Opens the database at `path`, making its tables and migrating legacy schema if needed.
 fn open_at(path: &PathBuf) -> Result<Connection, StorageError> {
     let mut connection = match Connection::open(path) {
@@ -120,6 +162,9 @@ fn open_at(path: &PathBuf) -> Result<Connection, StorageError> {
         return Err(StorageError::Sqlite(err));
     }
     if let Err(err) = sessions::migrate_legacy_session(&mut connection) {
+        return Err(err);
+    }
+    if let Err(err) = migrate_schema(&mut connection) {
         return Err(err);
     }
     return Ok(connection);
@@ -436,6 +481,9 @@ mod tests {
         assert!(settings::write_setting(&conn, "default_favorites_filter", "episodes").is_ok());
         assert!(settings::write_setting(&conn, "default_music_videos_sort", "runtime").is_ok());
         assert!(settings::write_setting(&conn, "default_shows_order", "asc").is_ok());
+        assert!(settings::write_setting(&conn, "default_playlists_sort", "title").is_ok());
+        assert!(settings::write_setting(&conn, "default_playlists_filter", "favorites").is_ok());
+        assert!(settings::write_setting(&conn, "default_playlists_order", "asc").is_ok());
 
         let loaded = settings::read_settings(&conn);
         assert_eq!(loaded.theme, ThemeChoice::Light);
@@ -447,9 +495,36 @@ mod tests {
         assert_eq!(loaded.default_favorites_filter, "episodes");
         assert_eq!(loaded.default_music_videos_sort, "runtime");
         assert_eq!(loaded.default_shows_order, "asc");
+        assert_eq!(loaded.default_playlists_sort, "title");
+        assert_eq!(loaded.default_playlists_filter, "favorites");
+        assert_eq!(loaded.default_playlists_order, "asc");
 
         assert!(settings::clear_settings(&conn).is_ok());
         assert_eq!(settings::read_settings(&conn), Settings::default());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn migrates_v0_settings_to_seed_playlist_defaults_without_overwriting() {
+        let path = scratch();
+        let raw = Connection::open(&path).expect("open raw db");
+        raw.execute_batch(SCHEMA).expect("create schema");
+        raw.execute(
+            "INSERT INTO settings (key, value) VALUES ('default_playlists_sort', 'title')",
+            [],
+        )
+        .expect("seed existing playlist sort");
+        drop(raw);
+
+        let conn = open_at(&path).expect("open with v2 migration");
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| return row.get(0))
+            .expect("read user_version");
+        assert_eq!(version, SCHEMA_VERSION);
+        let loaded = settings::read_settings(&conn);
+        assert_eq!(loaded.default_playlists_sort, "title");
+        assert_eq!(loaded.default_playlists_filter, "all");
+        assert_eq!(loaded.default_playlists_order, "");
         let _ = std::fs::remove_file(&path);
     }
 
