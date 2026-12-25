@@ -77,34 +77,9 @@ jobs:
             libxkbcommon-x11-devel.x86_64 \
             libxcb-devel.x86_64 \
             wayland-devel.x86_64 \
-            sqlite-devel.x86_64 \
-            glibc-devel.i686 \
-            libgcc.i686 \
-            mpv-devel.i686 \
-            freetype-devel.i686 \
-            fontconfig-devel.i686 \
-            libxkbcommon-devel.i686 \
-            libxkbcommon-x11-devel.i686 \
-            libxcb-devel.i686 \
-            wayland-devel.i686 \
-            sqlite-devel.i686 \
-            brotli-devel.i686 \
-            bzip2-devel.i686 \
-            glib2-devel.i686 \
-            graphite2-devel.i686 \
-            harfbuzz-devel.i686 \
-            libXau-devel.i686 \
-            libffi-devel.i686 \
-            libpng-devel.i686 \
-            libxml2-devel.i686 \
-            pcre2-devel.i686 \
-            sysprof-capture-devel.i686 \
-            zlib-ng-compat-devel.i686
+            sqlite-devel.x86_64
           test -e /usr/lib64/libxcb.so
-          test -e /usr/lib/libxcb.so
           PKG_CONFIG_LIBDIR="/usr/lib64/pkgconfig:/usr/share/pkgconfig" \
-            pkg-config --libs --cflags freetype2 fontconfig xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl sqlite3 >/dev/null
-          PKG_CONFIG_LIBDIR="/usr/lib/pkgconfig:/usr/share/pkgconfig" \
             pkg-config --libs --cflags freetype2 fontconfig xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl sqlite3 >/dev/null
 
       - name: Checkout repository
@@ -221,23 +196,57 @@ jobs:
           )
           package_target amd64 x86_64-unknown-linux-gnu strip
 
-          # linux/386 (Fedora x86_64 multilib .i686 packages installed on host)
+          # linux/386 (isolated /opt/i686-sysroot to avoid glib2-devel multilib .gir conflict)
           echo "=== Building linux/386 (i686-unknown-linux-gnu) ==="
+          I686_SYSROOT="/opt/i686-sysroot"
+          mkdir -p "${I686_SYSROOT}"
+          dnf install \
+            --installroot="${I686_SYSROOT}" \
+            --releasever="${FEDORA_VER}" \
+            --use-host-config \
+            --setopt=install_weak_deps=False \
+            -y \
+            system-release \
+            glibc-devel.i686 \
+            libgcc.i686 \
+            mpv-devel.i686 \
+            freetype-devel.i686 \
+            fontconfig-devel.i686 \
+            libxkbcommon-devel.i686 \
+            libxkbcommon-x11-devel.i686 \
+            libxcb-devel.i686 \
+            wayland-devel.i686 \
+            sqlite-devel.i686 \
+            brotli-devel.i686 \
+            bzip2-devel.i686 \
+            glib2-devel.i686 \
+            graphite2-devel.i686 \
+            harfbuzz-devel.i686 \
+            libXau-devel.i686 \
+            libffi-devel.i686 \
+            libpng-devel.i686 \
+            libxml2-devel.i686 \
+            pcre2-devel.i686 \
+            sysprof-capture-devel.i686 \
+            zlib-ng-compat-devel.i686
+          test -e "${I686_SYSROOT}/usr/lib/libxcb.so"
           (
             unset CFLAGS CXXFLAGS LDFLAGS
-            export PKG_CONFIG_LIBDIR="/usr/lib/pkgconfig:/usr/share/pkgconfig"
+            export PKG_CONFIG_SYSROOT_DIR="${I686_SYSROOT}"
+            export PKG_CONFIG_LIBDIR="${I686_SYSROOT}/usr/lib/pkgconfig:${I686_SYSROOT}/usr/share/pkgconfig"
             export PKG_CONFIG_DIR=""
             export PKG_CONFIG_ALLOW_CROSS=1
             export LIBSQLITE3_SYS_USE_PKG_CONFIG=1
 
             export CC_i686_unknown_linux_gnu="clang"
             export CXX_i686_unknown_linux_gnu="clang++"
-            export CFLAGS_i686_unknown_linux_gnu="--target=i686-unknown-linux-gnu"
-            export CXXFLAGS_i686_unknown_linux_gnu="--target=i686-unknown-linux-gnu"
+            export CFLAGS_i686_unknown_linux_gnu="--target=i686-unknown-linux-gnu --sysroot=${I686_SYSROOT}"
+            export CXXFLAGS_i686_unknown_linux_gnu="--target=i686-unknown-linux-gnu --sysroot=${I686_SYSROOT}"
 
             export CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_LINKER="clang"
-            export CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=--target=i686-unknown-linux-gnu -C link-arg=-fuse-ld=lld -C link-arg=-Wl,--allow-shlib-undefined -C link-arg=-Wl,--build-id=sha1"
+            export CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=--target=i686-unknown-linux-gnu -C link-arg=--sysroot=${I686_SYSROOT} -C link-arg=-fuse-ld=lld -C link-arg=-Wl,--allow-shlib-undefined -C link-arg=-Wl,--build-id=sha1"
 
+            pkg-config --libs --cflags freetype2 fontconfig xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl sqlite3 >/dev/null
             cargo build --locked --release --target i686-unknown-linux-gnu
           )
           package_target 386 i686-unknown-linux-gnu strip
