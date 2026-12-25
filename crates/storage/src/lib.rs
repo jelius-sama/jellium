@@ -433,6 +433,9 @@ mod tests {
         assert!(settings::write_setting(&conn, "hwdec", "vaapi").is_ok());
         assert!(settings::write_setting(&conn, "subtitle_languages", "eng, jpn").is_ok());
         assert!(settings::write_setting(&conn, "log_retention", "3m").is_ok());
+        assert!(settings::write_setting(&conn, "default_favorites_filter", "episodes").is_ok());
+        assert!(settings::write_setting(&conn, "default_music_videos_sort", "runtime").is_ok());
+        assert!(settings::write_setting(&conn, "default_shows_order", "asc").is_ok());
 
         let loaded = settings::read_settings(&conn);
         assert_eq!(loaded.theme, ThemeChoice::Light);
@@ -441,6 +444,9 @@ mod tests {
         assert_eq!(loaded.hwdec, HwDec::Vaapi);
         assert_eq!(loaded.subtitle_languages, "eng, jpn");
         assert_eq!(loaded.log_retention, LogRetention::ThreeMonths);
+        assert_eq!(loaded.default_favorites_filter, "episodes");
+        assert_eq!(loaded.default_music_videos_sort, "runtime");
+        assert_eq!(loaded.default_shows_order, "asc");
 
         assert!(settings::clear_settings(&conn).is_ok());
         assert_eq!(settings::read_settings(&conn), Settings::default());
