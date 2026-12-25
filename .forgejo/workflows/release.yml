@@ -58,6 +58,8 @@ jobs:
             nodejs \
             git \
             curl \
+            jq \
+            which \
             ca-certificates \
             tar \
             gzip \
