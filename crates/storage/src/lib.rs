@@ -4,6 +4,7 @@
  */
 
 mod meta;
+mod search;
 mod sessions;
 mod settings;
 
@@ -24,7 +25,7 @@ pub use settings::{
 const FILE: &str = "jellium.db";
 
 /// Current schema version tracked via SQLite `PRAGMA user_version`.
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 /// The tables the database starts with, made whenever it is opened and missing.
 const SCHEMA: &str = "
@@ -48,6 +49,13 @@ const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS meta (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS search_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        context TEXT NOT NULL,
+        query TEXT NOT NULL,
+        searched_at INTEGER NOT NULL,
+        UNIQUE (context, query)
     );
 ";
 
@@ -142,6 +150,19 @@ fn migrate_schema(connection: &mut Connection) -> Result<(), StorageError> {
                 return Err(StorageError::Sqlite(err));
             }
         }
+    }
+    if version < 3
+        && let Err(err) = tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS search_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                context TEXT NOT NULL,
+                query TEXT NOT NULL,
+                searched_at INTEGER NOT NULL,
+                UNIQUE (context, query)
+            );",
+        )
+    {
+        return Err(StorageError::Sqlite(err));
     }
     if let Err(err) = tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};")) {
         return Err(StorageError::Sqlite(err));
@@ -270,6 +291,33 @@ pub fn load_meta(key: &str) -> Option<String> {
 /// Persists an internal housekeeping metadata value into the `meta` table.
 pub fn set_meta(key: &str, value: &str) -> Result<(), StorageError> {
     return with_db(|connection| return meta::write_meta(connection, key, value));
+}
+
+/// Records a search query under its context key (e.g. `"all"`, `"movies"`, `"shows"`).
+pub fn record_search(context: &str, query: &str) -> Result<(), StorageError> {
+    return with_db(|connection| return search::record_search(connection, context, query));
+}
+
+/// Returns recent search queries for a specific context, newest first.
+pub fn search_history(context: &str, limit: usize) -> Vec<String> {
+    return with_db(|connection| return Ok(search::read_history(connection, context, limit)))
+        .unwrap_or_default();
+}
+
+/// Aggregates recent search queries across all contexts, deduplicated newest first.
+pub fn all_search_history(limit: usize) -> Vec<String> {
+    return with_db(|connection| return Ok(search::read_all_history(connection, limit)))
+        .unwrap_or_default();
+}
+
+/// Deletes a single search query from one context, or across all contexts when `None`.
+pub fn delete_search_entry(context: Option<&str>, query: &str) -> Result<(), StorageError> {
+    return with_db(|connection| return search::delete_entry(connection, context, query));
+}
+
+/// Clears search history for one context, or across all contexts when `None`.
+pub fn clear_search_history(context: Option<&str>) -> Result<(), StorageError> {
+    return with_db(|connection| return search::clear_history(connection, context));
 }
 
 #[cfg(test)]
@@ -525,6 +573,36 @@ mod tests {
         assert_eq!(loaded.default_playlists_sort, "title");
         assert_eq!(loaded.default_playlists_filter, "all");
         assert_eq!(loaded.default_playlists_order, "");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn search_history_isolates_contexts_and_aggregates_globally() {
+        let path = scratch();
+        let conn = open_at(&path).expect("database opens");
+        assert!(search::record_search(&conn, "movies", "orbit").is_ok());
+        assert!(search::record_search(&conn, "shows", "harbor").is_ok());
+        assert!(search::record_search(&conn, "movies", "  ").is_ok());
+        assert!(search::record_search(&conn, "all", "orbit").is_ok());
+
+        let movies = search::read_history(&conn, "movies", 10);
+        assert_eq!(movies, vec!["orbit".to_owned()]);
+        let shows = search::read_history(&conn, "shows", 10);
+        assert_eq!(shows, vec!["harbor".to_owned()]);
+
+        let global = search::read_all_history(&conn, 10);
+        assert_eq!(global.len(), 2);
+        assert!(global.contains(&"orbit".to_owned()));
+        assert!(global.contains(&"harbor".to_owned()));
+
+        // Deleting from one context leaves other contexts intact.
+        assert!(search::delete_entry(&conn, Some("movies"), "orbit").is_ok());
+        assert!(search::read_history(&conn, "movies", 10).is_empty());
+        assert_eq!(search::read_history(&conn, "all", 10), vec!["orbit".to_owned()]);
+
+        // Clearing globally removes all remaining rows.
+        assert!(search::clear_history(&conn, None).is_ok());
+        assert!(search::read_all_history(&conn, 10).is_empty());
         let _ = std::fs::remove_file(&path);
     }
 

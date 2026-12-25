@@ -34,35 +34,38 @@ pub enum TopBarEvent {
     ToggleSidebar,
     /// The bar's refresh entry, asking the shell to rebuild the page on show.
     Refresh,
+    /// The bar's search pill or narrow search button, asking to open the scoped palette.
+    OpenSearch,
 }
 
 impl EventEmitter<TopBarEvent> for TopBarView {}
 
-/// The localization key of the library the search pill searches in, per page, and `None`
-/// for the pages without a pill: the sign-in, the pages that are themselves a search, the
-/// settings and the account.
-pub fn search_scope(destination: &Destination) -> Option<&'static str> {
-    match destination {
-        Destination::Home => Some("search-scope-all-libraries"),
-        Destination::Movies => Some("nav-movies"),
-        Destination::Shows => Some("nav-shows"),
-        Destination::Favorites => Some("nav-favorites"),
-        Destination::Recents => Some("nav-recents"),
+/// Returns the displayed label of the search scope for the active page, or `None` on pages
+/// without a top-bar search pill (`Login`, `Search`, `Settings`, `Account`, `Watch`, `Detail`).
+pub fn search_scope(destination: &Destination) -> Option<SharedString> {
+    return match destination {
+        Destination::Home => Some(lookup("search-scope-all-libraries", None)),
+        Destination::Movies => Some(lookup("nav-movies", None)),
+        Destination::Shows => Some(lookup("nav-shows", None)),
+        Destination::Favorites => Some(lookup("nav-favorites", None)),
+        Destination::Recents => Some(lookup("nav-recents", None)),
+        Destination::Library { name, .. } => Some(SharedString::from(name.clone())),
+        Destination::Playlist { name, .. } => Some(SharedString::from(name.clone())),
         _ => None,
-    }
+    };
 }
 
 /// The bar the window walks with: the sidebar's fold, the trail's back and forward, the
 /// page's refresh, and the search pill of the page on show, which the pages without one
 /// leave out entirely. The fold and the refresh ask the shell, the trail walks itself, and
-/// the pill walks the navigation to the page that searches.
+/// the pill opens the scoped search palette.
 pub struct TopBarView {
     /// Whether the walk's sidebar is shown: the folded rail on the wide window, the open
     /// sheet on the narrow one, which the fold entry marks.
     shown: bool,
     /// The library the pill searches in, held for the fade out while the walk leaves a page
     /// that carries one.
-    label: Option<&'static str>,
+    label: Option<SharedString>,
     /// The share the pill shows, springing between held and gone as the walk enters and
     /// leaves the pages that carry one.
     pill: Sprung,
@@ -111,8 +114,8 @@ impl Render for TopBarView {
         // The pill fades with its own spring as the walk enters and leaves the pages that
         // carry one; the library it names is held while it fades out.
         let scope = search_scope(&current);
-        if let Some(scope) = scope {
-            self.label = Some(scope);
+        if let Some(ref label) = scope {
+            self.label = Some(label.clone());
         }
         let target = f32::from(scope.is_some());
         let pill = if cx.reduce_motion() {
@@ -185,47 +188,48 @@ impl Render for TopBarView {
                     t!("top-bar-search"),
                     theme.muted_foreground,
                     false,
-                    |_, _, cx| {
-                        router::navigate(Destination::Search, cx);
-                    },
+                    cx.listener(|_this, _event, _window, cx| {
+                        cx.emit(TopBarEvent::OpenSearch);
+                    }),
                 ));
             })
-            .when(!narrow, |this| this.when_some(self.label, |this, scope| {
-                let scope = lookup(scope, None);
-                this.child(
-                    // The pill sits centered in the bar whatever the buttons beside it
-                    // weigh, so it rides an overlay row of its own; the row itself takes no
-                    // presses and passes the ones on it to the pill.
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            Button::new("top-bar-search")
-                                .outline()
-                                .h(px(PILL_HEIGHT))
-                                .w(px(PILL_WIDTH))
-                                .tint(theme.muted_foreground)
-                                .opacity(pill)
-                                .when(pill < 0.01, |this| this.invisible())
-                                .leading(
-                                    svg()
-                                        .path(icons::path("icons/search.svg"))
-                                        .size(px(16.))
-                                        .flex_none(),
-                                )
-                                .label(t!("top-bar-search-in", scope = &scope))
-                                .aside(Kbd::new("/"))
-                                .on_click(|_, _, cx| {
-                                    router::navigate(Destination::Search, cx);
-                                }),
-                        ),
-                )
-            }));
+            .when(!narrow, |this| {
+                return this.when_some(self.label.clone(), |this, scope| {
+                    return this.child(
+                        // The pill sits centered in the bar whatever the buttons beside it
+                        // weigh, so it rides an overlay row of its own; the row itself takes no
+                        // presses and passes the ones on it to the pill.
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                Button::new("top-bar-search")
+                                    .outline()
+                                    .h(px(PILL_HEIGHT))
+                                    .w(px(PILL_WIDTH))
+                                    .tint(theme.muted_foreground)
+                                    .opacity(pill)
+                                    .when(pill < 0.01, |this| this.invisible())
+                                    .leading(
+                                        svg()
+                                            .path(icons::path("icons/search.svg"))
+                                            .size(px(16.))
+                                            .flex_none(),
+                                    )
+                                    .label(t!("top-bar-search-in", scope = scope.as_ref()))
+                                    .aside(Kbd::new("/"))
+                                    .on_click(cx.listener(|_this, _event, _window, cx| {
+                                        cx.emit(TopBarEvent::OpenSearch);
+                                    })),
+                            ),
+                    );
+                });
+            });
     }
 }

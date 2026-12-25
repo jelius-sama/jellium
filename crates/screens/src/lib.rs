@@ -13,5 +13,6 @@ pub mod login;
 pub mod placeholder;
 pub mod player;
 pub mod recents;
+pub mod search;
 pub mod settings;
 pub mod splash;
