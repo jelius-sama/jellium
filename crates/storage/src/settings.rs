@@ -458,6 +458,7 @@ pub struct Settings {
     pub custom_ca_path: String,
     pub http_proxy_enabled: bool,
     pub http_proxy_url: String,
+    pub cache_max_mb: u32,
     // System and privacy
     pub notifications_enabled: bool,
     pub mpris_enabled: bool,
@@ -517,6 +518,7 @@ impl Default for Settings {
             custom_ca_path: String::new(),
             http_proxy_enabled: false,
             http_proxy_url: String::new(),
+            cache_max_mb: 512,
             notifications_enabled: true,
             mpris_enabled: true,
             rich_presence_enabled: false,
@@ -712,6 +714,7 @@ pub(crate) fn read_settings(connection: &Connection) -> Settings {
         custom_ca_path: parse_str(&map, "custom_ca_path", defaults.custom_ca_path),
         http_proxy_enabled: parse_bool(&map, "http_proxy_enabled", defaults.http_proxy_enabled),
         http_proxy_url: parse_str(&map, "http_proxy_url", defaults.http_proxy_url),
+        cache_max_mb: parse_u32(&map, "cache_max_mb", defaults.cache_max_mb),
         notifications_enabled: parse_bool(
             &map,
             "notifications_enabled",

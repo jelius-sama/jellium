@@ -3,6 +3,7 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
+mod cache;
 mod meta;
 mod search;
 mod sessions;
@@ -14,6 +15,7 @@ use std::sync::{Mutex, OnceLock};
 
 use rusqlite::Connection;
 
+pub use cache::CacheEntry;
 use jellyfin::Session;
 pub use sessions::StoredSession;
 pub use settings::{
@@ -25,7 +27,7 @@ pub use settings::{
 const FILE: &str = "jellium.db";
 
 /// Current schema version tracked via SQLite `PRAGMA user_version`.
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 /// The tables the database starts with, made whenever it is opened and missing.
 const SCHEMA: &str = "
@@ -56,6 +58,20 @@ const SCHEMA: &str = "
         query TEXT NOT NULL,
         searched_at INTEGER NOT NULL,
         UNIQUE (context, query)
+    );
+    CREATE TABLE IF NOT EXISTS http_cache (
+        url TEXT PRIMARY KEY,
+        file_name TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        etag TEXT,
+        last_modified TEXT,
+        content_type TEXT,
+        cache_control TEXT,
+        expires_at INTEGER,
+        date_header TEXT,
+        vary TEXT,
+        stored_at INTEGER NOT NULL,
+        last_accessed INTEGER NOT NULL
     );
 ";
 
@@ -111,6 +127,30 @@ pub fn log_dir() -> Result<PathBuf, StorageError> {
     return Ok(base);
 }
 
+/// Returns the app's XDG cache directory (`$XDG_CACHE_HOME/jellium`), creating it if missing.
+pub fn cache_dir() -> Result<PathBuf, StorageError> {
+    let base = match dirs::cache_dir() {
+        Some(dir) => dir.join("jellium"),
+        None => return Err(StorageError::NoDataDir),
+    };
+    if let Err(err) = std::fs::create_dir_all(&base) {
+        return Err(StorageError::CreateDir(err));
+    }
+    return Ok(base);
+}
+
+/// Returns the directory holding cached HTTP response bodies (`$XDG_CACHE_HOME/jellium/http`).
+pub fn http_cache_dir() -> Result<PathBuf, StorageError> {
+    let dir = match cache_dir() {
+        Ok(dir) => dir.join("http"),
+        Err(err) => return Err(err),
+    };
+    if let Err(err) = std::fs::create_dir_all(&dir) {
+        return Err(StorageError::CreateDir(err));
+    }
+    return Ok(dir);
+}
+
 /// The path the app keeps its data at, under the XDG data directory, with the directory
 /// made when it is missing.
 fn database_path() -> Result<PathBuf, StorageError> {
@@ -163,6 +203,32 @@ fn migrate_schema(connection: &mut Connection) -> Result<(), StorageError> {
         )
     {
         return Err(StorageError::Sqlite(err));
+    }
+    if version < 4 {
+        if let Err(err) = tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS http_cache (
+                url TEXT PRIMARY KEY,
+                file_name TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                etag TEXT,
+                last_modified TEXT,
+                content_type TEXT,
+                cache_control TEXT,
+                expires_at INTEGER,
+                date_header TEXT,
+                vary TEXT,
+                stored_at INTEGER NOT NULL,
+                last_accessed INTEGER NOT NULL
+            );",
+        ) {
+            return Err(StorageError::Sqlite(err));
+        }
+        if let Err(err) = tx.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES ('cache_max_mb', '512')",
+            [],
+        ) {
+            return Err(StorageError::Sqlite(err));
+        }
     }
     if let Err(err) = tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};")) {
         return Err(StorageError::Sqlite(err));
@@ -318,6 +384,43 @@ pub fn delete_search_entry(context: Option<&str>, query: &str) -> Result<(), Sto
 /// Clears search history for one context, or across all contexts when `None`.
 pub fn clear_search_history(context: Option<&str>) -> Result<(), StorageError> {
     return with_db(|connection| return search::clear_history(connection, context));
+}
+
+/// Reads stored HTTP cache metadata for `url`, if present.
+pub fn cache_entry(url: &str) -> Option<CacheEntry> {
+    return with_db(|connection| return Ok(cache::read_entry(connection, url)))
+        .ok()
+        .flatten();
+}
+
+/// Inserts or updates stored HTTP cache metadata for a response.
+pub fn put_cache_entry(entry: &CacheEntry) -> Result<(), StorageError> {
+    return with_db(|connection| return cache::write_entry(connection, entry));
+}
+
+/// Updates the `last_accessed` timestamp for LRU eviction tracking.
+pub fn touch_cache_entry(url: &str, last_accessed: i64) -> Result<(), StorageError> {
+    return with_db(|connection| return cache::touch_entry(connection, url, last_accessed));
+}
+
+/// Returns total bytes accounted for in the HTTP cache index.
+pub fn cache_total_bytes() -> u64 {
+    return with_db(|connection| return Ok(cache::total_size(connection))).unwrap_or(0);
+}
+
+/// Lists HTTP cache entries least-recently-used first: `(url, file_name, size_bytes)`.
+pub fn cache_entries_lru() -> Vec<(String, String, u64)> {
+    return with_db(|connection| return Ok(cache::list_lru(connection))).unwrap_or_default();
+}
+
+/// Removes one entry from the HTTP cache index.
+pub fn remove_cache_entry(url: &str) -> Result<(), StorageError> {
+    return with_db(|connection| return cache::remove_entry(connection, url));
+}
+
+/// Deletes all rows from the HTTP cache index.
+pub fn clear_cache_index() -> Result<(), StorageError> {
+    return with_db(|connection| return cache::clear_all(connection));
 }
 
 #[cfg(test)]
@@ -603,6 +706,49 @@ mod tests {
         // Clearing globally removes all remaining rows.
         assert!(search::clear_history(&conn, None).is_ok());
         assert!(search::read_all_history(&conn, 10).is_empty());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn http_cache_metadata_round_trips_and_orders_lru() {
+        let path = scratch();
+        let conn = open_at(&path).expect("database opens");
+        let e1 = CacheEntry {
+            url: "https://example.com/a.jpg".to_owned(),
+            file_name: "aaa".to_owned(),
+            size_bytes: 100,
+            etag: Some("\"v1\"".to_owned()),
+            last_modified: Some("Wed, 21 Oct 2015 07:28:00 GMT".to_owned()),
+            content_type: Some("image/jpeg".to_owned()),
+            cache_control: Some("max-age=60".to_owned()),
+            expires_at: Some(2_000),
+            date_header: None,
+            vary: None,
+            stored_at: 1_000,
+            last_accessed: 10,
+        };
+        let e2 = CacheEntry {
+            url: "https://example.com/b.jpg".to_owned(),
+            file_name: "bbb".to_owned(),
+            size_bytes: 250,
+            last_accessed: 5,
+            ..e1.clone()
+        };
+        assert!(cache::write_entry(&conn, &e1).is_ok());
+        assert!(cache::write_entry(&conn, &e2).is_ok());
+        assert_eq!(cache::total_size(&conn), 350);
+
+        let lru = cache::list_lru(&conn);
+        assert_eq!(lru[0].0, "https://example.com/b.jpg");
+        assert!(cache::touch_entry(&conn, &e2.url, 20).is_ok());
+        assert_eq!(cache::list_lru(&conn)[0].0, "https://example.com/a.jpg");
+
+        let fetched = cache::read_entry(&conn, &e1.url).expect("entry exists");
+        assert_eq!(fetched.etag.as_deref(), Some("\"v1\""));
+        assert!(cache::remove_entry(&conn, &e1.url).is_ok());
+        assert_eq!(cache::total_size(&conn), 250);
+        assert!(cache::clear_all(&conn).is_ok());
+        assert_eq!(cache::total_size(&conn), 0);
         let _ = std::fs::remove_file(&path);
     }
 
