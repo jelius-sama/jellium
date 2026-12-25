@@ -268,6 +268,9 @@ mod backend {
         shared: Arc<RenderShared>,
         render_thread: Option<JoinHandle<()>>,
         snapshot: PlayerSnapshot,
+        /// Incremented on every `load_url` / `stop` so events from a previous item are ignored.
+        load_gen: u64,
+        loaded_gen: u64,
     }
 
     unsafe impl Send for MpvPlayer {}
@@ -385,6 +388,8 @@ mod backend {
                     speed: 1.0,
                     ..PlayerSnapshot::default()
                 },
+                load_gen: 0,
+                loaded_gen: 0,
             });
         }
 
@@ -426,6 +431,8 @@ mod backend {
             start_secs: f64,
             auth_header: &str,
         ) -> Result<(), MpvError> {
+            self.load_gen += 1;
+            self.drain_events();
             self.snapshot.eof_reached = false;
             self.snapshot.file_loaded = false;
             self.snapshot.position = start_secs.max(0.0);
@@ -452,8 +459,28 @@ mod backend {
         }
 
         pub fn stop(&mut self) {
+            self.load_gen += 1;
             let _ = self.command(&["stop"]);
+            self.drain_events();
             self.snapshot.file_loaded = false;
+            self.snapshot.eof_reached = false;
+            self.snapshot.position = 0.0;
+            self.snapshot.duration = 0.0;
+            self.snapshot.cache_time = 0.0;
+            self.snapshot.tracks.clear();
+        }
+
+        fn drain_events(&self) {
+            loop {
+                let ev_ptr = unsafe { ffi::mpv_wait_event(self.handle, 0.0) };
+                if ev_ptr.is_null() {
+                    break;
+                }
+                let ev = unsafe { &*ev_ptr };
+                if ev.event_id == ffi::MPV_EVENT_NONE {
+                    break;
+                }
+            }
         }
 
         pub fn set_paused(&mut self, paused: bool) {
@@ -578,6 +605,7 @@ mod backend {
                 }
                 match ev.event_id {
                     ffi::MPV_EVENT_FILE_LOADED => {
+                        self.loaded_gen = self.load_gen;
                         self.snapshot.file_loaded = true;
                         self.snapshot.eof_reached = false;
                         tracks_dirty = true;
@@ -595,7 +623,7 @@ mod backend {
                         }
                     }
                     ffi::MPV_EVENT_END_FILE => {
-                        if !ev.data.is_null() {
+                        if self.loaded_gen == self.load_gen && !ev.data.is_null() {
                             let end = unsafe { &*(ev.data as *const ffi::mpv_event_end_file) };
                             if end.reason == ffi::MPV_END_FILE_REASON_EOF {
                                 self.snapshot.eof_reached = true;
@@ -604,22 +632,29 @@ mod backend {
                         }
                     }
                     ffi::MPV_EVENT_PROPERTY_CHANGE if !ev.data.is_null() => {
+                        let is_current = self.snapshot.file_loaded && self.loaded_gen == self.load_gen;
                         let prop = unsafe { &*(ev.data as *const ffi::mpv_event_property) };
                         match ev.reply_userdata {
                             OBS_TIME_POS
-                                if prop.format == ffi::MPV_FORMAT_DOUBLE && !prop.data.is_null() =>
+                                if is_current
+                                    && prop.format == ffi::MPV_FORMAT_DOUBLE
+                                    && !prop.data.is_null() =>
                             {
                                 self.snapshot.position =
                                     unsafe { *(prop.data as *const f64) }.max(0.0);
                             }
                             OBS_DURATION
-                                if prop.format == ffi::MPV_FORMAT_DOUBLE && !prop.data.is_null() =>
+                                if is_current
+                                    && prop.format == ffi::MPV_FORMAT_DOUBLE
+                                    && !prop.data.is_null() =>
                             {
                                 self.snapshot.duration =
                                     unsafe { *(prop.data as *const f64) }.max(0.0);
                             }
                             OBS_CACHE_END
-                                if prop.format == ffi::MPV_FORMAT_DOUBLE && !prop.data.is_null() =>
+                                if is_current
+                                    && prop.format == ffi::MPV_FORMAT_DOUBLE
+                                    && !prop.data.is_null() =>
                             {
                                 self.snapshot.cache_time =
                                     unsafe { *(prop.data as *const f64) }.max(0.0);
@@ -649,7 +684,11 @@ mod backend {
                                 if prop.format == ffi::MPV_FORMAT_FLAG && !prop.data.is_null() =>
                             {
                                 let eof = unsafe { *(prop.data as *const c_int) } != 0;
-                                if eof && self.snapshot.file_loaded && !self.snapshot.eof_reached {
+                                if eof
+                                    && self.snapshot.file_loaded
+                                    && self.loaded_gen == self.load_gen
+                                    && !self.snapshot.eof_reached
+                                {
                                     eof_now = true;
                                 }
                                 self.snapshot.eof_reached = eof;

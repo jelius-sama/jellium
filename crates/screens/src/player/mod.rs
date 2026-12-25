@@ -23,7 +23,10 @@ use jellyfin::{
 use mpv::{MpvPlayer, SubtitleOptions, TrackInfo, TrackKind};
 use state::toast::{Kind as ToastKind, Toasts};
 use storage::{HwDec, MaxQuality, Settings, SkipMode, SubtitleColor, SubtitleEdge, SubtitleMode};
-use ui::{ActiveTheme as _, Artwork, Button, Label, Scrollbar, Scroller, Switch, TabBar, Text};
+use ui::{
+    ActiveTheme as _, Artwork, Button, Label, Scrollbar, Scroller, Springs, Sprung, Switch, TabBar,
+    Text,
+};
 use views::playback::PlayRequest;
 
 use crate::player::queue::{
@@ -36,7 +39,6 @@ const REPORT_INTERVAL: Duration = Duration::from_secs(3);
 const TICK_INTERVAL: Duration = Duration::from_millis(16);
 const STATS_INTERVAL: Duration = Duration::from_secs(1);
 const SEEK_DRAG_INTERVAL: Duration = Duration::from_millis(50);
-const UP_NEXT_LEAD: Duration = Duration::from_secs(30);
 const UP_NEXT_MIN_DURATION: f64 = 180.0;
 const UP_NEXT_COUNTDOWN_SECS: f64 = 10.0;
 const MAX_OVERVIEW_CHARS: usize = 220;
@@ -48,6 +50,8 @@ const POPOVER_WIDTH: f32 = 310.0;
 const DOCK_PAD: f32 = 20.0;
 const SEEK_HEIGHT: f32 = 6.0;
 const VOL_WIDTH: f32 = 90.0;
+const PLAYER_BLUR: Pixels = px(20.0);
+const PLAYER_SATURATE: f32 = 1.4;
 
 /// What the player tells `RootView`.
 pub enum PlayerEvent {
@@ -186,6 +190,9 @@ pub struct PlayerView {
     video_size: (u32, u32),
     /// Current item metadata from Jellyfin `/Items/{id}/PlaybackInfo`.
     info: Option<PlaybackInfo>,
+    /// The item ID that `info` and `mpv` are actually loaded with (separate from
+    /// `queue.current()`, which advances before the previous item finishes stopping).
+    active_item_id: Option<String>,
     segments: Vec<MediaSegment>,
     loading_item: bool,
     position: f64,
@@ -214,9 +221,24 @@ pub struct PlayerView {
     /// Remaining seconds while the Up Next countdown card is active (freezes while paused).
     up_next_remaining: Option<f64>,
     up_next_cancelled: bool,
-    last_tick: Instant,
     last_stats: Instant,
     last_drag_seek: Instant,
+    /// Spring animations driving smooth enter/exit transitions across all player chrome.
+    controls_anim: Sprung,
+    pause_anim: Sprung,
+    skip_anim: Sprung,
+    up_next_anim: Sprung,
+    queue_anim: Sprung,
+    popover_anim: Sprung,
+    undo_anim: Sprung,
+    vol_osd_anim: Sprung,
+    seek_osd_anim: Sprung,
+    /// Cached payloads so exiting overlays stay populated while gliding away.
+    last_skip: (SegmentKind, f32),
+    last_up_next: Option<(Item, u64)>,
+    last_popover: Popover,
+    last_undo: Option<UndoSkip>,
+    last_seek_label: String,
     seek_osd: Option<SeekOsd>,
     volume_osd: Option<VolumeOsd>,
     /// Hover preview state on the seek bar.
@@ -281,6 +303,7 @@ impl PlayerView {
             frame: None,
             video_size: (1280, 720),
             info: None,
+            active_item_id: None,
             segments: Vec::new(),
             loading_item: true,
             position: 0.0,
@@ -305,9 +328,22 @@ impl PlayerView {
             auto_skip_undo: None,
             up_next_remaining: None,
             up_next_cancelled: false,
-            last_tick: now,
             last_stats: now,
             last_drag_seek: now,
+            controls_anim: Sprung::at(1.0),
+            pause_anim: Sprung::at(0.0),
+            skip_anim: Sprung::at(0.0),
+            up_next_anim: Sprung::at(0.0),
+            queue_anim: Sprung::at(0.0),
+            popover_anim: Sprung::at(0.0),
+            undo_anim: Sprung::at(0.0),
+            vol_osd_anim: Sprung::at(0.0),
+            seek_osd_anim: Sprung::at(0.0),
+            last_skip: (SegmentKind::Intro, 1.0),
+            last_up_next: None,
+            last_popover: Popover::None,
+            last_undo: None,
+            last_seek_label: String::new(),
             seek_osd: None,
             volume_osd: None,
             hover_fraction: None,
@@ -414,16 +450,26 @@ impl PlayerView {
     }
 
     fn start_item(&mut self, item: Item, start: Duration, cx: &mut Context<Self>) {
+        // Stop and report the PREVIOUS active item BEFORE clearing state or advancing mpv.
         self.report_stopped_bg();
+        if let Some(mpv) = &mut self.mpv {
+            mpv.stop();
+        }
         self.load_gen += 1;
         let generation = self.load_gen;
         self.loading_item = true;
         self.info = None;
+        self.active_item_id = None;
         self.segments.clear();
         self.skipped_segments.clear();
         self.auto_skip_undo = None;
         self.up_next_remaining = None;
         self.up_next_cancelled = false;
+        self.last_up_next = None;
+        self.last_undo = None;
+        self.skip_anim.jump(0.0);
+        self.up_next_anim.jump(0.0);
+        self.undo_anim.jump(0.0);
         self.reported_start = false;
         self.marked_watched = false;
         self.position = start.as_secs_f64();
@@ -435,6 +481,7 @@ impl PlayerView {
 
         let session = self.session.clone();
         let item_id = item.id.clone();
+        let report_item_id = item_id.clone();
         let max_bitrate = self
             .quality
             .max_bitrate()
@@ -460,7 +507,7 @@ impl PlayerView {
                         &info.chapters,
                         info.run_time,
                     );
-                    return Ok((info, segments));
+                    return Ok((report_item_id, info, segments));
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -469,7 +516,7 @@ impl PlayerView {
                 }
                 this.loading_item = false;
                 match result {
-                    Ok((info, segments)) => {
+                    Ok((loaded_id, info, segments)) => {
                         let start_secs = start.as_secs_f64();
                         if let Some(mpv) = &mut this.mpv {
                             if let Err(err) =
@@ -487,6 +534,7 @@ impl PlayerView {
                         if let Some(rt) = info.run_time {
                             this.duration = rt.as_secs_f64();
                         }
+                        this.active_item_id = Some(loaded_id);
                         this.info = Some(info);
                         this.segments = segments;
                         this.maybe_prefetch_ahead(cx);
@@ -775,17 +823,18 @@ impl PlayerView {
 
     fn tick(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
-        let dt = now.duration_since(self.last_tick).as_secs_f64().clamp(0.0, 0.25);
-        self.last_tick = now;
         let mut dirty = false;
 
+        let item_ready = !self.loading_item && self.info.is_some() && self.active_item_id.is_some();
         let mut eof_now = false;
         let mut need_track_prefs = false;
         let mut need_report_start = false;
         if let Some(mpv) = &mut self.mpv {
             let (snap, eof) = mpv.poll();
-            eof_now = eof;
-            if snap.file_loaded {
+            if item_ready {
+                eof_now = eof;
+            }
+            if item_ready && snap.file_loaded {
                 if !self.dragging_seek && (snap.position - self.position).abs() > 0.05 {
                     self.position = snap.position;
                     dirty = true;
@@ -836,17 +885,16 @@ impl PlayerView {
         }
 
         // Report progress every 3 seconds and auto-mark watched at configured threshold.
-        if self.reported_start && now.duration_since(self.last_report) >= REPORT_INTERVAL {
+        if item_ready && self.reported_start && now.duration_since(self.last_report) >= REPORT_INTERVAL {
             self.last_report = now;
             self.report_progress_bg();
         }
-        if self.reported_start && !self.marked_watched && self.duration > 0.0 {
+        if item_ready && self.reported_start && !self.marked_watched && self.duration > 0.0 {
             let threshold = f64::from(self.settings.watched_threshold.clamp(50, 100)) / 100.0;
             if self.position / self.duration >= threshold {
                 self.marked_watched = true;
-                if let Some(item) = self.queue.current() {
+                if let Some(id) = self.active_item_id.clone() {
                     let session = self.session.clone();
-                    let id = item.id.clone();
                     cx.background_executor()
                         .spawn(async move {
                             let _ = jellyfin::played(&session, &id, true);
@@ -857,49 +905,43 @@ impl PlayerView {
         }
 
         // Handle intro/outro segment skipping.
-        self.handle_segments(now, cx);
+        if item_ready {
+            self.handle_segments(now, cx);
+        }
 
-        // Handle Up Next countdown when near end of item; freezes while paused.
-        // Skip the card for short videos (< 3 min) and just advance cleanly on EOF.
-        if self.duration >= UP_NEXT_MIN_DURATION {
-            let remaining = self.duration - self.position;
-            let in_outro = self
-                .active_skip_segment()
-                .map(|s| return s.kind == SegmentKind::Outro)
-                .unwrap_or(false);
-            let near_end =
-                remaining <= UP_NEXT_LEAD.as_secs_f64() || (in_outro && remaining <= 120.0);
-            if !near_end {
+        // Handle Up Next countdown strictly during the final `UP_NEXT_COUNTDOWN_SECS` seconds
+        // (never during a long outro), tied directly to playback position so it counts
+        // exhaustively (10 -> 1) and freezes naturally while paused.
+        if item_ready && self.duration >= UP_NEXT_MIN_DURATION {
+            let remaining = (self.duration - self.position).max(0.0);
+            if remaining > UP_NEXT_COUNTDOWN_SECS {
                 if self.up_next_remaining.is_some() || self.up_next_cancelled {
                     self.up_next_remaining = None;
                     self.up_next_cancelled = false;
                     dirty = true;
                 }
-            } else if self.auto_play_next
-                && !self.up_next_cancelled
-                && self.queue.has_next()
-                && self.up_next_remaining.is_none()
-            {
-                self.up_next_remaining = Some(UP_NEXT_COUNTDOWN_SECS);
+            } else if self.auto_play_next && !self.up_next_cancelled && self.queue.has_next() {
+                if remaining <= 0.05 && !self.paused {
+                    self.up_next_remaining = None;
+                    self.play_next(cx);
+                    return;
+                }
+                let prev_secs = self
+                    .up_next_remaining
+                    .map(|r| return r.ceil() as i64)
+                    .unwrap_or(-1);
+                let next_secs = remaining.ceil().max(1.0) as i64;
+                self.up_next_remaining = Some(remaining);
+                if next_secs != prev_secs {
+                    dirty = true;
+                }
+            } else if self.up_next_remaining.is_some() {
+                self.up_next_remaining = None;
                 dirty = true;
             }
         } else if self.up_next_remaining.is_some() {
             self.up_next_remaining = None;
             dirty = true;
-        }
-        if !self.paused
-            && let Some(rem) = self.up_next_remaining.as_mut()
-        {
-            let before = rem.ceil() as i64;
-            *rem -= dt;
-            if *rem <= 0.0 {
-                self.up_next_remaining = None;
-                self.play_next(cx);
-                return;
-            }
-            if rem.ceil() as i64 != before {
-                dirty = true;
-            }
         }
 
         // Auto-advance or exit when playback ends.
@@ -1282,11 +1324,10 @@ impl PlayerView {
     }
 
     fn report_playing_bg(&self) {
-        let (Some(item), Some(info)) = (self.queue.current(), &self.info) else {
+        let (Some(item_id), Some(info)) = (self.active_item_id.clone(), &self.info) else {
             return;
         };
         let session = self.session.clone();
-        let item_id = item.id.clone();
         let ms_id = info.media_source_id.clone();
         let ps_id = info.play_session_id.clone();
         let pos = Duration::from_secs_f64(self.position.max(0.0));
@@ -1299,11 +1340,13 @@ impl PlayerView {
     }
 
     fn report_progress_bg(&self) {
-        let (Some(item), Some(info)) = (self.queue.current(), &self.info) else {
+        if !self.reported_start {
+            return;
+        }
+        let (Some(item_id), Some(info)) = (self.active_item_id.clone(), &self.info) else {
             return;
         };
         let session = self.session.clone();
-        let item_id = item.id.clone();
         let ms_id = info.media_source_id.clone();
         let ps_id = info.play_session_id.clone();
         let pos = Duration::from_secs_f64(self.position.max(0.0));
@@ -1316,11 +1359,13 @@ impl PlayerView {
     }
 
     fn report_stopped_bg(&self) {
-        let (Some(item), Some(info)) = (self.queue.current(), &self.info) else {
+        if !self.reported_start {
+            return;
+        }
+        let (Some(item_id), Some(info)) = (self.active_item_id.clone(), &self.info) else {
             return;
         };
         let session = self.session.clone();
-        let item_id = item.id.clone();
         let ms_id = info.media_source_id.clone();
         let ps_id = info.play_session_id.clone();
         let pos = Duration::from_secs_f64(self.position.max(0.0));
@@ -1614,7 +1659,12 @@ impl PlayerView {
             .right(px(DOCK_PAD))
             .bottom(px(DOCK_PAD))
             .rounded(px(16.0))
-            .bg(theme.sidebar.opacity(0.80))
+            .bg(theme.sidebar.opacity(0.68))
+            .when(ui::blurring(cx), |this| {
+                return this
+                    .backdrop_blur(PLAYER_BLUR)
+                    .backdrop_saturate(PLAYER_SATURATE);
+            })
             .border_1()
             .border_color(gpui::white().opacity(0.12))
             .px(px(20.0))
@@ -1783,7 +1833,12 @@ impl PlayerView {
                                         .w(px(180.0))
                                         .rounded(px(10.0))
                                         .overflow_hidden()
-                                        .bg(theme.sidebar.opacity(0.92))
+                                        .bg(theme.sidebar.opacity(0.76))
+                                        .when(ui::blurring(cx), |this| {
+                                            return this
+                                                .backdrop_blur(PLAYER_BLUR)
+                                                .backdrop_saturate(PLAYER_SATURATE);
+                                        })
                                         .border_1()
                                         .border_color(gpui::white().opacity(0.14))
                                         .shadow_lg()
@@ -2370,7 +2425,12 @@ impl PlayerView {
             .w(px(POPOVER_WIDTH))
             .p(px(10.0))
             .rounded(px(14.0))
-            .bg(theme.sidebar.opacity(0.88))
+            .bg(theme.sidebar.opacity(0.74))
+            .when(ui::blurring(cx), |this| {
+                return this
+                    .backdrop_blur(PLAYER_BLUR)
+                    .backdrop_saturate(PLAYER_SATURATE);
+            })
             .border_1()
             .border_color(gpui::white().opacity(0.14))
             .shadow_lg()
@@ -2402,7 +2462,12 @@ impl PlayerView {
             .w(px(POPOVER_WIDTH))
             .p(px(12.0))
             .rounded(px(14.0))
-            .bg(theme.sidebar.opacity(0.88))
+            .bg(theme.sidebar.opacity(0.74))
+            .when(ui::blurring(cx), |this| {
+                return this
+                    .backdrop_blur(PLAYER_BLUR)
+                    .backdrop_saturate(PLAYER_SATURATE);
+            })
             .border_1()
             .border_color(gpui::white().opacity(0.14))
             .shadow_lg()
@@ -2589,7 +2654,12 @@ impl PlayerView {
             .w(px(290.0))
             .p(px(14.0))
             .rounded(px(12.0))
-            .bg(theme.sidebar.opacity(0.84))
+            .bg(theme.sidebar.opacity(0.72))
+            .when(theme.blur, |this| {
+                return this
+                    .backdrop_blur(PLAYER_BLUR)
+                    .backdrop_saturate(PLAYER_SATURATE);
+            })
             .border_1()
             .border_color(gpui::white().opacity(0.14))
             .flex()
@@ -2623,7 +2693,12 @@ impl PlayerView {
             .bottom(px(136.0))
             .w(px(QUEUE_WIDTH))
             .rounded(px(16.0))
-            .bg(theme.sidebar.opacity(0.88))
+            .bg(theme.sidebar.opacity(0.74))
+            .when(ui::blurring(cx), |this| {
+                return this
+                    .backdrop_blur(PLAYER_BLUR)
+                    .backdrop_saturate(PLAYER_SATURATE);
+            })
             .border_1()
             .border_color(gpui::white().opacity(0.14))
             .shadow_lg()
@@ -2836,204 +2911,218 @@ impl PlayerView {
             );
     }
 
-    fn skip_pill(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.settings.skip_intros != SkipMode::Ask {
-            return None;
-        }
-        let seg = self.active_skip_segment()?;
-        let label = match seg.kind {
+    fn skip_pill(
+        &self,
+        kind: SegmentKind,
+        remaining_frac: f32,
+        progress: f32,
+        controls_p: f32,
+        theme: &ui::Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let label = match kind {
             SegmentKind::Intro => t!("player-skip-intro"),
             _ => t!("player-skip-credits"),
         };
-        let total = (seg.end.as_secs_f64() - seg.start.as_secs_f64()).max(0.1);
-        let elapsed = (self.position - seg.start.as_secs_f64()).clamp(0.0, total);
-        let remaining_frac = (1.0 - elapsed / total).clamp(0.0, 1.0) as f32;
-        let bottom = match self.controls_visible {
-            true => 142.0,
-            false => 44.0,
-        };
-        return Some(
-            div()
-                .id("player-skip-pill")
-                .absolute()
-                .right(px(36.0))
-                .bottom(px(bottom))
-                .h(px(46.0))
-                .px(px(22.0))
-                .rounded_full()
-                .overflow_hidden()
-                .bg(theme.sidebar.opacity(0.84))
-                .border_1()
-                .border_color(gpui::white().opacity(0.16))
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .gap(px(12.0))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.skip_active_segment(cx);
-                }))
-                .child(
-                    svg()
-                        .path("icons/skip-forward.svg")
-                        .size(px(16.0))
-                        .text_color(gpui::white()),
-                )
-                .child(
-                    Label::new(label)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(gpui::white()),
-                )
-                .child(
-                    div()
-                        .px(px(6.0))
-                        .py(px(1.0))
-                        .rounded(px(4.0))
-                        .border_1()
-                        .border_color(gpui::white().opacity(0.25))
-                        .text_size(theme.text(Text::Tiny))
-                        .text_color(gpui::white().opacity(0.75))
-                        .child("S"),
-                )
-                // Internal timer line inside the skip pill itself.
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .bottom_0()
-                        .h(px(3.0))
-                        .w(gpui::relative(remaining_frac))
-                        .bg(theme.primary),
-                )
-                .into_any_element(),
-        );
+        let settled_bottom = 44.0 + 98.0 * controls_p;
+        let bottom = settled_bottom - 24.0 * (1.0 - progress);
+        return div()
+            .id("player-skip-pill")
+            .absolute()
+            .right(px(36.0))
+            .bottom(px(bottom))
+            .when(progress < 0.995, |this| return this.opacity(progress.clamp(0.0, 1.0)))
+            .h(px(46.0))
+            .px(px(22.0))
+            .rounded_full()
+            .bg(theme.sidebar.opacity(0.72))
+            .when(ui::blurring(cx), |this| {
+                return this
+                    .backdrop_blur(PLAYER_BLUR)
+                    .backdrop_saturate(PLAYER_SATURATE);
+            })
+            .border_1()
+            .border_color(gpui::white().opacity(0.16))
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.skip_active_segment(cx);
+            }))
+            .child(
+                svg()
+                    .path("icons/skip-forward.svg")
+                    .size(px(16.0))
+                    .text_color(gpui::white()),
+            )
+            .child(
+                Label::new(label)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(gpui::white()),
+            )
+            .child(
+                div()
+                    .px(px(6.0))
+                    .py(px(1.0))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(gpui::white().opacity(0.25))
+                    .text_size(theme.text(Text::Tiny))
+                    .text_color(gpui::white().opacity(0.75))
+                    .child("S"),
+            )
+            // Inset inside the pill's flat bottom span (23px matches the 46px pill radius)
+            // so the timer line never overflows past the rounded ends.
+            .child(
+                div()
+                    .absolute()
+                    .left(px(23.0))
+                    .right(px(23.0))
+                    .bottom(px(3.0))
+                    .h(px(3.0))
+                    .rounded_full()
+                    .bg(gpui::white().opacity(0.14))
+                    .child(
+                        div()
+                            .h_full()
+                            .rounded_full()
+                            .w(gpui::relative(remaining_frac.clamp(0.0, 1.0)))
+                            .bg(theme.primary),
+                    ),
+            )
+            .into_any_element();
     }
 
-    fn up_next_card(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let Some(remaining) = self.up_next_remaining else {
-            return None;
-        };
-        let Some(next) = self.queue.next_item() else {
-            return None;
-        };
-        let secs = remaining.ceil().max(1.0) as u64;
+    fn up_next_card(
+        &self,
+        next: &Item,
+        secs: u64,
+        progress: f32,
+        controls_p: f32,
+        theme: &ui::Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let cover = jellyfin::cover(&self.session, next, 280);
         let (title, sub) = Self::title_parts(next);
-        let bottom = match self.controls_visible {
-            true => 142.0,
-            false => 44.0,
-        };
-        return Some(
-            div()
-                .absolute()
-                .right(px(36.0))
-                .bottom(px(bottom))
-                .w(px(360.0))
-                .p(px(14.0))
-                .rounded(px(16.0))
-                .bg(theme.sidebar.opacity(0.88))
-                .border_1()
-                .border_color(gpui::white().opacity(0.14))
-                .shadow_lg()
-                .flex()
-                .flex_col()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(14.0))
-                        .child(
-                            div()
-                                .relative()
-                                .w(px(136.0))
-                                .h(px(76.0))
-                                .flex_none()
-                                .rounded(px(8.0))
-                                .overflow_hidden()
-                                .bg(theme.secondary)
-                                .child(
-                                    Artwork::new(cover)
-                                        .size(px(136.0))
-                                        .wide(px(76.0))
-                                        .corner_radius(px(8.0)),
-                                )
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .inset_0()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(
-                                            div()
-                                                .size(px(38.0))
-                                                .rounded_full()
-                                                .bg(theme.sidebar.opacity(0.88))
-                                                .border_2()
-                                                .border_color(theme.primary)
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .text_color(gpui::white())
-                                                .font_weight(FontWeight::BOLD)
-                                                .child(secs.to_string()),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .child(
-                                    Label::new(t!("player-up-next-in", seconds = secs))
+        let settled_bottom = 44.0 + 98.0 * controls_p;
+        let bottom = settled_bottom - 28.0 * (1.0 - progress);
+        return div()
+            .absolute()
+            .right(px(36.0))
+            .bottom(px(bottom))
+            .when(progress < 0.995, |this| return this.opacity(progress.clamp(0.0, 1.0)))
+            .w(px(360.0))
+            .p(px(14.0))
+            .rounded(px(16.0))
+            .bg(theme.sidebar.opacity(0.74))
+            .when(ui::blurring(cx), |this| {
+                return this
+                    .backdrop_blur(PLAYER_BLUR)
+                    .backdrop_saturate(PLAYER_SATURATE);
+            })
+            .border_1()
+            .border_color(gpui::white().opacity(0.14))
+            .shadow_lg()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(14.0))
+                    .child(
+                        div()
+                            .relative()
+                            .w(px(136.0))
+                            .h(px(76.0))
+                            .flex_none()
+                            .rounded(px(8.0))
+                            .overflow_hidden()
+                            .bg(theme.secondary)
+                            .child(
+                                Artwork::new(cover)
+                                    .size(px(136.0))
+                                    .wide(px(76.0))
+                                    .corner_radius(px(8.0)),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        div()
+                                            .size(px(38.0))
+                                            .rounded_full()
+                                            .bg(theme.sidebar.opacity(0.88))
+                                            .border_2()
+                                            .border_color(theme.primary)
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_color(gpui::white())
+                                            .font_weight(FontWeight::BOLD)
+                                            .child(secs.to_string()),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                Label::new(t!("player-up-next-in", seconds = secs))
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            )
+                            .child(
+                                Label::new(title)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate(),
+                            )
+                            .when_some(sub, |this, s| {
+                                return this.child(
+                                    Label::new(s)
                                         .text_size(theme.text(Text::Small))
-                                        .text_color(theme.muted_foreground),
-                                )
-                                .child(
-                                    Label::new(title)
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.muted_foreground)
                                         .truncate(),
-                                )
-                                .when_some(sub, |this, s| {
-                                    return this.child(
-                                        Label::new(s)
-                                            .text_size(theme.text(Text::Small))
-                                            .text_color(theme.muted_foreground)
-                                            .truncate(),
-                                    );
-                                }),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(8.0))
-                        .child(
-                            Button::new("player-up-next-play")
-                                .primary()
-                                .flex_1()
-                                .label(t!("player-play-now"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.up_next_remaining = None;
-                                    this.play_next(cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("player-up-next-cancel")
-                                .outline()
-                                .flex_1()
-                                .label(t!("player-cancel"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.up_next_remaining = None;
-                                    this.up_next_cancelled = true;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .into_any_element(),
-        );
+                                );
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.0))
+                    .child(
+                        Button::new("player-up-next-play")
+                            .primary()
+                            .flex_1()
+                            .label(t!("player-play-now"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.up_next_remaining = None;
+                                this.play_next(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("player-up-next-cancel")
+                            .outline()
+                            .flex_1()
+                            .label(t!("player-cancel"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.up_next_remaining = None;
+                                this.up_next_cancelled = true;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .into_any_element();
     }
 }
 
@@ -3062,6 +3151,105 @@ impl Render for PlayerView {
             || self.dragging_volume
             || self.popover != Popover::None
             || self.queue_open;
+
+        // Drive spring animations (each lands immediately when reduce_motion is enabled).
+        let controls_p = self
+            .controls_anim
+            .follow(f32::from(show_controls), Springs::RESPONSIVE, 0.005, window, cx)
+            .clamp(0.0, 1.0);
+        let pause_target = self.paused && !self.queue_open && self.popover == Popover::None;
+        let pause_p = self
+            .pause_anim
+            .follow(f32::from(pause_target), Springs::RESPONSIVE, 0.005, window, cx)
+            .clamp(0.0, 1.0);
+
+        let up_next_active = self.up_next_remaining.is_some() && self.queue.next_item().is_some();
+        if let (Some(rem), Some(next)) = (self.up_next_remaining, self.queue.next_item()) {
+            let secs = rem.ceil().clamp(1.0, UP_NEXT_COUNTDOWN_SECS) as u64;
+            self.last_up_next = Some((next.clone(), secs));
+        }
+        let up_next_p = self
+            .up_next_anim
+            .follow(f32::from(up_next_active), Springs::UNFOLD, 0.005, window, cx)
+            .clamp(0.0, 1.0);
+
+        let skip_active = !up_next_active
+            && self.settings.skip_intros == SkipMode::Ask
+            && self.active_skip_segment().is_some();
+        if skip_active && let Some(seg) = self.active_skip_segment() {
+            let total = (seg.end.as_secs_f64() - seg.start.as_secs_f64()).max(0.1);
+            let elapsed = (self.position - seg.start.as_secs_f64()).clamp(0.0, total);
+            let frac = (1.0 - elapsed / total).clamp(0.0, 1.0) as f32;
+            self.last_skip = (seg.kind, frac);
+        }
+        let skip_p = self
+            .skip_anim
+            .follow(f32::from(skip_active), Springs::UNFOLD, 0.005, window, cx)
+            .clamp(0.0, 1.0);
+
+        let queue_p = self
+            .queue_anim
+            .follow(f32::from(self.queue_open), Springs::RESPONSIVE, 0.005, window, cx)
+            .clamp(0.0, 1.0);
+
+        if self.popover != Popover::None {
+            self.last_popover = self.popover;
+        }
+        let popover_p = self
+            .popover_anim
+            .follow(
+                f32::from(self.popover != Popover::None),
+                Springs::RESPONSIVE,
+                0.005,
+                window,
+                cx,
+            )
+            .clamp(0.0, 1.0);
+
+        if let Some(undo) = &self.auto_skip_undo {
+            self.last_undo = Some(undo.clone());
+        }
+        let undo_p = self
+            .undo_anim
+            .follow(
+                f32::from(self.auto_skip_undo.is_some()),
+                Springs::UNFOLD,
+                0.005,
+                window,
+                cx,
+            )
+            .clamp(0.0, 1.0);
+
+        let vol_osd_p = self
+            .vol_osd_anim
+            .follow(
+                f32::from(self.volume_osd.is_some()),
+                Springs::RESPONSIVE,
+                0.005,
+                window,
+                cx,
+            )
+            .clamp(0.0, 1.0);
+
+        if let Some(osd) = &self.seek_osd {
+            self.last_seek_label = osd.label.clone();
+        }
+        let seek_osd_p = self
+            .seek_osd_anim
+            .follow(
+                f32::from(self.seek_osd.is_some()),
+                Springs::RESPONSIVE,
+                0.005,
+                window,
+                cx,
+            )
+            .clamp(0.0, 1.0);
+
+        let last_skip = self.last_skip;
+        let last_up_next = self.last_up_next.clone();
+        let last_popover = self.last_popover;
+        let last_undo = self.last_undo.clone();
+        let last_seek_label = self.last_seek_label.clone();
 
         return div()
             .id("player-root")
@@ -3179,44 +3367,103 @@ impl Render for PlayerView {
                         ),
                 );
             })
-            // Pause veil (shown under top bar & dock while paused)
-            .when(self.paused && !self.queue_open && self.popover == Popover::None, |this| {
+            // Pause veil (fades smoothly under top bar & dock while paused)
+            .when(pause_p > 0.01, |this| {
                 return this.when_some(current_item.as_ref(), |this, item| {
-                    return this.child(self.pause_veil(item, &theme, cx));
+                    return this.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .opacity(pause_p)
+                            .child(self.pause_veil(item, &theme, cx)),
+                    );
                 });
             })
-            // Controls (auto-hide after 3s idle; NO mini progress bar when hidden!)
-            .when(show_controls, |this| {
+            // Controls (auto-hide smoothly after 3s idle; NO mini progress bar when hidden!)
+            .when(controls_p > 0.01, |this| {
                 return this
                     .when_some(current_item.as_ref(), |this, item| {
-                        return this.child(self.top_bar(item, &theme, cx));
+                        return this.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .top(px(-18.0 * (1.0 - controls_p)))
+                                .opacity(controls_p)
+                                .child(self.top_bar(item, &theme, cx)),
+                        );
                     })
-                    .child(self.dock(&theme, cx));
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom(px(-22.0 * (1.0 - controls_p)))
+                            .when(controls_p < 0.995, |this| return this.opacity(controls_p))
+                            .child(self.dock(&theme, cx)),
+                    );
             })
             // Playback stats overlay
-            .when(self.show_stats && show_controls, |this| {
-                return this.child(self.stats_overlay(&theme));
+            .when(self.show_stats && controls_p > 0.01, |this| {
+                return this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .when(controls_p < 0.995, |this| return this.opacity(controls_p))
+                        .child(self.stats_overlay(&theme)),
+                );
             })
             // Popovers & queue drawer
-            .map(|this| {
-                return match self.popover {
-                    Popover::Tracks(tab) => this.child(self.tracks_popover(tab, &theme, cx)),
-                    Popover::Playback => this.child(self.playback_popover(&theme, cx)),
-                    Popover::None => this,
+            .when(popover_p > 0.01 && last_popover != Popover::None, |this| {
+                let inner = match last_popover {
+                    Popover::Tracks(tab) => self.tracks_popover(tab, &theme, cx),
+                    Popover::Playback => self.playback_popover(&theme, cx),
+                    Popover::None => div().into_any_element(),
                 };
+                return this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .mb(px(-18.0 * (1.0 - popover_p)))
+                        .when(popover_p < 0.995, |this| return this.opacity(popover_p))
+                        .child(inner),
+                );
             })
-            .when(self.queue_open, |this| {
-                return this.child(self.queue_panel(&theme, cx));
+            .when(queue_p > 0.01, |this| {
+                return this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .mr(px(-40.0 * (1.0 - queue_p)))
+                        .when(queue_p < 0.995, |this| return this.opacity(queue_p))
+                        .child(self.queue_panel(&theme, cx)),
+                );
             })
-            // Interrupts shown EVEN when controls are hidden:
-            .when_some(self.skip_pill(&theme, cx), |this, pill| {
-                return this.child(pill);
+            // Interrupts shown EVEN when controls are hidden (animated bottom -> up / up -> down):
+            .when(skip_p > 0.01, |this| {
+                return this.child(self.skip_pill(
+                    last_skip.0,
+                    last_skip.1,
+                    skip_p,
+                    controls_p,
+                    &theme,
+                    cx,
+                ));
             })
-            .when_some(self.up_next_card(&theme, cx), |this, card| {
-                return this.child(card);
+            .when(up_next_p > 0.01, |this| {
+                return this.when_some(last_up_next.as_ref(), |this, (next, secs)| {
+                    return this.child(self.up_next_card(
+                        next,
+                        *secs,
+                        up_next_p,
+                        controls_p,
+                        &theme,
+                        cx,
+                    ));
+                });
             })
             // Transient OSD pills (volume / seek) when controls are hidden
-            .when_some(self.volume_osd.as_ref(), |this, _| {
+            .when(vol_osd_p > 0.01, |this| {
                 let pct = if self.muted {
                     0.0
                 } else {
@@ -3225,7 +3472,8 @@ impl Render for PlayerView {
                 return this.child(
                     div()
                         .absolute()
-                        .top(px(36.0))
+                        .top(px(36.0 - 16.0 * (1.0 - vol_osd_p)))
+                        .when(vol_osd_p < 0.995, |this| return this.opacity(vol_osd_p))
                         .left_0()
                         .right_0()
                         .flex()
@@ -3235,7 +3483,12 @@ impl Render for PlayerView {
                                 .rounded_full()
                                 .px(px(20.0))
                                 .py(px(10.0))
-                                .bg(theme.sidebar.opacity(0.84))
+                                .bg(theme.sidebar.opacity(0.72))
+                                .when(ui::blurring(cx), |this| {
+                                    return this
+                                        .backdrop_blur(PLAYER_BLUR)
+                                        .backdrop_saturate(PLAYER_SATURATE);
+                                })
                                 .border_1()
                                 .border_color(gpui::white().opacity(0.14))
                                 .flex()
@@ -3269,11 +3522,12 @@ impl Render for PlayerView {
                         ),
                 );
             })
-            .when_some(self.seek_osd.as_ref(), |this, osd| {
+            .when(seek_osd_p > 0.01 && !last_seek_label.is_empty(), |this| {
                 return this.child(
                     div()
                         .absolute()
                         .right(px(84.0))
+                        .when(seek_osd_p < 0.995, |this| return this.opacity(seek_osd_p))
                         .top_0()
                         .bottom_0()
                         .flex()
@@ -3283,11 +3537,16 @@ impl Render for PlayerView {
                                 .rounded_full()
                                 .px(px(20.0))
                                 .py(px(10.0))
-                                .bg(theme.sidebar.opacity(0.84))
+                                .bg(theme.sidebar.opacity(0.72))
+                                .when(ui::blurring(cx), |this| {
+                                    return this
+                                        .backdrop_blur(PLAYER_BLUR)
+                                        .backdrop_saturate(PLAYER_SATURATE);
+                                })
                                 .border_1()
                                 .border_color(gpui::white().opacity(0.14))
                                 .child(
-                                    Label::new(osd.label.clone())
+                                    Label::new(last_seek_label)
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(gpui::white()),
                                 ),
@@ -3295,46 +3554,54 @@ impl Render for PlayerView {
                 );
             })
             // Automatic skip toast with Undo
-            .when_some(self.auto_skip_undo.clone(), |this, undo| {
-                let msg = match undo.kind {
-                    SegmentKind::Intro => t!("player-intro-skipped"),
-                    _ => t!("player-outro-skipped"),
-                };
-                return this.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .bottom(px(44.0))
-                        .flex()
-                        .justify_center()
-                        .child(
-                            div()
-                                .rounded(px(14.0))
-                                .pl(px(16.0))
-                                .pr(px(10.0))
-                                .py(px(8.0))
-                                .bg(theme.sidebar.opacity(0.88))
-                                .border_1()
-                                .border_color(gpui::white().opacity(0.14))
-                                .flex()
-                                .items_center()
-                                .gap(px(14.0))
-                                .child(Label::new(msg).text_color(gpui::white()))
-                                .child(
-                                    Button::new("player-undo-skip")
-                                        .ghost()
-                                        .small()
-                                        .tint(theme.primary)
-                                        .label(t!("player-undo"))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.seek_to(undo.restore_pos, cx);
-                                            this.auto_skip_undo = None;
-                                            cx.notify();
-                                        })),
-                                ),
-                        ),
-                );
+            .when(undo_p > 0.01, |this| {
+                return this.when_some(last_undo.clone(), |this, undo| {
+                    let msg = match undo.kind {
+                        SegmentKind::Intro => t!("player-intro-skipped"),
+                        _ => t!("player-outro-skipped"),
+                    };
+                    return this.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom(px(44.0 - 20.0 * (1.0 - undo_p)))
+                            .when(undo_p < 0.995, |this| return this.opacity(undo_p))
+                            .flex()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .rounded(px(14.0))
+                                    .pl(px(16.0))
+                                    .pr(px(10.0))
+                                    .py(px(8.0))
+                                    .bg(theme.sidebar.opacity(0.74))
+                                    .when(ui::blurring(cx), |this| {
+                                        return this
+                                            .backdrop_blur(PLAYER_BLUR)
+                                            .backdrop_saturate(PLAYER_SATURATE);
+                                    })
+                                    .border_1()
+                                    .border_color(gpui::white().opacity(0.14))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(14.0))
+                                    .child(Label::new(msg).text_color(gpui::white()))
+                                    .child(
+                                        Button::new("player-undo-skip")
+                                            .ghost()
+                                            .small()
+                                            .tint(theme.primary)
+                                            .label(t!("player-undo"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.seek_to(undo.restore_pos, cx);
+                                                this.auto_skip_undo = None;
+                                                cx.notify();
+                                            })),
+                                    ),
+                            ),
+                    );
+                });
             });
     }
 }
