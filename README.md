@@ -9,30 +9,17 @@ A native, Linux-only Jellyfin media client built with Rust and
 drawn by the GPU, built to feel like a desktop application and not a website in
 a wrapper.
 
-Jellium talks to a Jellyfin server over its REST API, stores sessions,
-preferences, housekeeping metadata, and search history in SQLite under the XDG
-data directory, writes sharded timestamped logs under the XDG state directory,
-and draws every surface itself. On [Hyprland](https://hyprland.org) it reads the
-compositor's own window opacity and compensates for it, so a window the
-compositor fades stays readable while the wallpaper behind it shows through,
-and it keeps that in step across compositor config reloads.
-
-> Jellium **v0.1.0** covers browsing, context-scoped and global search,
-> full-window `libmpv` video playback, multi-session accounts, desktop
-> integrations, and full settings (including Network configuration).
-
 ## Features
 
 - **Multi-session accounts:** sign in to one or more Jellyfin servers with
-  username and password (scheme optional), switch between saved sessions,
-  update or delete saved sessions, and persist the active session across
-  restarts
+  username and password, switch between saved sessions, update or delete
+  saved sessions, and persist the active session across restarts
 - **Library browsing:** Home (Continue Watching hero and carousels), Movies,
-  Shows, Favorites (instant unfavorite), Recents (played history), scoped
-  server Media libraries (Movies, Shows, Music videos, Playlists), individual
-  Playlist detail pages, and Movie/Series detail screens with infinite scroll
-  pagination and persistent sort, order, and filter preferences
-- **Search palette and global Search:** open a context-scoped command palette
+  Shows, Favorites, Recents (played history), scoped server Media libraries
+  (Movies, Shows, Music videos, Playlists), individual Playlist detail pages,
+  and Movie/Series detail screens with infinite scroll pagination and
+  persistent sort, order, and filter preferences
+- **Search palette and global Search:** open a context-scoped search palette
   from the top-bar pill, `/`, or `Ctrl+K` (strictly scoped to the active
   library, with per-context SQLite search history and a scope chip to widen to
   all libraries). Press `Tab` to animate closed and forward the query to the
@@ -62,21 +49,63 @@ and it keeps that in step across compositor config reloads.
 
 ## Roadmap (post-v0.1.0)
 
-- Music library browsing and audio playback
 - User profile editing and server administration tools for admin accounts
 - Material-style scale-up transition for top-level page navigation
 - Additional translations beyond English (`en-US`)
+- Refinements throught the app UI
+- Better support for smaller window size
 
 ## Screenshots
 
-> Screenshots will be added as the v0.1.0 release settles.
+<figure align="center">
+  <img src="assets/screenshots/v0.1.0/home.png" alt="Home view" width="720">
+  <figcaption><em>Home</em></figcaption>
+</figure>
 
-## Design
+<figure align="center">
+  <img src="assets/screenshots/v0.1.0/movies.png" alt="Movies library view" width="720">
+  <figcaption><em>Movies</em></figcaption>
+</figure>
 
-[`DESIGN.html`](./DESIGN.html) in the repository root is the visual source of
-truth: the screens, their geometry, colors and motion. Its implementer notes
-are advisory — the code and [`AGENTS.md`](./AGENTS.md) carry the project's own
-decisions.
+<figure align="center">
+  <img src="assets/screenshots/v0.1.0/music-videos.png" alt="Music videos library view" width="720">
+  <figcaption><em>Music videos</em></figcaption>
+</figure>
+
+<figure align="center">
+  <img src="assets/screenshots/v0.1.0/recents.png" alt="Recents view" width="720">
+  <figcaption><em>Recents</em></figcaption>
+</figure>
+
+<figure align="center">
+  <img src="assets/screenshots/v0.1.0/search-1.png" alt="Search view 1" width="720">
+  <figcaption><em>Search 1</em></figcaption>
+</figure>
+
+<figure align="center">
+  <img src="assets/screenshots/v0.1.0/search-2.png" alt="Search view 2" width="720">
+  <figcaption><em>Search 2</em></figcaption>
+</figure>
+
+<figure align="center">
+  <img src="assets/screenshots/v0.1.0/search-3.png" alt="Search view 3" width="720">
+  <figcaption><em>Search 3</em></figcaption>
+</figure>
+
+<figure align="center">
+  <img src="assets/screenshots/v0.1.0/search-palette.png" alt="Search palette" width="720">
+  <figcaption><em>Search palette</em></figcaption>
+</figure>
+
+<figure align="center">
+  <img src="assets/screenshots/v0.1.0/sessions.png" alt="Active sessions view" width="720">
+  <figcaption><em>Sessions</em></figcaption>
+</figure>
+
+<figure align="center">
+  <img src="assets/screenshots/v0.1.0/settings.png" alt="Settings view" width="720">
+  <figcaption><em>Settings</em></figcaption>
+</figure>
 
 ## Building
 
