@@ -133,6 +133,7 @@ pub struct SettingsView {
     needs_focus: bool,
     suppress_input_save: bool,
     section_anim_gen: u64,
+    cache_bytes: u64,
 }
 
 impl Focusable for SettingsView {
@@ -192,6 +193,7 @@ impl SettingsView {
             needs_focus: true,
             suppress_input_save: false,
             section_anim_gen: 0,
+            cache_bytes: storage::cache_total_bytes(),
         };
     }
 
@@ -219,6 +221,16 @@ impl SettingsView {
     }
 
     fn persist(&self, key: &'static str, value: String, cx: &mut Context<Self>) {
+        let is_network = matches!(
+            key,
+            "connection_timeout_secs"
+                | "retry_count"
+                | "allow_self_signed"
+                | "custom_ca_path"
+                | "cache_max_mb"
+                | "http_proxy_enabled"
+                | "http_proxy_url"
+        );
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -226,13 +238,60 @@ impl SettingsView {
                     return storage::set_setting(key, &value);
                 })
                 .await;
-            if let Err(err) = result {
-                let _ = this.update(cx, |_, cx| {
+            let _ = this.update(cx, |_, cx| {
+                if let Err(err) = result {
                     Toasts::with_detail(Kind::Failed, t!("settings-save-failed"), err.to_string(), cx);
-                });
-            }
+                } else if is_network {
+                    SystemState::notify_settings_changed(cx);
+                }
+            });
         })
         .detach();
+    }
+
+    fn clear_cache(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .spawn(async move {
+                    if let Ok(dir) = storage::http_cache_dir()
+                        && let Ok(entries) = std::fs::read_dir(&dir)
+                    {
+                        for entry in entries.flatten() {
+                            let path = entry.path();
+                            if path.is_file() {
+                                let _ = std::fs::remove_file(path);
+                            }
+                        }
+                    }
+                    let _ = storage::clear_cache_index();
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.cache_bytes = storage::cache_total_bytes();
+                Toasts::show(Kind::Success, t!("settings-cache-cleared"), cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn format_cache_bytes(bytes: u64) -> String {
+        const MIB: f64 = 1024.0 * 1024.0;
+        const KIB: f64 = 1024.0;
+        if bytes as f64 >= MIB {
+            return format!("{:.1} MiB", bytes as f64 / MIB);
+        }
+        if bytes as f64 >= KIB {
+            return format!("{:.1} KiB", bytes as f64 / KIB);
+        }
+        return format!("{bytes} B");
+    }
+
+    fn format_cache_limit(mb: u32) -> String {
+        if mb >= 1024 && mb.is_multiple_of(1024) {
+            return format!("{} GiB", mb / 1024);
+        }
+        return format!("{mb} MiB");
     }
 
     fn persist_bool(&self, key: &'static str, value: bool, cx: &mut Context<Self>) {
@@ -251,6 +310,9 @@ impl SettingsView {
             return;
         }
         self.section = section;
+        if section == Section::Network {
+            self.cache_bytes = storage::cache_total_bytes();
+        }
         self.section_anim_gen = self.section_anim_gen.wrapping_add(1);
         self.scrollbar
             .read(cx)
@@ -425,22 +487,6 @@ impl SettingsView {
                 Label::new(description)
                     .text_size(theme.text(Text::Small))
                     .text_color(theme.muted_foreground),
-            );
-    }
-
-    fn unwired_banner(theme: &ui::Theme) -> impl IntoElement {
-        return div()
-            .w_full()
-            .px(px(14.0))
-            .py(px(10.0))
-            .rounded(theme.radius)
-            .bg(theme.status_warning.opacity(0.10))
-            .border_1()
-            .border_color(theme.status_warning.opacity(0.45))
-            .child(
-                Label::new(t!("settings-unwired-note"))
-                    .text_size(theme.text(Text::Small))
-                    .text_color(theme.status_warning),
             );
     }
 
@@ -1352,6 +1398,9 @@ impl SettingsView {
     }
 
     fn network_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> AnyElement {
+        let used = Self::format_cache_bytes(self.cache_bytes);
+        let limit = Self::format_cache_limit(self.settings.cache_max_mb);
+        let cache_desc = format!("{used} / {limit}");
         return div()
             .flex()
             .flex_col()
@@ -1379,7 +1428,7 @@ impl SettingsView {
                                 router::navigate(Destination::Account, cx);
                             }),
                     ),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -1394,7 +1443,7 @@ impl SettingsView {
                     |s, v| s.connection_timeout_secs = v,
                     cx,
                 ),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -1409,7 +1458,7 @@ impl SettingsView {
                     |s, v| s.retry_count = v,
                     cx,
                 ),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -1422,25 +1471,43 @@ impl SettingsView {
                         this.persist_bool("allow_self_signed", this.settings.allow_self_signed, cx);
                         cx.notify();
                     })),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
                 t!("settings-ca-path"),
                 t!("settings-ca-path-desc"),
                 div().w(px(240.0)).child(self.custom_ca_path.clone()),
-                false,
+                true,
+                theme,
+            ))
+            .child(Self::setting_row(
+                t!("settings-cache-max"),
+                t!("settings-cache-max-desc"),
+                Self::u32_picker(
+                    "settings-cache-max",
+                    "cache_max_mb",
+                    self.settings.cache_max_mb,
+                    &[128, 256, 512, 1024, 2048, 4096],
+                    Self::format_cache_limit,
+                    |s, v| s.cache_max_mb = v,
+                    cx,
+                ),
+                true,
                 theme,
             ))
             .child(Self::setting_row(
                 t!("settings-cache"),
-                t!("settings-cache-desc", size = "—"),
+                t!("settings-cache-desc", size = cache_desc.as_str()),
                 Button::new("settings-clear-cache")
                     .outline()
                     .small()
-                    .disabled(true)
-                    .label(t!("settings-cache-clear")),
-                false,
+                    .disabled(self.cache_bytes == 0)
+                    .label(t!("settings-cache-clear"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.clear_cache(cx);
+                    })),
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -1453,14 +1520,14 @@ impl SettingsView {
                         this.persist_bool("http_proxy_enabled", this.settings.http_proxy_enabled, cx);
                         cx.notify();
                     })),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
                 t!("settings-proxy-url"),
                 t!("settings-proxy-url-desc"),
                 div().w(px(240.0)).child(self.http_proxy_url.clone()),
-                false,
+                true,
                 theme,
             ))
             .into_any_element();
@@ -1705,9 +1772,6 @@ impl Render for SettingsView {
                     .text_size(theme.text(Text::Title))
                     .font_weight(FontWeight::SEMIBOLD),
             )
-            .when(self.section == Section::Network, |this| {
-                return this.child(Self::unwired_banner(&theme));
-            })
             .child(
                 div()
                     .rounded(theme.radius)

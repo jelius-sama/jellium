@@ -5,6 +5,7 @@
 
 mod actions;
 mod assets;
+mod cache;
 mod config;
 mod discord;
 mod http;
@@ -87,15 +88,35 @@ fn bindings() -> Vec<KeyBinding> {
     ];
 }
 
+fn network_config(settings: &storage::Settings) -> jellyfin::NetworkConfig {
+    let proxy = if settings.http_proxy_enabled && !settings.http_proxy_url.trim().is_empty() {
+        Some(settings.http_proxy_url.trim().to_owned())
+    } else {
+        None
+    };
+    return jellyfin::NetworkConfig {
+        timeout_secs: settings.connection_timeout_secs,
+        retry_count: settings.retry_count,
+        allow_self_signed: settings.allow_self_signed,
+        custom_ca_path: settings.custom_ca_path.clone(),
+        http_proxy_url: proxy,
+    };
+}
+
 fn main() {
     let initial_settings = storage::load_settings();
     logging::init(initial_settings.log_level);
+    let initial_network = network_config(&initial_settings);
+    jellyfin::configure_network(initial_network.clone());
 
     application()
         .with_assets(assets::Assets)
         // The artwork the pages draw is fetched through this client, which gpui asks for
         // whenever a cover is laid out; without one every picture fails to load.
-        .with_http_client(Arc::new(http::Client::new()))
+        .with_http_client(Arc::new(http::Client::new(
+            &initial_network,
+            initial_settings.cache_max_mb,
+        )))
         .run(|cx: &mut App| {
             cx.bind_keys(bindings());
 
