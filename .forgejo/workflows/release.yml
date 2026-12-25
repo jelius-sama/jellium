@@ -68,14 +68,16 @@ jobs:
             binutils \
             binutils-aarch64-linux-gnu \
             binutils-powerpc64le-linux-gnu \
-            mpv-devel \
-            freetype-devel \
-            fontconfig-devel \
-            libxkbcommon-devel \
-            libxkbcommon-x11-devel \
-            libxcb-devel \
-            wayland-devel \
-            sqlite-devel \
+            glibc-devel.x86_64 \
+            libgcc.x86_64 \
+            mpv-devel.x86_64 \
+            freetype-devel.x86_64 \
+            fontconfig-devel.x86_64 \
+            libxkbcommon-devel.x86_64 \
+            libxkbcommon-x11-devel.x86_64 \
+            libxcb-devel.x86_64 \
+            wayland-devel.x86_64 \
+            sqlite-devel.x86_64 \
             glibc-devel.i686 \
             libgcc.i686 \
             mpv-devel.i686 \
@@ -86,6 +88,8 @@ jobs:
             libxcb-devel.i686 \
             wayland-devel.i686 \
             sqlite-devel.i686
+          test -e /usr/lib64/libxcb.so
+          test -e /usr/lib/libxcb.so
 
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -194,6 +198,7 @@ jobs:
           # linux/amd64 (native host build; uses .cargo/config.toml clang + mold)
           echo "=== Building linux/amd64 (x86_64-unknown-linux-gnu) ==="
           (
+            export PKG_CONFIG_LIBDIR="/usr/lib64/pkgconfig:/usr/share/pkgconfig"
             export LIBSQLITE3_SYS_USE_PKG_CONFIG=1
             cargo build --locked --release --target x86_64-unknown-linux-gnu
           )
