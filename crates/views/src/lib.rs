@@ -10,6 +10,7 @@ pub mod cards;
 pub mod chrome;
 pub mod dropdown;
 pub mod media_row;
+pub mod nav_keys;
 pub mod pick;
 pub mod playback;
 pub mod sidebar;

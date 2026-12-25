@@ -107,6 +107,12 @@ fn main() {
                 Err(err) => eprintln!("[fonts] the bundled Inter could not be loaded: {err}"),
             }
             Toasts::install(cx);
+            let nav_mode = match storage::load_settings().vim_navigation {
+                storage::VimNavigation::Default => views::nav_keys::NavMode::Default,
+                storage::VimNavigation::On => views::nav_keys::NavMode::Vim,
+                storage::VimNavigation::Off => views::nav_keys::NavMode::Off,
+            };
+            views::nav_keys::set(nav_mode, cx);
             router::init(Destination::Login, cx);
 
             cx.on_action(|_: &Quit, cx| {
