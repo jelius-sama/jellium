@@ -17,6 +17,7 @@ use views::sidebar::SIDEBAR_WIDTH;
 
 use crate::config::TARGET_OPACITY;
 use crate::hyprland;
+use crate::themes;
 use jellyfin::{JellyfinError, Session};
 use router::{Destination, DetailKind, Navigation, NavigationEvent};
 use ui::ActiveTheme as _;
@@ -872,6 +873,14 @@ impl RootView {
             SettingsEvent::Dropdown(dropdown) => {
                 this.dropdown = Some(dropdown.clone());
                 cx.subscribe(dropdown, Self::on_dropdown_event).detach();
+                cx.notify();
+            }
+            SettingsEvent::AppearanceChanged {
+                theme,
+                reduce_motion,
+            } => {
+                themes::apply_motion(*reduce_motion, cx);
+                themes::apply(*theme, cx);
                 cx.notify();
             }
         }

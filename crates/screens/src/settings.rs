@@ -40,6 +40,10 @@ type ChoiceOption = (&'static str, fn() -> SharedString);
 
 pub enum SettingsEvent {
     Dropdown(Entity<DropdownView>),
+    AppearanceChanged {
+        theme: ThemeChoice,
+        reduce_motion: bool,
+    },
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -303,6 +307,10 @@ impl SettingsView {
                         .update(cx, |f, cx| f.set_text(&defaults.http_proxy_url, cx));
                     this.suppress_input_save = false;
                     this.settings = defaults;
+                    cx.emit(SettingsEvent::AppearanceChanged {
+                        theme: this.settings.theme,
+                        reduce_motion: this.settings.reduce_motion,
+                    });
                     Toasts::show(Kind::Success, t!("settings-about-reset-done"), cx);
                     cx.notify();
                 }
@@ -668,10 +676,14 @@ impl SettingsView {
                     let _ = weak.update(cx, |this, cx| {
                         this.settings.theme = val;
                         this.persist("theme", val.as_str().to_owned(), cx);
+                        cx.emit(SettingsEvent::AppearanceChanged {
+                            theme: this.settings.theme,
+                            reduce_motion: this.settings.reduce_motion,
+                        });
                         cx.notify();
                     });
                 }),
-                false,
+                true,
                 theme,
             ))
             .child(Self::setting_row(
@@ -682,9 +694,13 @@ impl SettingsView {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.settings.reduce_motion = !this.settings.reduce_motion;
                         this.persist_bool("reduce_motion", this.settings.reduce_motion, cx);
+                        cx.emit(SettingsEvent::AppearanceChanged {
+                            theme: this.settings.theme,
+                            reduce_motion: this.settings.reduce_motion,
+                        });
                         cx.notify();
                     })),
-                false,
+                true,
                 theme,
             ))
             .into_any_element();
@@ -1523,9 +1539,13 @@ impl Render for SettingsView {
                                             .text_size(theme.text(Text::Title))
                                             .font_weight(FontWeight::SEMIBOLD),
                                     )
-                                    .when(self.section != Section::About, |this| {
-                                        return this.child(Self::unwired_banner(&theme));
-                                    })
+                                    .when(
+                                        self.section != Section::About
+                                            && self.section != Section::Appearance,
+                                        |this| {
+                                            return this.child(Self::unwired_banner(&theme));
+                                        },
+                                    )
                                     .child(
                                         div()
                                             .rounded(theme.radius)
