@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Bounds, Context, ElementId, Entity,
-    EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, IntoElement, Pixels, Point, Render,
-    ScrollHandle, SharedString, Window, div, ease_out_quint, point, prelude::*, px, svg,
+    EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, IntoElement, KeyDownEvent, Pixels,
+    Point, Render, ScrollHandle, SharedString, Window, div, ease_out_quint, point, prelude::*, px,
+    svg,
 };
 
 use i18n::t;
@@ -24,7 +25,8 @@ use storage::{
     SubtitleEdge, SubtitleMode, ThemeChoice, VimNavigation,
 };
 use ui::{
-    ActiveTheme as _, Button, Input, Label, Scrollbar, Scroller, Switch, TabBar, Text, Wash,
+    ActiveTheme as _, Button, Input, Label, PRESS_SCALE_CARD, Pressing as _, Scrollbar, Scroller,
+    Switch, TabBar, Text, Wash,
 };
 
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
@@ -43,6 +45,26 @@ const ENTRY_HEIGHT: f32 = 36.0;
 const ENTRY_ICON: f32 = 16.0;
 const SECTION_ENTER_SPAN: Duration = Duration::from_millis(220);
 const SECTION_ENTER_SCALE: f32 = 0.965;
+const NARROW_BREAKPOINT: f32 = 600.0;
+const MEDIUM_BREAKPOINT: f32 = 900.0;
+const INDEX_ICON_TILE: f32 = 34.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LayoutMode {
+    Narrow,
+    Medium,
+    Wide,
+}
+
+fn layout_mode(width: f32) -> LayoutMode {
+    if width < NARROW_BREAKPOINT {
+        return LayoutMode::Narrow;
+    }
+    if width < MEDIUM_BREAKPOINT {
+        return LayoutMode::Medium;
+    }
+    return LayoutMode::Wide;
+}
 
 type ChoiceOption = (&'static str, fn() -> SharedString);
 
@@ -119,11 +141,26 @@ impl Section {
             Self::About => t!("settings-sec-about"),
         };
     }
+
+    fn summary(self) -> SharedString {
+        return match self {
+            Self::Appearance => t!("settings-sec-appearance-summary"),
+            Self::Playback => t!("settings-sec-playback-summary"),
+            Self::AudioSubtitles => t!("settings-sec-audio-subtitles-summary"),
+            Self::Keyboard => t!("settings-sec-keyboard-summary"),
+            Self::Library => t!("settings-sec-library-summary"),
+            Self::Network => t!("settings-sec-network-summary"),
+            Self::System => t!("settings-sec-system-summary"),
+            Self::About => t!("settings-sec-about-summary"),
+        };
+    }
 }
 
 pub struct SettingsView {
     session: Session,
     section: Section,
+    narrow_detail: bool,
+    root_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     settings: Settings,
     audio_languages: Entity<Input>,
     subtitle_languages: Entity<Input>,
@@ -184,6 +221,8 @@ impl SettingsView {
         return Self {
             session,
             section: Section::default(),
+            narrow_detail: false,
+            root_bounds: Rc::new(Cell::new(None)),
             settings,
             audio_languages,
             subtitle_languages,
@@ -308,10 +347,11 @@ impl SettingsView {
     }
 
     fn select_section(&mut self, section: Section, cx: &mut Context<Self>) {
-        if self.section == section {
+        if self.section == section && self.narrow_detail {
             return;
         }
         self.section = section;
+        self.narrow_detail = true;
         if section == Section::Network {
             self.cache_bytes = storage::cache_total_bytes();
         }
@@ -321,6 +361,32 @@ impl SettingsView {
             .scroll()
             .set_offset(point(px(0.0), px(0.0)));
         cx.notify();
+    }
+
+    fn back_to_index(&mut self, cx: &mut Context<Self>) {
+        if !self.narrow_detail {
+            return;
+        }
+        self.narrow_detail = false;
+        self.section_anim_gen = self.section_anim_gen.wrapping_add(1);
+        self.scrollbar
+            .read(cx)
+            .scroll()
+            .set_offset(point(px(0.0), px(0.0)));
+        cx.notify();
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key == "escape" && self.narrow_detail {
+            let width = match self.root_bounds.get() {
+                Some(bounds) => f32::from(bounds.size.width),
+                None => MEDIUM_BREAKPOINT,
+            };
+            if layout_mode(width) == LayoutMode::Narrow {
+                self.back_to_index(cx);
+                cx.stop_propagation();
+            }
+        }
     }
 
     fn open_menu(&self, position: Point<Pixels>, rows: Vec<Row>, cx: &mut Context<Self>) {
@@ -452,7 +518,8 @@ impl SettingsView {
             .flex_wrap()
             .items_center()
             .justify_between()
-            .gap_4()
+            .gap_x(px(16.0))
+            .gap_y(px(10.0))
             .px(px(14.0))
             .py(px(14.0))
             .border_b_1()
@@ -460,7 +527,7 @@ impl SettingsView {
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(220.0))
+                    .min_w(px(170.0))
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -504,7 +571,7 @@ impl SettingsView {
             Button::new(id)
                 .outline()
                 .small()
-                .min_w(px(160.0))
+                .min_w(px(120.0))
                 .label(label)
                 .trailing("icons/chevron-down.svg")
                 .on_click(move |_, window, cx| {
@@ -512,6 +579,136 @@ impl SettingsView {
                     on_click(at, window, cx);
                 }),
         );
+    }
+
+    fn narrow_index(
+        &self,
+        theme: &ui::Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let last = Section::ALL.len().saturating_sub(1);
+        let rows: Vec<AnyElement> = Section::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(idx, section)| {
+                let row_id = ElementId::Name(SharedString::from(format!(
+                    "settings-index-{}",
+                    section.id()
+                )));
+                let row = div()
+                    .id(row_id.clone())
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(14.0))
+                    .px(px(14.0))
+                    .py(px(12.0))
+                    .cursor_pointer()
+                    .when(idx < last, |this| {
+                        return this
+                            .border_b_1()
+                            .border_color(theme.border.opacity(0.45));
+                    })
+                    .hover(|style| return style.bg(theme.secondary_hover.opacity(0.6)))
+                    .child(
+                        div()
+                            .w(px(INDEX_ICON_TILE))
+                            .h(px(INDEX_ICON_TILE))
+                            .flex_none()
+                            .rounded(px(8.0))
+                            .bg(theme.secondary)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                svg()
+                                    .path(icons::path(section.icon()))
+                                    .size(px(ENTRY_ICON))
+                                    .flex_none()
+                                    .text_color(theme.primary),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(Label::new(section.label()).font_weight(FontWeight::MEDIUM))
+                            .child(
+                                Label::new(section.summary())
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground)
+                                    .truncate(),
+                            ),
+                    )
+                    .child(
+                        svg()
+                            .path(icons::path("icons/chevron-right.svg"))
+                            .size(px(14.0))
+                            .flex_none()
+                            .text_color(theme.muted_foreground),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.select_section(section, cx);
+                    }));
+                return row
+                    .pressing(&row_id, PRESS_SCALE_CARD, window, cx)
+                    .into_any_element();
+            })
+            .collect();
+        return div()
+            .rounded(theme.radius)
+            .overflow_hidden()
+            .border_1()
+            .border_color(theme.border.opacity(0.6))
+            .bg(theme.sidebar.opacity(0.55))
+            .flex()
+            .flex_col()
+            .children(rows);
+    }
+
+    fn section_tabs(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        return div()
+            .id("settings-section-tabs")
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .pb(px(4.0))
+            .children(Section::ALL.into_iter().map(|section| {
+                let active = self.section == section;
+                return Button::new(SharedString::from(format!("tab-{}", section.id())))
+                    .ghost()
+                    .small()
+                    .flex_none()
+                    .rounded_full()
+                    .px(px(14.0))
+                    .fill(
+                        match active {
+                            true => theme.secondary_active,
+                            false => Hsla::transparent_black(),
+                        },
+                        theme.secondary_hover,
+                    )
+                    .border_1()
+                    .border_color(match active {
+                        true => theme.border,
+                        false => Hsla::transparent_black(),
+                    })
+                    .tint(match active {
+                        true => theme.foreground,
+                        false => theme.muted_foreground,
+                    })
+                    .label(section.label())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.select_section(section, cx);
+                    }));
+            }));
     }
 
     fn nav_list(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -543,7 +740,7 @@ impl SettingsView {
                     })
                     .leading(
                         svg()
-                            .path(section.icon())
+                            .path(icons::path(section.icon()))
                             .size(px(ENTRY_ICON))
                             .flex_none()
                             .text_color(match active {
@@ -1744,11 +1941,17 @@ impl Render for SettingsView {
             });
         }
         let theme = *cx.theme();
-        let narrow = f32::from(window.bounds().size.width) < NARROW_WIDTH;
-        let head = match narrow {
+        let window_width = f32::from(window.bounds().size.width);
+        let narrow_chrome = window_width < NARROW_WIDTH;
+        let head = match narrow_chrome {
             true => NARROW_HEAD,
             false => PANEL_PAD,
         };
+        let panel_width = match self.root_bounds.get() {
+            Some(bounds) if f32::from(bounds.size.width) > 0.0 => f32::from(bounds.size.width),
+            _ => window_width,
+        };
+        let mode = layout_mode(panel_width);
         let section_body = match self.section {
             Section::Appearance => self.appearance_section(&theme, cx),
             Section::Playback => self.playback_section(&theme, cx),
@@ -1759,34 +1962,13 @@ impl Render for SettingsView {
             Section::System => self.system_section(&theme, cx),
             Section::About => self.about_section(&theme, cx),
         };
-        let section_content = div()
-            .max_w(px(CONTENT_MAX_WIDTH))
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(
-                Label::new(self.section.label())
-                    .heading("settings-section-title", 2)
-                    .text_size(theme.text(Text::Title))
-                    .font_weight(FontWeight::SEMIBOLD),
-            )
-            .child(
-                div()
-                    .rounded(theme.radius)
-                    .overflow_hidden()
-                    .border_1()
-                    .border_color(theme.border.opacity(0.6))
-                    .child(section_body),
-            );
-        let animated_section = if cx.reduce_motion() {
-            section_content.into_any_element()
-        } else {
-            let anim_id = ElementId::Name(
-                format!("settings-section-enter-{}", self.section_anim_gen).into(),
-            );
-            section_content
+        let animate = |id: String, content: gpui::Div, cx: &App| -> AnyElement {
+            if cx.reduce_motion() {
+                return content.into_any_element();
+            }
+            return content
                 .with_animation(
-                    anim_id,
+                    ElementId::Name(id.into()),
                     Animation::new(SECTION_ENTER_SPAN).with_easing(ease_out_quint()),
                     |this, delta| {
                         let scale = SECTION_ENTER_SCALE + (1.0 - SECTION_ENTER_SCALE) * delta;
@@ -1797,35 +1979,186 @@ impl Render for SettingsView {
                             });
                     },
                 )
-                .into_any_element()
+                .into_any_element();
         };
-        let layout = div()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .gap(px(NAV_GAP))
-            .child(self.nav_list(&theme, cx))
-            .child(
+
+        let root_bounds = self.root_bounds.clone();
+        let content = match mode {
+            LayoutMode::Narrow => {
+                if self.narrow_detail {
+                    let body = animate(
+                        format!("settings-narrow-detail-{}", self.section_anim_gen),
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .children(Some(section_body)),
+                        cx,
+                    );
+                    div()
+                        .relative()
+                        .size_full()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(14.0))
+                        .px(px(PANEL_PAD))
+                        .pt(px(head))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .id("settings-back-to-index")
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .cursor_pointer()
+                                        .text_size(theme.text(Text::Label))
+                                        .text_color(theme.muted_foreground)
+                                        .hover(|style| return style.text_color(theme.foreground))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.back_to_index(cx);
+                                        }))
+                                        .child(
+                                            svg()
+                                                .path(icons::path("icons/chevron-left.svg"))
+                                                .size(px(14.0))
+                                                .flex_none()
+                                                .text_color(theme.muted_foreground),
+                                        )
+                                        .child(t!("settings-title")),
+                                )
+                                .child(
+                                    Label::new(self.section.label())
+                                        .heading("settings-title", 1)
+                                        .text_size(theme.text(Text::Display))
+                                        .font_weight(FontWeight::BOLD),
+                                ),
+                        )
+                        .child(
+                            div().flex_1().min_w_0().min_h_0().child(
+                                Scroller::new("settings-scroll", &self.scrollbar)
+                                    .size_full()
+                                    .pb(px(PANEL_PAD))
+                                    .child(body),
+                            ),
+                        )
+                        .into_any_element()
+                } else {
+                    let index = animate(
+                        format!("settings-narrow-index-{}", self.section_anim_gen),
+                        self.narrow_index(&theme, window, cx),
+                        cx,
+                    );
+                    div()
+                        .relative()
+                        .size_full()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(22.0))
+                        .px(px(PANEL_PAD))
+                        .pt(px(head))
+                        .child(
+                            Label::new(t!("settings-title"))
+                                .heading("settings-title", 1)
+                                .text_size(theme.text(Text::Display))
+                                .font_weight(FontWeight::BOLD),
+                        )
+                        .child(
+                            div().flex_1().min_w_0().min_h_0().child(
+                                Scroller::new("settings-scroll", &self.scrollbar)
+                                    .size_full()
+                                    .pb(px(PANEL_PAD))
+                                    .child(index),
+                            ),
+                        )
+                        .into_any_element()
+                }
+            }
+            LayoutMode::Medium => {
+                let card = animate(
+                    format!("settings-medium-section-{}", self.section_anim_gen),
+                    div()
+                        .w_full()
+                        .rounded(theme.radius)
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(theme.border.opacity(0.6))
+                        .child(section_body),
+                    cx,
+                );
                 div()
+                    .relative()
+                    .size_full()
                     .flex_1()
-                    .min_w_0()
                     .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(18.0))
+                    .px(px(PANEL_PAD))
+                    .pt(px(head))
                     .child(
-                        Scroller::new("settings-scroll", &self.scrollbar)
-                            .size_full()
-                            .pb(px(PANEL_PAD))
-                            .child(animated_section),
-                    ),
-            );
-        return div()
-            .id("settings-root")
-            .track_focus(&self.focus_handle)
-            .size_full()
-            .relative()
-            .flex()
-            .flex_col()
-            .child(self.wash(&theme))
-            .child(
+                        Label::new(t!("settings-title"))
+                            .heading("settings-title", 1)
+                            .text_size(theme.text(Text::Display))
+                            .font_weight(FontWeight::BOLD),
+                    )
+                    .child(self.section_tabs(&theme, cx))
+                    .child(
+                        div().flex_1().min_w_0().min_h_0().child(
+                            Scroller::new("settings-scroll", &self.scrollbar)
+                                .size_full()
+                                .pb(px(PANEL_PAD))
+                                .child(card),
+                        ),
+                    )
+                    .into_any_element()
+            }
+            LayoutMode::Wide => {
+                let section_content = div()
+                    .max_w(px(CONTENT_MAX_WIDTH))
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(
+                        Label::new(self.section.label())
+                            .heading("settings-section-title", 2)
+                            .text_size(theme.text(Text::Title))
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(
+                        div()
+                            .rounded(theme.radius)
+                            .overflow_hidden()
+                            .border_1()
+                            .border_color(theme.border.opacity(0.6))
+                            .child(section_body),
+                    );
+                let animated_section = animate(
+                    format!("settings-section-enter-{}", self.section_anim_gen),
+                    section_content,
+                    cx,
+                );
+                let layout = div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap(px(NAV_GAP))
+                    .child(self.nav_list(&theme, cx))
+                    .child(
+                        div().flex_1().min_w_0().min_h_0().child(
+                            Scroller::new("settings-scroll", &self.scrollbar)
+                                .size_full()
+                                .pb(px(PANEL_PAD))
+                                .child(animated_section),
+                        ),
+                    );
                 div()
                     .relative()
                     .size_full()
@@ -1842,7 +2175,45 @@ impl Render for SettingsView {
                             .text_size(theme.text(Text::Display))
                             .font_weight(FontWeight::BOLD),
                     )
-                    .child(layout),
+                    .child(layout)
+                    .into_any_element()
+            }
+        };
+        return div()
+            .id("settings-root")
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down))
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .child(self.wash(&theme))
+            .child(
+                div()
+                    .size_full()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .on_children_prepainted(move |bounds, _window, _cx| {
+                        root_bounds.set(bounds.into_iter().next());
+                    })
+                    .child(content),
             );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_mode_matches_responsive_breakpoints() {
+        assert_eq!(layout_mode(420.0), LayoutMode::Narrow);
+        assert_eq!(layout_mode(599.0), LayoutMode::Narrow);
+        assert_eq!(layout_mode(600.0), LayoutMode::Medium);
+        assert_eq!(layout_mode(899.0), LayoutMode::Medium);
+        assert_eq!(layout_mode(900.0), LayoutMode::Wide);
+        assert_eq!(layout_mode(1280.0), LayoutMode::Wide);
     }
 }

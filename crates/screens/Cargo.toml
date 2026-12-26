@@ -14,6 +14,7 @@ workspace = true
 ashpd.workspace = true
 gpui.workspace = true
 i18n.workspace = true
+icons.workspace = true
 image.workspace = true
 jellyfin.workspace = true
 mpv.workspace = true
