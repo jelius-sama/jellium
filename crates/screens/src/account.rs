@@ -163,6 +163,7 @@ struct AddUserDialogState {
     username: Entity<Input>,
     password: Entity<Input>,
     confirm: Entity<Input>,
+    submit_focus: FocusHandle,
     is_admin: bool,
     remote_access: bool,
     enable_all_folders: bool,
@@ -176,6 +177,7 @@ struct ResetPasswordDialogState {
     remove_password: bool,
     new_pw: Entity<Input>,
     confirm_pw: Entity<Input>,
+    submit_focus: FocusHandle,
     sign_out_all: bool,
     saving: bool,
     error: Option<SharedString>,
@@ -183,6 +185,7 @@ struct ResetPasswordDialogState {
 
 struct NewApiKeyDialogState {
     app_name: Entity<Input>,
+    submit_focus: FocusHandle,
     saving: bool,
     error: Option<SharedString>,
 }
@@ -247,6 +250,7 @@ struct EditDialogState {
     server: Entity<Input>,
     username: Entity<Input>,
     password: Entity<Input>,
+    save_focus: FocusHandle,
     open_on_launch: bool,
     testing: EditTestState,
     saving: bool,
@@ -257,6 +261,7 @@ struct MessageDialogState {
     stream: ActiveSession,
     header: Entity<Input>,
     body: Entity<Input>,
+    send_focus: FocusHandle,
     timeout_ms: u64,
     sending: bool,
     error: Option<SharedString>,
@@ -303,6 +308,8 @@ pub struct AccountView {
     users_search: Entity<Input>,
     selected_user_id: Option<String>,
     user_name_input: Entity<Input>,
+    user_save_focus: FocusHandle,
+    user_reset_focus: FocusHandle,
     user_draft: Option<UserPolicyUpdate>,
     user_saving: bool,
     activity_entries: Vec<ActivityEntry>,
@@ -315,10 +322,12 @@ pub struct AccountView {
     section_anim_gen: u64,
     narrow_detail: bool,
     username_input: Entity<Input>,
+    username_save_focus: FocusHandle,
     username_saving: bool,
     current_pw: Entity<Input>,
     new_pw: Entity<Input>,
     confirm_pw: Entity<Input>,
+    pw_submit_focus: FocusHandle,
     pw_busy: bool,
     pw_error: Option<SharedString>,
     dialog: Option<DialogState>,
@@ -342,11 +351,15 @@ impl AccountView {
         let scrollbar = cx.new(move |_| Scrollbar::new(ScrollHandle::new()).watching(me));
         let initial_username = session.username.clone();
         let username_input = cx.new(|cx| {
-            let mut input = Input::new("", cx);
+            let mut input = Input::new("", cx).compact();
             input.set_text(initial_username, cx);
             return input;
         });
-        let user_name_input = cx.new(|cx| return Input::new("", cx));
+        let user_name_input = cx.new(|cx| return Input::new("", cx).compact());
+        let username_save_focus = cx.focus_handle();
+        let pw_submit_focus = cx.focus_handle();
+        let user_save_focus = cx.focus_handle();
+        let user_reset_focus = cx.focus_handle();
         let current_pw = cx.new(|cx| return Input::new("", cx).masked());
         let new_pw = cx.new(|cx| return Input::new("", cx).masked());
         let confirm_pw = cx.new(|cx| return Input::new("", cx).masked());
@@ -391,6 +404,8 @@ impl AccountView {
             users_search,
             selected_user_id: None,
             user_name_input,
+            user_save_focus,
+            user_reset_focus,
             user_draft: None,
             user_saving: false,
             activity_entries: Vec::new(),
@@ -403,10 +418,12 @@ impl AccountView {
             section_anim_gen: 0,
             narrow_detail: false,
             username_input,
+            username_save_focus,
             username_saving: false,
             current_pw,
             new_pw,
             confirm_pw,
+            pw_submit_focus,
             pw_busy: false,
             pw_error: None,
             dialog: None,
@@ -436,11 +453,11 @@ impl AccountView {
                 let entity_for_render = entity.clone();
                 let entity_for_dismiss = entity.clone();
                 return DialogOverlay::new(
-                    move |_window, cx| {
+                    move |window, cx| {
                         let theme = *cx.theme();
                         return entity_for_render
                             .read(cx)
-                            .render_dialog(entity_for_render.clone(), &theme, cx);
+                            .render_dialog(entity_for_render.clone(), window, &theme, cx);
                     },
                     move |cx| {
                         entity_for_dismiss.update(cx, |this, cx| {
@@ -792,16 +809,66 @@ impl AccountView {
         .detach();
     }
 
+    fn cycle_focus_handles(
+        handles: &[FocusHandle],
+        reverse: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if handles.is_empty() {
+            return;
+        }
+        let current = handles.iter().position(|h| return h.is_focused(window));
+        let next = match (current, reverse) {
+            (Some(ix), false) => (ix + 1) % handles.len(),
+            (Some(ix), true) => (ix + handles.len() - 1) % handles.len(),
+            (None, false) => 0,
+            (None, true) => handles.len() - 1,
+        };
+        window.focus(&handles[next], cx);
+        window.refresh();
+    }
+
+    fn focusable_button(
+        id: impl Into<gpui::ElementId>,
+        handle: &FocusHandle,
+        window: &Window,
+        theme: &ui::Theme,
+        on_activate: impl Fn(&mut Window, &mut App) + 'static,
+        button: impl IntoElement,
+    ) -> impl IntoElement {
+        let focused = handle.is_focused(window);
+        return div()
+            .id(id)
+            .track_focus(handle)
+            .rounded_full()
+            .border_2()
+            .border_color(match focused {
+                true => theme.primary.opacity(0.85),
+                false => Hsla::transparent_black(),
+            })
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                let key = event.keystroke.key.as_str();
+                if key == "enter" || key == "space" {
+                    on_activate(window, cx);
+                    cx.stop_propagation();
+                }
+            })
+            .child(button);
+    }
+
     fn open_add_user_dialog(&mut self, cx: &mut Context<Self>) {
         let username = cx.new(|cx| return Input::new("", cx));
         let password = cx.new(|cx| return Input::new("", cx).masked());
         let confirm = cx.new(|cx| return Input::new("", cx).masked());
+        let submit_focus = cx.focus_handle();
         let enabled_folders = self.libraries.iter().map(|l| return l.id.clone()).collect();
         self.set_dialog(
             Some(DialogState::AddUser(AddUserDialogState {
                 username,
                 password,
                 confirm,
+                submit_focus,
                 is_admin: false,
                 remote_access: true,
                 enable_all_folders: false,
@@ -896,12 +963,14 @@ impl AccountView {
     fn open_reset_password_dialog(&mut self, user: AdminUser, cx: &mut Context<Self>) {
         let new_pw = cx.new(|cx| return Input::new("", cx).masked());
         let confirm_pw = cx.new(|cx| return Input::new("", cx).masked());
+        let submit_focus = cx.focus_handle();
         self.set_dialog(
             Some(DialogState::ResetPassword(ResetPasswordDialogState {
                 user,
                 remove_password: false,
                 new_pw,
                 confirm_pw,
+                submit_focus,
                 sign_out_all: true,
                 saving: false,
                 error: None,
@@ -1024,9 +1093,11 @@ impl AccountView {
 
     fn open_new_api_key_dialog(&mut self, cx: &mut Context<Self>) {
         let app_name = cx.new(|cx| return Input::new(t!("account-keys-app-placeholder"), cx));
+        let submit_focus = cx.focus_handle();
         self.set_dialog(
             Some(DialogState::NewApiKey(NewApiKeyDialogState {
                 app_name,
+                submit_focus,
                 saving: false,
                 error: None,
             })),
@@ -1318,11 +1389,13 @@ impl AccountView {
     fn open_message_dialog(&mut self, stream: ActiveSession, cx: &mut Context<Self>) {
         let header = cx.new(|cx| return Input::new(t!("account-message-header-placeholder"), cx));
         let body = cx.new(|cx| return Input::new(t!("account-message-body-placeholder"), cx));
+        let send_focus = cx.focus_handle();
         self.set_dialog(
             Some(DialogState::MessageStream(MessageDialogState {
                 stream,
                 header,
                 body,
+                send_focus,
                 timeout_ms: 10_000,
                 sending: false,
                 error: None,
@@ -1833,6 +1906,7 @@ impl AccountView {
         let password = cx.new(|cx| {
             return Input::new(t!("account-edit-password-placeholder"), cx).masked();
         });
+        let save_focus = cx.focus_handle();
         let open_on_launch = self.launch_session_id == Some(stored.id);
         self.set_dialog(
             Some(DialogState::EditAccount(EditDialogState {
@@ -1841,6 +1915,7 @@ impl AccountView {
                 server,
                 username,
                 password,
+                save_focus,
                 open_on_launch,
                 testing: EditTestState::Idle,
                 saving: false,
@@ -2543,7 +2618,12 @@ impl AccountView {
             .gap_4();
     }
 
-    fn profile_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn profile_section(
+        &self,
+        window: &Window,
+        theme: &ui::Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let has_avatar = self
             .profile
             .as_ref()
@@ -2597,38 +2677,73 @@ impl AccountView {
                     ),
             )
             .child(match is_admin {
-                true => div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .child(
-                        Label::new(t!("account-profile-username"))
-                            .text_size(theme.text(Text::Small))
-                            .text_color(theme.muted_foreground),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().flex_1().min_w_0().child(self.username_input.clone()))
-                            .child(
-                                Button::new("account-profile-username-save")
-                                    .outline()
-                                    .small()
-                                    .disabled(self.username_saving)
-                                    .label(t!("account-profile-username-save"))
-                                    .on_click(cx.listener(|this, _ev, _window, cx| {
-                                        this.save_own_username(cx);
-                                    })),
-                            ),
-                    )
-                    .child(
-                        Label::new(t!("account-profile-username-admin-note"))
-                            .text_size(theme.text(Text::Small))
-                            .text_color(theme.muted_foreground),
-                    )
-                    .into_any_element(),
+                true => {
+                    let username_order = vec![
+                        self.username_input.read(cx).focus_handle(cx),
+                        self.username_save_focus.clone(),
+                    ];
+                    let entity_save = cx.entity();
+                    div()
+                        .id("profile-username-form")
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
+                            match ev.keystroke.key.as_str() {
+                                "tab" => {
+                                    Self::cycle_focus_handles(
+                                        &username_order,
+                                        ev.keystroke.modifiers.shift,
+                                        window,
+                                        cx,
+                                    );
+                                    cx.stop_propagation();
+                                }
+                                "enter" => {
+                                    this.save_own_username(cx);
+                                    cx.stop_propagation();
+                                }
+                                _ => {}
+                            }
+                        }))
+                        .child(
+                            Label::new(t!("account-profile-username"))
+                                .text_size(theme.text(Text::Small))
+                                .text_color(theme.muted_foreground),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().flex_1().min_w_0().child(self.username_input.clone()))
+                                .child(Self::focusable_button(
+                                    "account-profile-username-save-focus",
+                                    &self.username_save_focus,
+                                    window,
+                                    theme,
+                                    move |_window, cx| {
+                                        entity_save.update(cx, |this, cx| {
+                                            this.save_own_username(cx);
+                                        });
+                                    },
+                                    Button::new("account-profile-username-save")
+                                        .outline()
+                                        .small()
+                                        .disabled(self.username_saving)
+                                        .label(t!("account-profile-username-save"))
+                                        .on_click(cx.listener(|this, _ev, _window, cx| {
+                                            this.save_own_username(cx);
+                                        })),
+                                )),
+                        )
+                        .child(
+                            Label::new(t!("account-profile-username-admin-note"))
+                                .text_size(theme.text(Text::Small))
+                                .text_color(theme.muted_foreground),
+                        )
+                        .into_any_element()
+                }
                 false => div()
                     .flex()
                     .flex_col()
@@ -2759,7 +2874,33 @@ impl AccountView {
                 .text_color(theme.muted_foreground),
             );
 
+        let pw_order = vec![
+            self.current_pw.read(cx).focus_handle(cx),
+            self.new_pw.read(cx).focus_handle(cx),
+            self.confirm_pw.read(cx).focus_handle(cx),
+            self.pw_submit_focus.clone(),
+        ];
+        let entity_pw_submit = cx.entity();
         let password_card = Self::card_shell(theme)
+            .id("account-password-form")
+            .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
+                match ev.keystroke.key.as_str() {
+                    "tab" => {
+                        Self::cycle_focus_handles(
+                            &pw_order,
+                            ev.keystroke.modifiers.shift,
+                            window,
+                            cx,
+                        );
+                        cx.stop_propagation();
+                    }
+                    "enter" => {
+                        this.submit_password(cx);
+                        cx.stop_propagation();
+                    }
+                    _ => {}
+                }
+            }))
             .child(
                 Label::new(t!("account-password-heading"))
                     .text_size(theme.text(Text::Heading))
@@ -2809,7 +2950,16 @@ impl AccountView {
                 );
             })
             .child(
-                div().flex().child(
+                div().flex().child(Self::focusable_button(
+                    "account-password-submit-focus",
+                    &self.pw_submit_focus,
+                    window,
+                    theme,
+                    move |_window, cx| {
+                        entity_pw_submit.update(cx, |this, cx| {
+                            this.submit_password(cx);
+                        });
+                    },
                     Button::new("account-password-submit")
                         .primary()
                         .small()
@@ -2818,7 +2968,7 @@ impl AccountView {
                         .on_click(cx.listener(|this, _event, _window, cx| {
                             this.submit_password(cx);
                         })),
-                ),
+                )),
             )
             .child(
                 Label::new(t!("account-password-note"))
@@ -4604,7 +4754,12 @@ impl AccountView {
             .child(Switch::new(id, checked).on_click(on_click));
     }
 
-    fn users_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn users_section(
+        &self,
+        window: &Window,
+        theme: &ui::Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let query = self.users_search.read(cx).text().trim().to_lowercase();
         let filtered: Vec<AdminUser> = self
             .users
@@ -4846,8 +5001,35 @@ impl AccountView {
                     );
                 }
                 let user_for_reset = user.clone();
+                let user_for_reset_key = user.clone();
                 let user_for_delete = user.clone();
+                let entity_user_save = cx.entity();
+                let entity_user_reset = cx.entity();
+                let user_order = vec![
+                    self.user_name_input.read(cx).focus_handle(cx),
+                    self.user_save_focus.clone(),
+                    self.user_reset_focus.clone(),
+                ];
                 Self::card_shell(theme)
+                    .id("account-user-editor-form")
+                    .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
+                        match ev.keystroke.key.as_str() {
+                            "tab" => {
+                                Self::cycle_focus_handles(
+                                    &user_order,
+                                    ev.keystroke.modifiers.shift,
+                                    window,
+                                    cx,
+                                );
+                                cx.stop_propagation();
+                            }
+                            "enter" if this.user_name_input.read(cx).focus_handle(cx).is_focused(window) => {
+                                this.save_selected_user(cx);
+                                cx.stop_propagation();
+                            }
+                            _ => {}
+                        }
+                    }))
                     .child(
                         div()
                             .flex()
@@ -4978,7 +5160,16 @@ impl AccountView {
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .child(
+                                    .child(Self::focusable_button(
+                                        "user-edit-save-focus",
+                                        &self.user_save_focus,
+                                        window,
+                                        theme,
+                                        move |_window, cx| {
+                                            entity_user_save.update(cx, |this, cx| {
+                                                this.save_selected_user(cx);
+                                            });
+                                        },
                                         Button::new("user-edit-save")
                                             .primary()
                                             .small()
@@ -4987,8 +5178,18 @@ impl AccountView {
                                             .on_click(cx.listener(|this, _ev, _window, cx| {
                                                 this.save_selected_user(cx);
                                             })),
-                                    )
-                                    .child(
+                                    ))
+                                    .child(Self::focusable_button(
+                                        "user-edit-reset-pw-focus",
+                                        &self.user_reset_focus,
+                                        window,
+                                        theme,
+                                        move |_window, cx| {
+                                            let target = user_for_reset_key.clone();
+                                            entity_user_reset.update(cx, |this, cx| {
+                                                this.open_reset_password_dialog(target, cx);
+                                            });
+                                        },
                                         Button::new("user-edit-reset-pw")
                                             .outline()
                                             .small()
@@ -4999,7 +5200,7 @@ impl AccountView {
                                                     cx,
                                                 );
                                             })),
-                                    ),
+                                    )),
                             )
                             .child(
                                 dialog::danger_outline_button(
@@ -5403,6 +5604,7 @@ impl AccountView {
     fn render_dialog(
         &self,
         entity: Entity<Self>,
+        window: &Window,
         theme: &ui::Theme,
         cx: &gpui::App,
     ) -> Option<AnyElement> {
@@ -5633,7 +5835,26 @@ impl AccountView {
                             }),
                     );
                 }
+                let entity_save_key = entity_save.clone();
+                let add_order = vec![
+                    state.username.read(cx).focus_handle(cx),
+                    state.password.read(cx).focus_handle(cx),
+                    state.confirm.read(cx).focus_handle(cx),
+                    state.submit_focus.clone(),
+                ];
                 let body = div()
+                    .id("add-user-form")
+                    .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                        if ev.keystroke.key == "tab" {
+                            Self::cycle_focus_handles(
+                                &add_order,
+                                ev.keystroke.modifiers.shift,
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }
+                    })
                     .flex()
                     .flex_col()
                     .gap_4()
@@ -5760,7 +5981,16 @@ impl AccountView {
                                         });
                                     }),
                             )
-                            .child(
+                            .child(Self::focusable_button(
+                                "add-user-submit-focus",
+                                &state.submit_focus,
+                                window,
+                                theme,
+                                move |_window, cx| {
+                                    entity_save_key.update(cx, |this, cx| {
+                                        this.submit_add_user(cx);
+                                    });
+                                },
                                 Button::new("add-user-submit")
                                     .primary()
                                     .small()
@@ -5771,7 +6001,7 @@ impl AccountView {
                                             this.submit_add_user(cx);
                                         });
                                     }),
-                            ),
+                            )),
                     );
                 return Some(
                     dialog::dialog_shell(
@@ -5797,7 +6027,28 @@ impl AccountView {
                 let entity_mode_rm = entity.clone();
                 let entity_signout = entity;
                 let name = state.user.name.clone();
+                let entity_save_key = entity_save.clone();
+                let reset_order = match state.remove_password {
+                    true => vec![state.submit_focus.clone()],
+                    false => vec![
+                        state.new_pw.read(cx).focus_handle(cx),
+                        state.confirm_pw.read(cx).focus_handle(cx),
+                        state.submit_focus.clone(),
+                    ],
+                };
                 let body = div()
+                    .id("reset-pw-form")
+                    .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                        if ev.keystroke.key == "tab" {
+                            Self::cycle_focus_handles(
+                                &reset_order,
+                                ev.keystroke.modifiers.shift,
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }
+                    })
                     .flex()
                     .flex_col()
                     .gap_4()
@@ -6011,7 +6262,16 @@ impl AccountView {
                                         });
                                     }),
                             )
-                            .child(
+                            .child(Self::focusable_button(
+                                "reset-pw-submit-focus",
+                                &state.submit_focus,
+                                window,
+                                theme,
+                                move |_window, cx| {
+                                    entity_save_key.update(cx, |this, cx| {
+                                        this.submit_reset_password(cx);
+                                    });
+                                },
                                 Button::new("reset-pw-submit")
                                     .primary()
                                     .small()
@@ -6022,7 +6282,7 @@ impl AccountView {
                                             this.submit_reset_password(cx);
                                         });
                                     }),
-                            ),
+                            )),
                     );
                 return Some(
                     dialog::dialog_shell(
@@ -6044,7 +6304,24 @@ impl AccountView {
                 let entity_dismiss = entity.clone();
                 let entity_cancel = entity.clone();
                 let entity_save = entity;
+                let entity_save_key = entity_save.clone();
+                let key_order = vec![
+                    state.app_name.read(cx).focus_handle(cx),
+                    state.submit_focus.clone(),
+                ];
                 let body = div()
+                    .id("new-key-form")
+                    .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                        if ev.keystroke.key == "tab" {
+                            Self::cycle_focus_handles(
+                                &key_order,
+                                ev.keystroke.modifiers.shift,
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }
+                    })
                     .flex()
                     .flex_col()
                     .gap_4()
@@ -6102,7 +6379,16 @@ impl AccountView {
                                         });
                                     }),
                             )
-                            .child(
+                            .child(Self::focusable_button(
+                                "new-key-submit-focus",
+                                &state.submit_focus,
+                                window,
+                                theme,
+                                move |_window, cx| {
+                                    entity_save_key.update(cx, |this, cx| {
+                                        this.submit_new_api_key(cx);
+                                    });
+                                },
                                 Button::new("new-key-submit")
                                     .primary()
                                     .small()
@@ -6113,7 +6399,7 @@ impl AccountView {
                                             this.submit_new_api_key(cx);
                                         });
                                     }),
-                            ),
+                            )),
                     );
                 return Some(
                     dialog::dialog_shell(
@@ -6271,7 +6557,25 @@ impl AccountView {
                         }),
                 );
 
+                let entity_send_key = entity_send.clone();
+                let msg_order = vec![
+                    state.header.read(cx).focus_handle(cx),
+                    state.body.read(cx).focus_handle(cx),
+                    state.send_focus.clone(),
+                ];
                 let body = div()
+                    .id("message-stream-form")
+                    .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                        if ev.keystroke.key == "tab" {
+                            Self::cycle_focus_handles(
+                                &msg_order,
+                                ev.keystroke.modifiers.shift,
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }
+                    })
                     .flex()
                     .flex_col()
                     .gap_4()
@@ -6361,7 +6665,16 @@ impl AccountView {
                                         });
                                     }),
                             )
-                            .child(
+                            .child(Self::focusable_button(
+                                "account-message-send-focus",
+                                &state.send_focus,
+                                window,
+                                theme,
+                                move |_window, cx| {
+                                    entity_send_key.update(cx, |this, cx| {
+                                        this.send_message_dialog(cx);
+                                    });
+                                },
                                 Button::new("account-message-send")
                                     .primary()
                                     .small()
@@ -6372,7 +6685,7 @@ impl AccountView {
                                             this.send_message_dialog(cx);
                                         });
                                     }),
-                            ),
+                            )),
                     );
 
                 return Some(
@@ -6411,7 +6724,27 @@ impl AccountView {
                         theme.danger,
                     )),
                 };
+                let entity_save_key = entity_save.clone();
+                let edit_order = vec![
+                    state.label.read(cx).focus_handle(cx),
+                    state.server.read(cx).focus_handle(cx),
+                    state.username.read(cx).focus_handle(cx),
+                    state.password.read(cx).focus_handle(cx),
+                    state.save_focus.clone(),
+                ];
                 let body = div()
+                    .id("edit-account-form")
+                    .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                        if ev.keystroke.key == "tab" {
+                            Self::cycle_focus_handles(
+                                &edit_order,
+                                ev.keystroke.modifiers.shift,
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }
+                    })
                     .flex()
                     .flex_col()
                     .gap_4()
@@ -6572,7 +6905,16 @@ impl AccountView {
                                                 });
                                             }),
                                     )
-                                    .child(
+                                    .child(Self::focusable_button(
+                                        "account-edit-save-focus",
+                                        &state.save_focus,
+                                        window,
+                                        theme,
+                                        move |_window, cx| {
+                                            entity_save_key.update(cx, |this, cx| {
+                                                this.save_edit_dialog(cx);
+                                            });
+                                        },
                                         Button::new("account-edit-save")
                                             .primary()
                                             .small()
@@ -6583,7 +6925,7 @@ impl AccountView {
                                                     this.save_edit_dialog(cx);
                                                 });
                                             }),
-                                    ),
+                                    )),
                             ),
                     );
 
@@ -6621,10 +6963,10 @@ impl Render for AccountView {
             self.section = Section::Profile;
         }
         let section_body = match self.section {
-            Section::Profile => self.profile_section(&theme, cx).into_any_element(),
+            Section::Profile => self.profile_section(window, &theme, cx).into_any_element(),
             Section::Sessions => self.sessions_section(&theme, cx).into_any_element(),
             Section::Dashboard => self.dashboard_section(&theme, cx).into_any_element(),
-            Section::Users => self.users_section(&theme, cx).into_any_element(),
+            Section::Users => self.users_section(window, &theme, cx).into_any_element(),
             Section::LibrariesTasks => self.libraries_tasks_section(&theme, cx).into_any_element(),
             Section::Activity => self.activity_section(&theme, cx).into_any_element(),
             Section::ApiKeys => self.api_keys_section(&theme, cx).into_any_element(),
