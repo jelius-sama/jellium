@@ -3,6 +3,7 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
@@ -23,8 +24,10 @@ use crate::playback::{self, PlayRequest};
 /// Artwork dimensions for Continue watching (16:9) and Recently added (2:3) cards.
 pub const WIDE_WIDTH: f32 = 272.0;
 pub const WIDE_HEIGHT: f32 = 153.0;
+pub const WIDE_MIN_WIDTH: f32 = 230.0;
 pub const POSTER_WIDTH: f32 = 150.0;
 pub const POSTER_HEIGHT: f32 = 225.0;
+pub const POSTER_MIN_WIDTH: f32 = 140.0;
 pub const ART_RADIUS: f32 = 8.0;
 pub const PROGRESS_HEIGHT: f32 = 4.0;
 /// Inner padding and border reserved inside `CardView` so the focus ring never clips against
@@ -37,6 +40,40 @@ const FAVORITE_BUTTON_SIZE: f32 = 28.0;
 const FAVORITE_BUTTON_INSET: f32 = 8.0;
 const WIDE_EDGE: u32 = 640;
 const POSTER_EDGE: u32 = 320;
+
+/// Computed responsive grid geometry for a row of `CardView` items.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GridLayout {
+    pub cols: usize,
+    pub card_width: f32,
+    pub card_height: f32,
+    pub outer_width: f32,
+    pub col_gap: f32,
+}
+
+/// Computes how many cards fit in `available_width` and scales their size so each row fills
+/// the available width without leaving large trailing gaps.
+pub fn grid_layout(available_width: f32, wide: bool, grid_gap: f32) -> GridLayout {
+    let (base_width, base_height, min_width) = match wide {
+        true => (WIDE_WIDTH, WIDE_HEIGHT, WIDE_MIN_WIDTH),
+        false => (POSTER_WIDTH, POSTER_HEIGHT, POSTER_MIN_WIDTH),
+    };
+    let col_gap = (grid_gap - CARD_FOCUS_INSET * 2.0).max(4.0);
+    let available = available_width.max(0.0);
+    let min_outer = min_width + CARD_FOCUS_INSET * 2.0;
+    let cols = (((available + col_gap) / (min_outer + col_gap)).floor() as usize).max(1);
+    let total_gaps = (cols.saturating_sub(1) as f32) * col_gap;
+    let outer_width = ((available - total_gaps) / cols as f32).floor().max(1.0);
+    let card_width = (outer_width - CARD_FOCUS_INSET * 2.0).max(1.0);
+    let card_height = (card_width * (base_height / base_width)).round().max(1.0);
+    return GridLayout {
+        cols,
+        card_width,
+        card_height,
+        outer_width,
+        col_gap,
+    };
+}
 
 /// Events emitted from a card to the screen that owns it.
 pub enum CardEvent {
@@ -64,6 +101,7 @@ pub struct CardView {
     to: Destination,
     focused: bool,
     favorite_button: bool,
+    shared_width: Option<Rc<Cell<f32>>>,
 }
 
 impl CardView {
@@ -75,7 +113,14 @@ impl CardView {
             to,
             focused: false,
             favorite_button: false,
+            shared_width: None,
         };
+    }
+
+    /// Shares a responsive artwork width managed by a parent grid layout.
+    pub fn with_shared_width(mut self, width: Rc<Cell<f32>>) -> Self {
+        self.shared_width = Some(width);
+        return self;
     }
 
     /// Shows a small button in the top-right corner of the artwork to toggle favorite state.
@@ -114,6 +159,9 @@ impl CardView {
     }
 
     fn width(&self) -> f32 {
+        if let Some(shared) = &self.shared_width {
+            return shared.get().max(1.0);
+        }
         return match self.wide {
             true => WIDE_WIDTH,
             false => POSTER_WIDTH,
@@ -121,10 +169,16 @@ impl CardView {
     }
 
     fn height(&self) -> f32 {
-        return match self.wide {
-            true => WIDE_HEIGHT,
-            false => POSTER_HEIGHT,
+        let (base_w, base_h) = match self.wide {
+            true => (WIDE_WIDTH, WIDE_HEIGHT),
+            false => (POSTER_WIDTH, POSTER_HEIGHT),
         };
+        if let Some(shared) = &self.shared_width {
+            return (shared.get().max(1.0) * (base_h / base_w))
+                .round()
+                .max(1.0);
+        }
+        return base_h;
     }
 
     fn caption(&self) -> String {
@@ -425,4 +479,68 @@ pub fn playlist_rows(
         Row::rule(),
         Row::act(t!("action-delete-playlist"), Some("icons/trash-2.svg"), on_delete),
     ];
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grid_layout_fills_narrow_and_wide_rows_without_overflow() {
+        let widths = [32.0, 200.0, 400.0, 500.0, 540.0, 760.0, 1036.0, 1212.0, 1636.0];
+        for wide in [true, false] {
+            for available in widths {
+                let layout = grid_layout(available, wide, 16.0);
+                let total = (layout.cols as f32) * layout.outer_width
+                    + ((layout.cols - 1) as f32) * layout.col_gap;
+                assert!(layout.cols >= 1);
+                assert!(layout.card_width >= 1.0);
+                assert!(layout.card_height >= 1.0);
+                if available >= 20.0 {
+                    assert!(
+                        total <= available,
+                        "wide={wide} available={available} total={total} cols={}",
+                        layout.cols
+                    );
+                }
+                if layout.cols >= 2 {
+                    let remainder = available - total;
+                    assert!(
+                        remainder < layout.cols as f32,
+                        "wide={wide} available={available} remainder={remainder}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn grid_layout_avoids_large_gaps_on_half_screen_and_desktop() {
+        // Half-screen narrow window (~540px inner width) fits 2 wide cards instead of 1.
+        let half = grid_layout(540.0, true, 16.0);
+        assert_eq!(half.cols, 2);
+        assert_eq!(half.card_width, 256.0);
+        assert_eq!(half.card_height, 144.0);
+
+        // Full window with sidebar open (~1036px inner width) fits 4 wide cards instead of 3.
+        let desktop = grid_layout(1036.0, true, 16.0);
+        assert_eq!(desktop.cols, 4);
+        assert_eq!(desktop.card_width, 244.0);
+        assert_eq!(desktop.card_height, 137.0);
+
+        // Poster grids scale cleanly from narrow to desktop widths.
+        assert_eq!(grid_layout(32.0, false, 16.0).cols, 1);
+        assert_eq!(grid_layout(332.0, false, 16.0).cols, 2);
+        assert_eq!(grid_layout(536.0, false, 16.0).cols, 3);
+        assert_eq!(grid_layout(1212.0, false, 16.0).cols, 7);
+    }
+
+    #[test]
+    fn grid_layout_handles_zero_width() {
+        let layout = grid_layout(0.0, true, 16.0);
+        assert_eq!(layout.cols, 1);
+        assert_eq!(layout.outer_width, 1.0);
+        assert_eq!(layout.card_width, 1.0);
+        assert_eq!(layout.card_height, 1.0);
+    }
 }

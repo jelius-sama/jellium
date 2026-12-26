@@ -25,10 +25,7 @@ use ui::{
     ActiveTheme as _, Button, CoverPalette, Label, Scrollbar, Scroller, Skeleton, TabBar, Text,
 };
 
-use views::cards::{
-    self, Act, CARD_FOCUS_INSET, CardEvent, CardView, POSTER_HEIGHT, POSTER_WIDTH, WIDE_HEIGHT,
-    WIDE_WIDTH,
-};
+use views::cards::{self, Act, CARD_FOCUS_INSET, CardEvent, CardView, GridLayout};
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
 use views::nav_keys::{self, NavDirection};
 use views::dropdown::{DropdownView, Row};
@@ -66,13 +63,6 @@ pub enum LibraryKind {
 impl LibraryKind {
     fn wide(self) -> bool {
         return matches!(self, LibraryKind::MusicVideos | LibraryKind::Playlists);
-    }
-
-    fn card_size(self) -> (f32, f32) {
-        return match self.wide() {
-            true => (WIDE_WIDTH, WIDE_HEIGHT),
-            false => (POSTER_WIDTH, POSTER_HEIGHT),
-        };
     }
 
     fn root_id(self) -> &'static str {
@@ -550,7 +540,8 @@ pub struct LibraryView {
     scrollbar: Entity<Scrollbar>,
     scroller_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     row_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
-    last_cols: Cell<usize>,
+    card_width: Rc<Cell<f32>>,
+    last_layout: Cell<GridLayout>,
     focus_handle: FocusHandle,
     needs_focus: bool,
     focused: Option<usize>,
@@ -594,6 +585,8 @@ impl LibraryView {
         let scrollbar = cx.new(move |_| Scrollbar::new(ScrollHandle::new()).watching(me));
         let prefs = storage::load_settings();
         let (sort, order, filter) = load_prefs(kind, &prefs);
+        let initial_layout = cards::grid_layout(0.0, kind.wide(), GRID_GAP);
+        let card_width = Rc::new(Cell::new(initial_layout.card_width));
         let mut this = Self {
             kind,
             scope,
@@ -614,7 +607,8 @@ impl LibraryView {
             scrollbar,
             scroller_bounds: Rc::new(Cell::new(None)),
             row_bounds: Rc::new(RefCell::new(Vec::new())),
-            last_cols: Cell::new(1),
+            card_width,
+            last_layout: Cell::new(initial_layout),
             focus_handle: cx.focus_handle(),
             needs_focus: true,
             focused: None,
@@ -683,10 +677,11 @@ impl LibraryView {
                 this.has_more = count >= PAGE_SIZE && count < page.total;
                 let kind = this.kind;
                 let session = &this.session;
+                let card_width = this.card_width.clone();
                 this.cards = page
                     .items
                     .iter()
-                    .map(|item| return Self::open_card(kind, session, item, cx))
+                    .map(|item| return Self::open_card(kind, session, item, &card_width, cx))
                     .collect();
                 this.items = page.items;
                 this.load = Load::Ready;
@@ -761,8 +756,10 @@ impl LibraryView {
                 }
                 let kind = this.kind;
                 let session = &this.session;
+                let card_width = this.card_width.clone();
                 for item in &added {
-                    this.cards.push(Self::open_card(kind, session, item, cx));
+                    this.cards
+                        .push(Self::open_card(kind, session, item, &card_width, cx));
                 }
                 this.items.extend(added);
                 this.total = this.total.max(this.items.len());
@@ -777,6 +774,7 @@ impl LibraryView {
         kind: LibraryKind,
         session: &Session,
         item: &Item,
+        card_width: &Rc<Cell<f32>>,
         cx: &mut Context<Self>,
     ) -> Entity<CardView> {
         let to = match item.kind {
@@ -795,8 +793,9 @@ impl LibraryView {
             },
         };
         let wide = kind.wide();
+        let width = card_width.clone();
         let card = cx.new(|cx| {
-            let card = cards::card(session, item, wide, to, cx);
+            let card = cards::card(session, item, wide, to, cx).with_shared_width(width);
             return match kind.show_favorite_button() {
                 true => card.with_favorite_button(),
                 false => card,
@@ -1143,7 +1142,7 @@ impl LibraryView {
     }
 
     fn scroll_focused_into_view(&self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let cols = self.last_cols.get().max(1);
+        let cols = self.last_layout.get().cols.max(1);
         let row_idx = idx / cols;
         let Some(row_rect) = self.row_bounds.borrow().get(row_idx).copied() else {
             return;
@@ -1179,14 +1178,13 @@ impl LibraryView {
     }
 
     fn focused_anchor(&self, idx: usize) -> Point<Pixels> {
-        let cols = self.last_cols.get().max(1);
+        let layout = self.last_layout.get();
+        let cols = layout.cols.max(1);
         let row_idx = idx / cols;
         let col_idx = idx % cols;
-        let (card_w, _) = self.kind.card_size();
-        let outer_w = card_w + CARD_FOCUS_INSET * 2.0;
-        let col_gap = (GRID_GAP - CARD_FOCUS_INSET * 2.0).max(4.0);
         if let Some(row_rect) = self.row_bounds.borrow().get(row_idx).copied() {
-            let x = row_rect.origin.x + px(col_idx as f32 * (outer_w + col_gap) + 16.0);
+            let x = row_rect.origin.x
+                + px(col_idx as f32 * (layout.outer_width + layout.col_gap) + 16.0);
             let y = row_rect.origin.y + px(16.0);
             return point(x, y);
         }
@@ -1220,7 +1218,7 @@ impl LibraryView {
         }
 
         let len = self.cards.len();
-        let cols = self.last_cols.get().max(1);
+        let cols = self.last_layout.get().cols.max(1);
         if let Some(dir) = nav_keys::direction(key, cx) {
             let next = match dir {
                 NavDirection::Left => match self.focused {
@@ -1693,42 +1691,46 @@ impl LibraryView {
             );
     }
 
-    fn skeleton_grid(&self, cols: usize) -> impl IntoElement {
-        let col_gap = (GRID_GAP - CARD_FOCUS_INSET * 2.0).max(4.0);
-        let (card_w, card_h) = self.kind.card_size();
+    fn skeleton_grid(&self, layout: GridLayout) -> impl IntoElement {
         return div()
             .flex()
             .flex_col()
             .gap(px(GRID_GAP))
             .children((0..2).map(move |_| {
-                return div().flex().gap(px(col_gap)).children((0..cols).map(|_| {
-                    return div()
-                        .p(px(CARD_FOCUS_INSET))
-                        .flex_none()
-                        .child(
-                            Skeleton::new()
-                                .w(px(card_w))
-                                .h(px(card_h))
-                                .rounded(px(8.0)),
-                        );
-                }));
+                return div()
+                    .flex()
+                    .gap(px(layout.col_gap))
+                    .px(px(ROW_PAD))
+                    .children((0..layout.cols).map(|_| {
+                        return div()
+                            .p(px(CARD_FOCUS_INSET))
+                            .flex_none()
+                            .child(
+                                Skeleton::new()
+                                    .w(px(layout.card_width))
+                                    .h(px(layout.card_height))
+                                    .rounded(px(8.0)),
+                            );
+                    }));
             }));
     }
 
-    fn loading_more_row(&self, cols: usize) -> impl IntoElement {
-        let col_gap = (GRID_GAP - CARD_FOCUS_INSET * 2.0).max(4.0);
-        let (card_w, card_h) = self.kind.card_size();
-        return div().flex().gap(px(col_gap)).children((0..cols).map(|_| {
-            return div()
-                .p(px(CARD_FOCUS_INSET))
-                .flex_none()
-                .child(
-                    Skeleton::new()
-                        .w(px(card_w))
-                        .h(px(card_h))
-                        .rounded(px(8.0)),
-                );
-        }));
+    fn loading_more_row(&self, layout: GridLayout) -> impl IntoElement {
+        return div()
+            .flex()
+            .gap(px(layout.col_gap))
+            .px(px(ROW_PAD))
+            .children((0..layout.cols).map(|_| {
+                return div()
+                    .p(px(CARD_FOCUS_INSET))
+                    .flex_none()
+                    .child(
+                        Skeleton::new()
+                            .w(px(layout.card_width))
+                            .h(px(layout.card_height))
+                            .rounded(px(8.0)),
+                    );
+            }));
     }
 
     fn failed(&self, err: &str, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1760,7 +1762,7 @@ impl LibraryView {
         return self.kind.empty_label(self.filter);
     }
 
-    fn grid(&self, cols: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn grid(&self, layout: GridLayout, cx: &mut Context<Self>) -> AnyElement {
         if self.cards.is_empty() {
             return div()
                 .flex()
@@ -1770,15 +1772,14 @@ impl LibraryView {
                 .child(Label::new(self.empty_label()).vacant())
                 .into_any_element();
         }
-        let col_gap = (GRID_GAP - CARD_FOCUS_INSET * 2.0).max(4.0);
         let row_bounds = self.row_bounds.clone();
         let rows: Vec<AnyElement> = self
             .cards
-            .chunks(cols)
+            .chunks(layout.cols)
             .map(|chunk| {
                 return div()
                     .flex()
-                    .gap(px(col_gap))
+                    .gap(px(layout.col_gap))
                     .px(px(ROW_PAD))
                     .children(
                         chunk
@@ -1800,7 +1801,7 @@ impl LibraryView {
                 .children(rows),
         );
         if self.loading_more {
-            column = column.child(self.loading_more_row(cols));
+            column = column.child(self.loading_more_row(layout));
         } else if self.load_more_failed {
             column = column.child(
                 div()
@@ -1819,15 +1820,6 @@ impl LibraryView {
         }
         return column.into_any_element();
     }
-}
-
-/// Computes how many cards of width `card_width` fit inside `panel_width` (excluding padding).
-fn grid_columns(panel_width: f32, card_width: f32) -> usize {
-    let available = (panel_width - PANEL_PAD * 2.0).max(0.0);
-    let outer_w = card_width + CARD_FOCUS_INSET * 2.0;
-    let col_gap = (GRID_GAP - CARD_FOCUS_INSET * 2.0).max(4.0);
-    let fit = ((available + col_gap) / (outer_w + col_gap)).floor();
-    return (fit as usize).max(1);
 }
 
 /// Returns true when the scroll offset is close enough to the bottom to fetch the next page.
@@ -1858,9 +1850,10 @@ impl Render for LibraryView {
             Some(bounds) if f32::from(bounds.size.width) > 0.0 => f32::from(bounds.size.width),
             _ => window_width,
         };
-        let (card_w, _) = self.kind.card_size();
-        let cols = grid_columns(panel_width, card_w);
-        self.last_cols.set(cols);
+        let available_width = (panel_width - PANEL_PAD * 2.0 - ROW_PAD * 2.0).max(0.0);
+        let layout = cards::grid_layout(available_width, self.kind.wide(), GRID_GAP);
+        self.card_width.set(layout.card_width);
+        self.last_layout.set(layout);
 
         // Trigger infinite scroll once the current page has been laid out and measured.
         if matches!(self.load, Load::Ready)
@@ -1879,9 +1872,9 @@ impl Render for LibraryView {
         }
 
         let body = match &self.load {
-            Load::Loading => self.skeleton_grid(cols).into_any_element(),
+            Load::Loading => self.skeleton_grid(layout).into_any_element(),
             Load::Failed(err) => self.failed(err, cx).into_any_element(),
-            Load::Ready => self.grid(cols, cx),
+            Load::Ready => self.grid(layout, cx),
         };
         let scroller_bounds = self.scroller_bounds.clone();
         if matches!(self.load, Load::Ready) {
@@ -1935,16 +1928,6 @@ impl Render for LibraryView {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn grid_columns_scales_with_panel_width() {
-        assert_eq!(grid_columns(100.0, POSTER_WIDTH), 1);
-        assert_eq!(grid_columns(400.0, POSTER_WIDTH), 2);
-        // 7 posters fit around 1200px+ wide (minus 64px panel padding).
-        assert_eq!(grid_columns(1280.0, POSTER_WIDTH), 7);
-        // Fewer 16:9 wide cards fit per row than posters.
-        assert_eq!(grid_columns(1280.0, WIDE_WIDTH), 4);
-    }
 
     #[test]
     fn should_load_more_triggers_when_unfilled_or_near_bottom() {
