@@ -685,6 +685,401 @@ pub fn shutdown_server(session: &Session) -> Result<(), JellyfinError> {
     return post_empty(session, "/System/Shutdown");
 }
 
+/// Full user record with policy flags used by the admin Users editor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AdminUser {
+    pub id: String,
+    pub name: String,
+    pub is_admin: bool,
+    pub is_disabled: bool,
+    pub enable_remote_access: bool,
+    pub enable_transcoding: bool,
+    pub enable_all_folders: bool,
+    pub enabled_folders: Vec<String>,
+    pub last_activity_date: Option<String>,
+    pub has_password: bool,
+}
+
+/// Editable subset of a user's Jellyfin policy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UserPolicyUpdate {
+    pub is_admin: bool,
+    pub is_disabled: bool,
+    pub enable_remote_access: bool,
+    pub enable_transcoding: bool,
+    pub enable_all_folders: bool,
+    pub enabled_folders: Vec<String>,
+}
+
+/// Server API key entry returned by `GET /Auth/Keys`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApiKey {
+    pub id: i64,
+    pub name: String,
+    pub access_token: String,
+    pub date_created: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct WireAdminUser {
+    id: Option<String>,
+    name: Option<String>,
+    has_password: bool,
+    last_activity_date: Option<String>,
+    policy: Option<WireAdminPolicy>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct WireAdminPolicy {
+    is_administrator: bool,
+    is_disabled: bool,
+    enable_remote_access: Option<bool>,
+    enable_video_playback_transcoding: Option<bool>,
+    enable_all_folders: bool,
+    enabled_folders: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct WireApiKeyPage {
+    items: Vec<WireApiKey>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct WireApiKey {
+    id: i64,
+    app_name: Option<String>,
+    access_token: Option<String>,
+    date_created: Option<String>,
+}
+
+fn parse_admin_user(wire: WireAdminUser) -> Option<AdminUser> {
+    let id = wire.id.filter(|s| return !s.trim().is_empty())?;
+    let name = wire
+        .name
+        .filter(|s| return !s.trim().is_empty())
+        .unwrap_or_else(|| return "User".to_owned());
+    let policy = wire.policy.unwrap_or_default();
+    return Some(AdminUser {
+        id,
+        name,
+        is_admin: policy.is_administrator,
+        is_disabled: policy.is_disabled,
+        enable_remote_access: policy.enable_remote_access.unwrap_or(true),
+        enable_transcoding: policy.enable_video_playback_transcoding.unwrap_or(true),
+        enable_all_folders: policy.enable_all_folders,
+        enabled_folders: policy.enabled_folders,
+        last_activity_date: wire
+            .last_activity_date
+            .filter(|s| return !s.trim().is_empty()),
+        has_password: wire.has_password,
+    });
+}
+
+fn parse_api_keys(page: WireApiKeyPage) -> Vec<ApiKey> {
+    let mut out = Vec::new();
+    for wire in page.items {
+        let Some(token) = wire.access_token.filter(|s| return !s.trim().is_empty()) else {
+            continue;
+        };
+        let name = wire
+            .app_name
+            .filter(|s| return !s.trim().is_empty())
+            .unwrap_or_else(|| return "API key".to_owned());
+        out.push(ApiKey {
+            id: wire.id,
+            name,
+            access_token: token,
+            date_created: wire.date_created.filter(|s| return !s.trim().is_empty()),
+        });
+    }
+    return out;
+}
+
+/// Masks an API key token so only the trailing four characters remain visible.
+pub fn mask_api_key(token: &str) -> String {
+    let chars: Vec<char> = token.chars().collect();
+    if chars.len() <= 4 {
+        return format!("••••{token}");
+    }
+    let tail: String = chars[chars.len() - 4..].iter().collect();
+    return format!("••••{tail}");
+}
+
+/// Lists all users on the server (`GET /Users`, admin only).
+pub fn admin_users(session: &Session) -> Result<Vec<AdminUser>, JellyfinError> {
+    let items: Vec<WireAdminUser> = match get_json(session, "/Users", "users") {
+        Ok(items) => items,
+        Err(err) => return Err(err),
+    };
+    let mut out = Vec::new();
+    for wire in items {
+        if let Some(user) = parse_admin_user(wire) {
+            out.push(user);
+        }
+    }
+    return Ok(out);
+}
+
+/// Creates a new user account (`POST /Users/New`, admin only).
+pub fn create_user(
+    session: &Session,
+    username: &str,
+    password: &str,
+) -> Result<AdminUser, JellyfinError> {
+    let client = match client::http_client(ADMIN_TIMEOUT) {
+        Ok(client) => client,
+        Err(err) => return Err(err),
+    };
+    let response = client
+        .post(format!("{}/Users/New", session.server))
+        .header(AUTHORIZATION, client::authorization(session))
+        .json(&serde_json::json!({
+            "Name": username,
+            "Password": password,
+        }))
+        .send();
+    let response = match response {
+        Ok(response) => response,
+        Err(err) => return Err(JellyfinError::Unreachable(err)),
+    };
+    let status = response.status();
+    if !status.is_success() {
+        return Err(JellyfinError::Status(status));
+    }
+    let wire: WireAdminUser = match response.json() {
+        Ok(wire) => wire,
+        Err(_) => return Err(JellyfinError::InvalidAnswer("create user")),
+    };
+    return match parse_admin_user(wire) {
+        Some(user) => Ok(user),
+        None => Err(JellyfinError::InvalidAnswer("create user")),
+    };
+}
+
+/// Updates a user's policy by merging edited fields into the server's current policy object
+/// so unrelated Jellyfin permissions are preserved (`POST /Users/{id}/Policy`, admin only).
+pub fn update_user_policy(
+    session: &Session,
+    user_id: &str,
+    update: &UserPolicyUpdate,
+) -> Result<(), JellyfinError> {
+    let raw_user: serde_json::Value = match get_json(
+        session,
+        &format!("/Users/{}", auth::escape(user_id)),
+        "user policy",
+    ) {
+        Ok(val) => val,
+        Err(err) => return Err(err),
+    };
+    let mut policy = raw_user
+        .get("Policy")
+        .cloned()
+        .unwrap_or_else(|| return serde_json::json!({}));
+    if let Some(obj) = policy.as_object_mut() {
+        obj.insert(
+            "IsAdministrator".to_owned(),
+            serde_json::Value::Bool(update.is_admin),
+        );
+        obj.insert(
+            "IsDisabled".to_owned(),
+            serde_json::Value::Bool(update.is_disabled),
+        );
+        obj.insert(
+            "EnableRemoteAccess".to_owned(),
+            serde_json::Value::Bool(update.enable_remote_access),
+        );
+        obj.insert(
+            "EnableVideoPlaybackTranscoding".to_owned(),
+            serde_json::Value::Bool(update.enable_transcoding),
+        );
+        obj.insert(
+            "EnableAllFolders".to_owned(),
+            serde_json::Value::Bool(update.enable_all_folders),
+        );
+        obj.insert(
+            "EnabledFolders".to_owned(),
+            serde_json::json!(update.enabled_folders),
+        );
+    }
+    let client = match client::http_client(ADMIN_TIMEOUT) {
+        Ok(client) => client,
+        Err(err) => return Err(err),
+    };
+    let response = client
+        .post(format!(
+            "{}/Users/{}/Policy",
+            session.server,
+            auth::escape(user_id)
+        ))
+        .header(AUTHORIZATION, client::authorization(session))
+        .json(&policy)
+        .send();
+    let response = match response {
+        Ok(response) => response,
+        Err(err) => return Err(JellyfinError::Unreachable(err)),
+    };
+    let status = response.status();
+    if !status.is_success() {
+        return Err(JellyfinError::Status(status));
+    }
+    return Ok(());
+}
+
+/// Resets or removes a user's password as an administrator (`POST /Users/{id}/Password`).
+pub fn reset_user_password(
+    session: &Session,
+    user_id: &str,
+    new_password: Option<&str>,
+) -> Result<(), JellyfinError> {
+    let client = match client::http_client(ADMIN_TIMEOUT) {
+        Ok(client) => client,
+        Err(err) => return Err(err),
+    };
+    let url = format!("{}/Users/{}/Password", session.server, auth::escape(user_id));
+    let reset_resp = client
+        .post(&url)
+        .header(AUTHORIZATION, client::authorization(session))
+        .json(&serde_json::json!({ "ResetPassword": true }))
+        .send();
+    let reset_resp = match reset_resp {
+        Ok(resp) => resp,
+        Err(err) => return Err(JellyfinError::Unreachable(err)),
+    };
+    if !reset_resp.status().is_success() {
+        return Err(JellyfinError::Status(reset_resp.status()));
+    }
+    let Some(pw) = new_password else {
+        return Ok(());
+    };
+    let set_resp = client
+        .post(&url)
+        .header(AUTHORIZATION, client::authorization(session))
+        .json(&serde_json::json!({
+            "CurrentPw": "",
+            "NewPw": pw,
+            "ResetPassword": false,
+        }))
+        .send();
+    let set_resp = match set_resp {
+        Ok(resp) => resp,
+        Err(err) => return Err(JellyfinError::Unreachable(err)),
+    };
+    if !set_resp.status().is_success() {
+        return Err(JellyfinError::Status(set_resp.status()));
+    }
+    return Ok(());
+}
+
+/// Signs a specific user out of all registered devices (`DELETE /Devices?id=...`).
+pub fn revoke_user_devices(session: &Session, user_id: &str) -> Result<usize, JellyfinError> {
+    #[derive(Deserialize, Default)]
+    #[serde(rename_all = "PascalCase", default)]
+    struct WireDeviceList {
+        items: Vec<WireUserDevice>,
+    }
+    #[derive(Deserialize, Default)]
+    #[serde(rename_all = "PascalCase", default)]
+    struct WireUserDevice {
+        id: Option<String>,
+        last_user_id: Option<String>,
+    }
+    let list: WireDeviceList = match get_json(session, "/Devices", "devices") {
+        Ok(list) => list,
+        Err(err) => return Err(err),
+    };
+    let mut removed = 0usize;
+    for dev in list.items {
+        if dev.last_user_id.as_deref() == Some(user_id)
+            && let Some(id) = dev.id.filter(|s| return !s.trim().is_empty())
+            && crate::devices::revoke_device(session, &id).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    return Ok(removed);
+}
+
+/// Deletes a user account from the server (`DELETE /Users/{id}`, admin only).
+pub fn delete_user(session: &Session, user_id: &str) -> Result<(), JellyfinError> {
+    let client = match client::http_client(ADMIN_TIMEOUT) {
+        Ok(client) => client,
+        Err(err) => return Err(err),
+    };
+    let response = client
+        .delete(format!(
+            "{}/Users/{}",
+            session.server,
+            auth::escape(user_id)
+        ))
+        .header(AUTHORIZATION, client::authorization(session))
+        .send();
+    let response = match response {
+        Ok(response) => response,
+        Err(err) => return Err(JellyfinError::Unreachable(err)),
+    };
+    let status = response.status();
+    if !status.is_success() {
+        return Err(JellyfinError::Status(status));
+    }
+    return Ok(());
+}
+
+/// Lists all server API keys (`GET /Auth/Keys`, admin only).
+pub fn api_keys(session: &Session) -> Result<Vec<ApiKey>, JellyfinError> {
+    let page: WireApiKeyPage = match get_json(session, "/Auth/Keys", "api keys") {
+        Ok(page) => page,
+        Err(err) => return Err(err),
+    };
+    return Ok(parse_api_keys(page));
+}
+
+/// Creates a new API key (`POST /Auth/Keys?app=...`) and fetches the newly created key so the
+/// caller can show it once.
+pub fn create_api_key(session: &Session, app_name: &str) -> Result<Option<ApiKey>, JellyfinError> {
+    let path = format!("/Auth/Keys?app={}", auth::escape(app_name));
+    if let Err(err) = post_empty(session, &path) {
+        return Err(err);
+    }
+    let keys = match api_keys(session) {
+        Ok(keys) => keys,
+        Err(err) => return Err(err),
+    };
+    let created = keys
+        .into_iter()
+        .filter(|k| return k.name == app_name)
+        .max_by_key(|k| return k.id);
+    return Ok(created);
+}
+
+/// Revokes an API key (`DELETE /Auth/Keys/{token}`, admin only).
+pub fn revoke_api_key(session: &Session, token: &str) -> Result<(), JellyfinError> {
+    let client = match client::http_client(ADMIN_TIMEOUT) {
+        Ok(client) => client,
+        Err(err) => return Err(err),
+    };
+    let response = client
+        .delete(format!(
+            "{}/Auth/Keys/{}",
+            session.server,
+            auth::escape(token)
+        ))
+        .header(AUTHORIZATION, client::authorization(session))
+        .send();
+    let response = match response {
+        Ok(response) => response,
+        Err(err) => return Err(JellyfinError::Unreachable(err)),
+    };
+    let status = response.status();
+    if !status.is_success() {
+        return Err(JellyfinError::Status(status));
+    }
+    return Ok(());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -814,5 +1209,42 @@ mod tests {
             song_count: 0,
         };
         assert_eq!(counts.total(), 68);
+    }
+
+    #[test]
+    fn parses_admin_users_api_keys_and_masks_tokens() {
+        let user_raw = r#"{
+            "Id": "u-mika",
+            "Name": "mika",
+            "HasPassword": true,
+            "LastActivityDate": "2026-12-26T10:00:00Z",
+            "Policy": {
+                "IsAdministrator": false,
+                "IsDisabled": false,
+                "EnableRemoteAccess": true,
+                "EnableVideoPlaybackTranscoding": false,
+                "EnableAllFolders": false,
+                "EnabledFolders": ["lib-1"]
+            }
+        }"#;
+        let user = parse_admin_user(serde_json::from_str(user_raw).expect("valid user"))
+            .expect("parsed user");
+        assert_eq!(user.id, "u-mika");
+        assert!(!user.is_admin);
+        assert!(user.enable_remote_access);
+        assert!(!user.enable_transcoding);
+        assert_eq!(user.enabled_folders, vec!["lib-1"]);
+
+        let keys_raw = r#"{"Items":[{
+            "Id": 7,
+            "AppName": "Sonarr",
+            "AccessToken": "9f3c1ab04d2e47c8a6b5e0d17f2877c2",
+            "DateCreated": "2026-10-03T12:00:00Z"
+        }]}"#;
+        let keys = parse_api_keys(serde_json::from_str(keys_raw).expect("valid keys"));
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].name, "Sonarr");
+        assert_eq!(mask_api_key(&keys[0].access_token), "••••77c2");
+        assert_eq!(mask_api_key("ab"), "••••ab");
     }
 }

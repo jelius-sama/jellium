@@ -10,15 +10,16 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    AnyElement, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    IntoElement, KeyDownEvent, Pixels, Render, ScrollHandle, SharedString, Task, Window, div,
-    prelude::*, px, svg,
+    AnyElement, Bounds, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, Hsla, IntoElement, KeyDownEvent, Pixels, Render, ScrollHandle, SharedString, Task,
+    Window, div, prelude::*, px, svg,
 };
 
 use i18n::t;
 use jellyfin::{
-    ActiveSession, ActivitySeverity, DashboardSnapshot, JellyfinError, MediaLibrary, RefreshMode,
-    RemoteDevice, ScheduledTask, Session, TaskState, UserProfile, VirtualLibrary,
+    ActiveSession, ActivityEntry, ActivitySeverity, AdminUser, ApiKey, DashboardSnapshot,
+    JellyfinError, MediaLibrary, RefreshMode, RemoteDevice, ScheduledTask, Session, TaskState,
+    UserPolicyUpdate, UserProfile, VirtualLibrary,
 };
 use state::toast::{Kind, Toasts};
 use storage::StoredSession;
@@ -70,15 +71,31 @@ enum Section {
     Profile,
     Sessions,
     Dashboard,
+    Users,
     LibrariesTasks,
+    Activity,
+    ApiKeys,
 }
 
 impl Section {
     const YOU: [Self; 2] = [Self::Profile, Self::Sessions];
-    const SERVER: [Self; 2] = [Self::Dashboard, Self::LibrariesTasks];
+    const SERVER: [Self; 5] = [
+        Self::Dashboard,
+        Self::Users,
+        Self::LibrariesTasks,
+        Self::Activity,
+        Self::ApiKeys,
+    ];
 
     fn is_admin_only(self) -> bool {
-        return matches!(self, Self::Dashboard | Self::LibrariesTasks);
+        return matches!(
+            self,
+            Self::Dashboard
+                | Self::Users
+                | Self::LibrariesTasks
+                | Self::Activity
+                | Self::ApiKeys
+        );
     }
 
     fn id(self) -> &'static str {
@@ -86,7 +103,10 @@ impl Section {
             Self::Profile => "account-nav-profile",
             Self::Sessions => "account-nav-sessions",
             Self::Dashboard => "account-nav-dashboard",
+            Self::Users => "account-nav-users",
             Self::LibrariesTasks => "account-nav-libraries",
+            Self::Activity => "account-nav-activity",
+            Self::ApiKeys => "account-nav-api-keys",
         };
     }
 
@@ -95,7 +115,10 @@ impl Section {
             Self::Profile => "icons/circle-user-round.svg",
             Self::Sessions => "icons/monitor.svg",
             Self::Dashboard => "icons/layout-grid.svg",
+            Self::Users => "icons/users-round-collaboration.svg",
             Self::LibrariesTasks => "icons/list.svg",
+            Self::Activity => "icons/rotate-ccw-clock.svg",
+            Self::ApiKeys => "icons/lock.svg",
         };
     }
 
@@ -104,7 +127,10 @@ impl Section {
             Self::Profile => t!("account-nav-profile"),
             Self::Sessions => t!("account-nav-sessions"),
             Self::Dashboard => t!("account-nav-dashboard"),
+            Self::Users => t!("account-nav-users"),
             Self::LibrariesTasks => t!("account-nav-libraries"),
+            Self::Activity => t!("account-nav-activity"),
+            Self::ApiKeys => t!("account-nav-api-keys"),
         };
     }
 
@@ -113,9 +139,54 @@ impl Section {
             Self::Profile => t!("account-nav-profile-desc"),
             Self::Sessions => t!("account-nav-sessions-desc"),
             Self::Dashboard => t!("account-nav-dashboard-desc"),
+            Self::Users => t!("account-nav-users-desc"),
             Self::LibrariesTasks => t!("account-nav-libraries-desc"),
+            Self::Activity => t!("account-nav-activity-desc"),
+            Self::ApiKeys => t!("account-nav-api-keys-desc"),
         };
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ActivityFilter {
+    #[default]
+    All,
+    Info,
+    Warn,
+    Error,
+}
+
+struct AddUserDialogState {
+    username: Entity<Input>,
+    password: Entity<Input>,
+    confirm: Entity<Input>,
+    is_admin: bool,
+    remote_access: bool,
+    enable_all_folders: bool,
+    enabled_folders: Vec<String>,
+    saving: bool,
+    error: Option<SharedString>,
+}
+
+struct ResetPasswordDialogState {
+    user: AdminUser,
+    remove_password: bool,
+    new_pw: Entity<Input>,
+    confirm_pw: Entity<Input>,
+    sign_out_all: bool,
+    saving: bool,
+    error: Option<SharedString>,
+}
+
+struct NewApiKeyDialogState {
+    app_name: Entity<Input>,
+    saving: bool,
+    error: Option<SharedString>,
+}
+
+struct KeyCreatedDialogState {
+    name: String,
+    token: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -189,14 +260,21 @@ enum DialogState {
     ConfirmSignOutAll,
     ConfirmRestart,
     ConfirmShutdown,
+    ConfirmDeleteUser(AdminUser),
+    ConfirmRevokeKey(ApiKey),
     EditAccount(EditDialogState),
     MessageStream(MessageDialogState),
+    AddUser(AddUserDialogState),
+    ResetPassword(ResetPasswordDialogState),
+    NewApiKey(NewApiKeyDialogState),
+    KeyCreated(KeyCreatedDialogState),
 }
 
 /// The redesigned account screen opened from the sidebar footer. Displays the persistent
 /// identity header, responsive `You` (`Profile`, `Sessions & devices`) and admin-gated
-/// `Server` (`Dashboard`, `Libraries & tasks`) sub-navigation, profile management, saved
-/// accounts, signed-in devices, server status, active streams, libraries, and tasks.
+/// `Server` (`Dashboard`, `Users`, `Libraries & tasks`, `Activity`, `API keys`)
+/// sub-navigation, profile management, saved accounts, signed-in devices, server status,
+/// active streams, user editor, libraries, tasks, activity log, and API keys.
 pub struct AccountView {
     session: Session,
     saved: Vec<StoredSession>,
@@ -212,6 +290,18 @@ pub struct AccountView {
     dashboard_loading: bool,
     admin_busy: bool,
     refresh_bounds: HashMap<String, Rc<Cell<Option<Bounds<Pixels>>>>>,
+    users: Vec<AdminUser>,
+    users_loaded: bool,
+    users_search: Entity<Input>,
+    selected_user_id: Option<String>,
+    user_draft: Option<UserPolicyUpdate>,
+    user_saving: bool,
+    activity_entries: Vec<ActivityEntry>,
+    activity_loaded: bool,
+    activity_search: Entity<Input>,
+    activity_filter: ActivityFilter,
+    api_keys: Vec<ApiKey>,
+    api_keys_loaded: bool,
     section: Section,
     narrow_detail: bool,
     current_pw: Entity<Input>,
@@ -241,6 +331,24 @@ impl AccountView {
         let current_pw = cx.new(|cx| return Input::new("", cx).masked());
         let new_pw = cx.new(|cx| return Input::new("", cx).masked());
         let confirm_pw = cx.new(|cx| return Input::new("", cx).masked());
+        let users_search = cx.new(|cx| {
+            return Input::new(t!("account-users-search"), cx)
+                .icon(icons::path("icons/search.svg"))
+                .compact();
+        });
+        let activity_search = cx.new(|cx| {
+            return Input::new(t!("account-activity-search"), cx)
+                .icon(icons::path("icons/search.svg"))
+                .compact();
+        });
+        cx.observe(&users_search, |_, _, cx| {
+            cx.notify();
+        })
+        .detach();
+        cx.observe(&activity_search, |_, _, cx| {
+            cx.notify();
+        })
+        .detach();
         let saved = storage::load_sessions();
         let launch_session_id = storage::load_meta("launch_session_id")
             .and_then(|raw| return raw.trim().parse::<i64>().ok());
@@ -259,6 +367,18 @@ impl AccountView {
             dashboard_loading: false,
             admin_busy: false,
             refresh_bounds: HashMap::new(),
+            users: Vec::new(),
+            users_loaded: false,
+            users_search,
+            selected_user_id: None,
+            user_draft: None,
+            user_saving: false,
+            activity_entries: Vec::new(),
+            activity_loaded: false,
+            activity_search,
+            activity_filter: ActivityFilter::All,
+            api_keys: Vec::new(),
+            api_keys_loaded: false,
             section: Section::Profile,
             narrow_detail: false,
             current_pw,
@@ -356,7 +476,7 @@ impl AccountView {
     }
 
     fn visible_sections(&self) -> Vec<Section> {
-        let mut out = Vec::with_capacity(4);
+        let mut out = Vec::with_capacity(Section::YOU.len() + Section::SERVER.len());
         out.extend_from_slice(&Section::YOU);
         if self.is_admin() {
             out.extend_from_slice(&Section::SERVER);
@@ -372,13 +492,498 @@ impl AccountView {
         if enter_detail {
             self.narrow_detail = true;
         }
-        if section.is_admin_only() {
-            self.load_dashboard(cx);
-            self.start_admin_polling(cx);
-        } else {
-            self._admin_poll_task = None;
+        match section {
+            Section::Dashboard | Section::LibrariesTasks => {
+                self.load_dashboard(cx);
+                self.start_admin_polling(cx);
+            }
+            Section::Users => {
+                self._admin_poll_task = None;
+                self.load_users(cx);
+            }
+            Section::Activity => {
+                self._admin_poll_task = None;
+                self.load_activity(cx);
+            }
+            Section::ApiKeys => {
+                self._admin_poll_task = None;
+                self.load_api_keys(cx);
+            }
+            Section::Profile | Section::Sessions => {
+                self._admin_poll_task = None;
+            }
         }
         cx.notify();
+    }
+
+    fn load_users(&mut self, cx: &mut Context<Self>) {
+        if !self.is_admin() {
+            return;
+        }
+        let session = self.session.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let users = jellyfin::admin_users(&session);
+                    let libs = jellyfin::media_libraries(&session).unwrap_or_default();
+                    return (users, libs);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let (users_res, libs) = result;
+                if !libs.is_empty() {
+                    this.libraries = libs;
+                }
+                if let Ok(list) = users_res {
+                    this.users = list;
+                    this.users_loaded = true;
+                    let keep = this.selected_user_id.as_deref().and_then(|id| {
+                        return this.users.iter().find(|u| return u.id == id).cloned();
+                    });
+                    if keep.is_none()
+                        && let Some(first) = this.users.first().cloned()
+                    {
+                        this.selected_user_id = Some(first.id.clone());
+                        this.user_draft = Some(Self::policy_of(&first));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn policy_of(user: &AdminUser) -> UserPolicyUpdate {
+        return UserPolicyUpdate {
+            is_admin: user.is_admin,
+            is_disabled: user.is_disabled,
+            enable_remote_access: user.enable_remote_access,
+            enable_transcoding: user.enable_transcoding,
+            enable_all_folders: user.enable_all_folders,
+            enabled_folders: user.enabled_folders.clone(),
+        };
+    }
+
+    fn select_user(&mut self, user: &AdminUser, cx: &mut Context<Self>) {
+        self.selected_user_id = Some(user.id.clone());
+        self.user_draft = Some(Self::policy_of(user));
+        cx.notify();
+    }
+
+    fn save_selected_user(&mut self, cx: &mut Context<Self>) {
+        if self.user_saving {
+            return;
+        }
+        let (Some(user_id), Some(draft)) = (self.selected_user_id.clone(), self.user_draft.clone())
+        else {
+            return;
+        };
+        let user_name = self
+            .users
+            .iter()
+            .find(|u| return u.id == user_id)
+            .map(|u| return u.name.clone())
+            .unwrap_or_default();
+        self.user_saving = true;
+        cx.notify();
+        let session = self.session.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::update_user_policy(&session, &user_id, &draft);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.user_saving = false;
+                match result {
+                    Ok(()) => {
+                        Toasts::show(Kind::Success, t!("account-users-saved", name = user_name), cx);
+                        this.load_users(cx);
+                    }
+                    Err(err) => {
+                        Toasts::with_detail(
+                            Kind::Failed,
+                            t!("account-users-save-failed"),
+                            err.to_string(),
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn delete_selected_user(&mut self, user: AdminUser, cx: &mut Context<Self>) {
+        let session = self.session.clone();
+        let id = user.id;
+        let name = user.name;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::delete_user(&session, &id);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.set_dialog(None, cx);
+                match result {
+                    Ok(()) => {
+                        this.selected_user_id = None;
+                        this.user_draft = None;
+                        Toasts::show(Kind::Success, t!("account-users-deleted", name = name), cx);
+                        this.load_users(cx);
+                    }
+                    Err(err) => {
+                        Toasts::with_detail(
+                            Kind::Failed,
+                            t!("account-users-delete-failed"),
+                            err.to_string(),
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_add_user_dialog(&mut self, cx: &mut Context<Self>) {
+        let username = cx.new(|cx| return Input::new("", cx));
+        let password = cx.new(|cx| return Input::new("", cx).masked());
+        let confirm = cx.new(|cx| return Input::new("", cx).masked());
+        let enabled_folders = self.libraries.iter().map(|l| return l.id.clone()).collect();
+        self.set_dialog(
+            Some(DialogState::AddUser(AddUserDialogState {
+                username,
+                password,
+                confirm,
+                is_admin: false,
+                remote_access: true,
+                enable_all_folders: false,
+                enabled_folders,
+                saving: false,
+                error: None,
+            })),
+            cx,
+        );
+    }
+
+    fn submit_add_user(&mut self, cx: &mut Context<Self>) {
+        let Some(DialogState::AddUser(state)) = &mut self.dialog else {
+            return;
+        };
+        if state.saving {
+            return;
+        }
+        let username = state.username.read(cx).text().trim().to_owned();
+        let password = state.password.read(cx).text().to_owned();
+        let confirm = state.confirm.read(cx).text().to_owned();
+        if username.is_empty() {
+            state.error = Some(t!("account-users-add-empty"));
+            cx.notify();
+            return;
+        }
+        if password != confirm {
+            state.error = Some(t!("account-users-add-mismatch"));
+            cx.notify();
+            return;
+        }
+        let is_admin = state.is_admin;
+        let remote_access = state.remote_access;
+        let enabled_folders = state.enabled_folders.clone();
+        let enable_all_folders = state.enable_all_folders;
+        state.saving = true;
+        state.error = None;
+        cx.notify();
+        let session = self.session.clone();
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    let created = match jellyfin::create_user(&session, &username, &password) {
+                        Ok(user) => user,
+                        Err(err) => return Err(err.to_string()),
+                    };
+                    let policy = UserPolicyUpdate {
+                        is_admin,
+                        is_disabled: false,
+                        enable_remote_access: remote_access,
+                        enable_transcoding: true,
+                        enable_all_folders,
+                        enabled_folders,
+                    };
+                    let _ = jellyfin::update_user_policy(&session, &created.id, &policy);
+                    return Ok(created);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match outcome {
+                    Ok(created) => {
+                        this.set_dialog(None, cx);
+                        Toasts::show(
+                            Kind::Success,
+                            t!("account-users-created", name = created.name.as_str()),
+                            cx,
+                        );
+                        this.selected_user_id = Some(created.id.clone());
+                        this.user_draft = Some(Self::policy_of(&created));
+                        this.load_users(cx);
+                    }
+                    Err(err) => {
+                        if let Some(DialogState::AddUser(state)) = &mut this.dialog {
+                            state.saving = false;
+                            state.error = Some(SharedString::from(err.clone()));
+                        }
+                        Toasts::with_detail(
+                            Kind::Failed,
+                            t!("account-users-create-failed"),
+                            err,
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_reset_password_dialog(&mut self, user: AdminUser, cx: &mut Context<Self>) {
+        let new_pw = cx.new(|cx| return Input::new("", cx).masked());
+        let confirm_pw = cx.new(|cx| return Input::new("", cx).masked());
+        self.set_dialog(
+            Some(DialogState::ResetPassword(ResetPasswordDialogState {
+                user,
+                remove_password: false,
+                new_pw,
+                confirm_pw,
+                sign_out_all: true,
+                saving: false,
+                error: None,
+            })),
+            cx,
+        );
+    }
+
+    fn submit_reset_password(&mut self, cx: &mut Context<Self>) {
+        let Some(DialogState::ResetPassword(state)) = &mut self.dialog else {
+            return;
+        };
+        if state.saving {
+            return;
+        }
+        let remove = state.remove_password;
+        let new_pw = state.new_pw.read(cx).text().to_owned();
+        let confirm = state.confirm_pw.read(cx).text().to_owned();
+        if !remove {
+            if new_pw.is_empty() {
+                state.error = Some(t!("account-reset-empty"));
+                cx.notify();
+                return;
+            }
+            if new_pw != confirm {
+                state.error = Some(t!("account-reset-mismatch"));
+                cx.notify();
+                return;
+            }
+        }
+        let user_id = state.user.id.clone();
+        let user_name = state.user.name.clone();
+        let sign_out_all = state.sign_out_all;
+        state.saving = true;
+        state.error = None;
+        cx.notify();
+        let session = self.session.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let target_pw = match remove {
+                        true => None,
+                        false => Some(new_pw.as_str()),
+                    };
+                    if let Err(err) = jellyfin::reset_user_password(&session, &user_id, target_pw) {
+                        return Err(err.to_string());
+                    }
+                    if sign_out_all {
+                        let _ = jellyfin::revoke_user_devices(&session, &user_id);
+                    }
+                    return Ok(());
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.set_dialog(None, cx);
+                        Toasts::show(Kind::Success, t!("account-reset-done", name = user_name), cx);
+                    }
+                    Err(err) => {
+                        if let Some(DialogState::ResetPassword(state)) = &mut this.dialog {
+                            state.saving = false;
+                            state.error = Some(SharedString::from(err.clone()));
+                        }
+                        Toasts::with_detail(Kind::Failed, t!("account-reset-failed"), err, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn load_activity(&mut self, cx: &mut Context<Self>) {
+        if !self.is_admin() {
+            return;
+        }
+        let session = self.session.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::activity_log(&session, 100);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok(entries) = result {
+                    this.activity_entries = entries;
+                    this.activity_loaded = true;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn load_api_keys(&mut self, cx: &mut Context<Self>) {
+        if !self.is_admin() {
+            return;
+        }
+        let session = self.session.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::api_keys(&session);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok(keys) = result {
+                    this.api_keys = keys;
+                    this.api_keys_loaded = true;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_new_api_key_dialog(&mut self, cx: &mut Context<Self>) {
+        let app_name = cx.new(|cx| return Input::new(t!("account-keys-app-placeholder"), cx));
+        self.set_dialog(
+            Some(DialogState::NewApiKey(NewApiKeyDialogState {
+                app_name,
+                saving: false,
+                error: None,
+            })),
+            cx,
+        );
+    }
+
+    fn submit_new_api_key(&mut self, cx: &mut Context<Self>) {
+        let Some(DialogState::NewApiKey(state)) = &mut self.dialog else {
+            return;
+        };
+        if state.saving {
+            return;
+        }
+        let app_name = state.app_name.read(cx).text().trim().to_owned();
+        if app_name.is_empty() {
+            state.error = Some(t!("account-keys-name-empty"));
+            cx.notify();
+            return;
+        }
+        state.saving = true;
+        state.error = None;
+        cx.notify();
+        let session = self.session.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::create_api_key(&session, &app_name);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(Some(created)) => {
+                        this.load_api_keys(cx);
+                        this.set_dialog(
+                            Some(DialogState::KeyCreated(KeyCreatedDialogState {
+                                name: created.name,
+                                token: created.access_token,
+                            })),
+                            cx,
+                        );
+                    }
+                    Ok(None) => {
+                        this.set_dialog(None, cx);
+                        this.load_api_keys(cx);
+                    }
+                    Err(err) => {
+                        if let Some(DialogState::NewApiKey(state)) = &mut this.dialog {
+                            state.saving = false;
+                            state.error = Some(SharedString::from(err.to_string()));
+                        }
+                        Toasts::with_detail(
+                            Kind::Failed,
+                            t!("account-keys-create-failed"),
+                            err.to_string(),
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn revoke_api_key(&mut self, key: ApiKey, cx: &mut Context<Self>) {
+        let session = self.session.clone();
+        let token = key.access_token;
+        let name = key.name;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::revoke_api_key(&session, &token);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.set_dialog(None, cx);
+                match result {
+                    Ok(()) => {
+                        Toasts::show(Kind::Success, t!("account-keys-revoked", name = name), cx);
+                        this.load_api_keys(cx);
+                    }
+                    Err(err) => {
+                        Toasts::with_detail(
+                            Kind::Failed,
+                            t!("account-keys-revoke-failed"),
+                            err.to_string(),
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn load_dashboard(&mut self, cx: &mut Context<Self>) {
@@ -3576,6 +4181,837 @@ impl AccountView {
             .into_any_element();
     }
 
+    fn user_libraries_summary(user: &AdminUser, libs: &[MediaLibrary]) -> String {
+        if user.enable_all_folders {
+            return t!("account-users-all-libraries").to_string();
+        }
+        if user.enabled_folders.is_empty() {
+            return t!("account-profile-libraries-none").to_string();
+        }
+        if user.enabled_folders.len() == 1
+            && let Some(lib) = libs.iter().find(|l| return l.id == user.enabled_folders[0])
+        {
+            return format!("{} only", lib.name);
+        }
+        return format!("{} libraries", user.enabled_folders.len());
+    }
+
+    fn toggle_row(
+        id: SharedString,
+        title: SharedString,
+        desc: Option<SharedString>,
+        checked: bool,
+        theme: &ui::Theme,
+        on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    ) -> impl IntoElement {
+        return div()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.0))
+                    .min_w_0()
+                    .child(Label::new(title).font_weight(FontWeight::MEDIUM))
+                    .when_some(desc, |this, desc| {
+                        return this.child(
+                            Label::new(desc)
+                                .text_size(theme.text(Text::Small))
+                                .text_color(theme.muted_foreground),
+                        );
+                    }),
+            )
+            .child(Switch::new(id, checked).on_click(on_click));
+    }
+
+    fn users_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let query = self.users_search.read(cx).text().trim().to_lowercase();
+        let filtered: Vec<AdminUser> = self
+            .users
+            .iter()
+            .filter(|u| {
+                return query.is_empty() || u.name.to_lowercase().contains(&query);
+            })
+            .cloned()
+            .collect();
+
+        let mut list_card = div()
+            .w_full()
+            .rounded(theme.radius)
+            .bg(theme.popover.opacity(0.65))
+            .border_1()
+            .border_color(theme.border.opacity(0.65))
+            .overflow_hidden()
+            .flex()
+            .flex_col();
+
+        if !self.users_loaded {
+            list_card = list_card.child(
+                div().p(px(16.0)).child(
+                    Label::new(t!("account-devices-loading"))
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.muted_foreground),
+                ),
+            );
+        } else if filtered.is_empty() {
+            list_card = list_card.child(
+                div().p(px(16.0)).child(
+                    Label::new(t!("account-users-empty"))
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.muted_foreground),
+                ),
+            );
+        } else {
+            let total = filtered.len();
+            for (idx, user) in filtered.into_iter().enumerate() {
+                let selected = self.selected_user_id.as_deref() == Some(user.id.as_str());
+                let last_active = user
+                    .last_activity_date
+                    .as_deref()
+                    .map(Self::format_relative_time)
+                    .unwrap_or_else(|| return t!("account-users-never-active").to_string());
+                let meta = format!(
+                    "{last_active} · {}",
+                    Self::user_libraries_summary(&user, &self.libraries)
+                );
+                let user_click = user.clone();
+                list_card = list_card.child(
+                    div()
+                        .id(SharedString::from(format!("admin-user-row-{}", user.id)))
+                        .w_full()
+                        .px(px(14.0))
+                        .py(px(12.0))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .cursor_pointer()
+                        .bg(match selected {
+                            true => theme.secondary,
+                            false => Hsla::transparent_black(),
+                        })
+                        .hover(|s| return s.bg(theme.secondary_hover))
+                        .when(idx + 1 < total, |this| {
+                            return this.border_b_1().border_color(theme.border.opacity(0.5));
+                        })
+                        .on_click(cx.listener(move |this, _ev, _window, cx| {
+                            this.select_user(&user_click, cx);
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .size(px(SMALL_AVATAR_SIZE))
+                                        .flex_none()
+                                        .rounded_full()
+                                        .bg(match selected {
+                                            true => theme.primary,
+                                            false => theme.secondary,
+                                        })
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(theme.text(Text::Small))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(match selected {
+                                            true => theme.primary_foreground,
+                                            false => theme.foreground,
+                                        })
+                                        .child(Self::initial_of(&user.name)),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(1.0))
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    Label::new(user.name)
+                                                        .font_weight(FontWeight::MEDIUM),
+                                                )
+                                                .when(user.is_admin, |this| {
+                                                    return this.child(Self::pill_badge(
+                                                        t!("sidebar-admin-badge"),
+                                                        theme.primary,
+                                                        theme,
+                                                    ));
+                                                })
+                                                .when(user.is_disabled, |this| {
+                                                    return this.child(Self::pill_badge(
+                                                        t!("account-users-disabled"),
+                                                        theme.danger,
+                                                        theme,
+                                                    ));
+                                                }),
+                                        )
+                                        .child(
+                                            Label::new(meta)
+                                                .text_size(theme.text(Text::Small))
+                                                .text_color(theme.muted_foreground),
+                                        ),
+                                ),
+                        ),
+                );
+            }
+        }
+
+        let left_col = div()
+            .flex_1()
+            .min_w(px(270.0))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(self.users_search.clone()))
+                    .child(
+                        Button::new("admin-user-add")
+                            .primary()
+                            .small()
+                            .leading(
+                                svg()
+                                    .path(icons::path("icons/plus.svg"))
+                                    .size(px(14.0))
+                                    .text_color(theme.primary_foreground),
+                            )
+                            .label(t!("account-users-add"))
+                            .on_click(cx.listener(|this, _ev, _window, cx| {
+                                this.open_add_user_dialog(cx);
+                            })),
+                    ),
+            )
+            .child(list_card);
+
+        let selected_user = self.selected_user_id.as_deref().and_then(|id| {
+            return self.users.iter().find(|u| return u.id == id).cloned();
+        });
+        let right_col = match (selected_user, self.user_draft.clone()) {
+            (Some(user), Some(draft)) => {
+                let is_self = user.id == self.session.user_id;
+                let last_active = user
+                    .last_activity_date
+                    .as_deref()
+                    .map(Self::format_relative_time)
+                    .unwrap_or_else(|| return t!("account-users-never-active").to_string());
+                let entity_admin = cx.entity();
+                let entity_enabled = cx.entity();
+                let entity_remote = cx.entity();
+                let entity_transcode = cx.entity();
+                let mut lib_chips = div().flex().flex_wrap().gap_2();
+                for lib in &self.libraries {
+                    let lib_id = lib.id.clone();
+                    let checked = draft.enable_all_folders
+                        || draft.enabled_folders.iter().any(|id| return id == &lib_id);
+                    let entity_chip = cx.entity();
+                    let label = match checked {
+                        true => format!("{} ✓", lib.name),
+                        false => lib.name.clone(),
+                    };
+                    lib_chips = lib_chips.child(
+                        Button::new(format!("user-lib-chip-{}-{}", user.id, lib.id))
+                            .ghost()
+                            .small()
+                            .fill(
+                                match checked {
+                                    true => theme.secondary,
+                                    false => theme.popover.opacity(0.45),
+                                },
+                                theme.secondary_hover,
+                            )
+                            .border_1()
+                            .border_color(match checked {
+                                true => theme.primary.opacity(0.45),
+                                false => theme.border.opacity(0.65),
+                            })
+                            .tint(match checked {
+                                true => theme.foreground,
+                                false => theme.muted_foreground,
+                            })
+                            .label(label)
+                            .on_click(move |_ev, _window, cx| {
+                                let lib_id = lib_id.clone();
+                                entity_chip.update(cx, |this, cx| {
+                                    if let Some(d) = &mut this.user_draft {
+                                        if d.enable_all_folders {
+                                            d.enable_all_folders = false;
+                                            d.enabled_folders = this
+                                                .libraries
+                                                .iter()
+                                                .map(|l| return l.id.clone())
+                                                .collect();
+                                        }
+                                        if let Some(pos) =
+                                            d.enabled_folders.iter().position(|id| return id == &lib_id)
+                                        {
+                                            d.enabled_folders.remove(pos);
+                                        } else {
+                                            d.enabled_folders.push(lib_id.clone());
+                                        }
+                                        cx.notify();
+                                    }
+                                });
+                            }),
+                    );
+                }
+                let user_for_reset = user.clone();
+                let user_for_delete = user.clone();
+                Self::card_shell(theme)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .size(px(SMALL_AVATAR_SIZE))
+                                    .flex_none()
+                                    .rounded_full()
+                                    .bg(theme.secondary)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(Self::initial_of(&user.name)),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        Label::new(user.name)
+                                            .text_size(theme.text(Text::Heading))
+                                            .font_weight(FontWeight::SEMIBOLD),
+                                    )
+                                    .child(
+                                        Label::new(last_active)
+                                            .text_size(theme.text(Text::Small))
+                                            .text_color(theme.muted_foreground),
+                                    ),
+                            ),
+                    )
+                    .child(Self::toggle_row(
+                        SharedString::from("user-edit-admin"),
+                        t!("account-users-admin-toggle"),
+                        Some(t!("account-users-admin-desc")),
+                        draft.is_admin,
+                        theme,
+                        move |_ev, _window, cx| {
+                            entity_admin.update(cx, |this, cx| {
+                                if let Some(d) = &mut this.user_draft {
+                                    d.is_admin = !d.is_admin;
+                                    cx.notify();
+                                }
+                            });
+                        },
+                    ))
+                    .child(Self::toggle_row(
+                        SharedString::from("user-edit-enabled"),
+                        t!("account-users-enabled-toggle"),
+                        None,
+                        !draft.is_disabled,
+                        theme,
+                        move |_ev, _window, cx| {
+                            entity_enabled.update(cx, |this, cx| {
+                                if let Some(d) = &mut this.user_draft {
+                                    d.is_disabled = !d.is_disabled;
+                                    cx.notify();
+                                }
+                            });
+                        },
+                    ))
+                    .child(Self::toggle_row(
+                        SharedString::from("user-edit-remote"),
+                        t!("account-users-remote-toggle"),
+                        None,
+                        draft.enable_remote_access,
+                        theme,
+                        move |_ev, _window, cx| {
+                            entity_remote.update(cx, |this, cx| {
+                                if let Some(d) = &mut this.user_draft {
+                                    d.enable_remote_access = !d.enable_remote_access;
+                                    cx.notify();
+                                }
+                            });
+                        },
+                    ))
+                    .child(Self::toggle_row(
+                        SharedString::from("user-edit-transcode"),
+                        t!("account-users-transcoding-toggle"),
+                        None,
+                        draft.enable_transcoding,
+                        theme,
+                        move |_ev, _window, cx| {
+                            entity_transcode.update(cx, |this, cx| {
+                                if let Some(d) = &mut this.user_draft {
+                                    d.enable_transcoding = !d.enable_transcoding;
+                                    cx.notify();
+                                }
+                            });
+                        },
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                Label::new(t!("account-users-libraries"))
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            )
+                            .child(lib_chips),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .pt(px(4.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("user-edit-save")
+                                            .primary()
+                                            .small()
+                                            .disabled(self.user_saving)
+                                            .label(t!("account-users-save"))
+                                            .on_click(cx.listener(|this, _ev, _window, cx| {
+                                                this.save_selected_user(cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("user-edit-reset-pw")
+                                            .outline()
+                                            .small()
+                                            .label(t!("account-users-reset-password"))
+                                            .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                                this.open_reset_password_dialog(
+                                                    user_for_reset.clone(),
+                                                    cx,
+                                                );
+                                            })),
+                                    ),
+                            )
+                            .child(
+                                dialog::danger_outline_button(
+                                    "user-edit-delete",
+                                    t!("account-users-delete"),
+                                    theme,
+                                )
+                                .small()
+                                .disabled(is_self)
+                                .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                    this.set_dialog(
+                                        Some(DialogState::ConfirmDeleteUser(
+                                            user_for_delete.clone(),
+                                        )),
+                                        cx,
+                                    );
+                                })),
+                            ),
+                    )
+                    .into_any_element()
+            }
+            _ => div().into_any_element(),
+        };
+
+        return div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_start()
+            .gap_5()
+            .child(left_col)
+            .child(div().flex_1().min_w(px(280.0)).child(right_col));
+    }
+
+    fn activity_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let query = self.activity_search.read(cx).text().trim().to_lowercase();
+        let filtered: Vec<&ActivityEntry> = self
+            .activity_entries
+            .iter()
+            .filter(|entry| {
+                let sev_ok = match self.activity_filter {
+                    ActivityFilter::All => true,
+                    ActivityFilter::Info => entry.severity == ActivitySeverity::Info,
+                    ActivityFilter::Warn => entry.severity == ActivitySeverity::Warn,
+                    ActivityFilter::Error => entry.severity == ActivitySeverity::Error,
+                };
+                if !sev_ok {
+                    return false;
+                }
+                if query.is_empty() {
+                    return true;
+                }
+                let hay = format!(
+                    "{} {} {}",
+                    entry.name,
+                    entry.short_overview.as_deref().unwrap_or(""),
+                    entry.overview.as_deref().unwrap_or("")
+                )
+                .to_lowercase();
+                return hay.contains(&query);
+            })
+            .collect();
+
+        let filters = [
+            (ActivityFilter::All, "act-filter-all", t!("account-activity-all")),
+            (ActivityFilter::Info, "act-filter-info", t!("account-activity-info")),
+            (ActivityFilter::Warn, "act-filter-warn", t!("account-activity-warnings")),
+            (ActivityFilter::Error, "act-filter-err", t!("account-activity-errors")),
+        ];
+        let mut filter_row = div().flex().flex_wrap().items_center().gap(px(6.0));
+        for (filter, id, label) in filters {
+            let active = self.activity_filter == filter;
+            filter_row = filter_row.child(
+                Button::new(id)
+                    .ghost()
+                    .small()
+                    .fill(
+                        match active {
+                            true => theme.secondary,
+                            false => theme.popover.opacity(0.45),
+                        },
+                        theme.secondary_hover,
+                    )
+                    .border_1()
+                    .border_color(match active {
+                        true => theme.border,
+                        false => theme.border.opacity(0.55),
+                    })
+                    .tint(match active {
+                        true => theme.foreground,
+                        false => theme.muted_foreground,
+                    })
+                    .label(label)
+                    .on_click(cx.listener(move |this, _ev, _window, cx| {
+                        this.activity_filter = filter;
+                        cx.notify();
+                    })),
+            );
+        }
+
+        let mut list = div()
+            .w_full()
+            .rounded(theme.radius)
+            .bg(theme.popover.opacity(0.65))
+            .border_1()
+            .border_color(theme.border.opacity(0.65))
+            .overflow_hidden()
+            .flex()
+            .flex_col();
+        if !self.activity_loaded {
+            list = list.child(
+                div().p(px(16.0)).child(
+                    Label::new(t!("account-devices-loading"))
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.muted_foreground),
+                ),
+            );
+        } else if filtered.is_empty() {
+            list = list.child(
+                div().p(px(16.0)).child(
+                    Label::new(t!("account-activity-empty"))
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.muted_foreground),
+                ),
+            );
+        } else {
+            let total = filtered.len();
+            for (idx, entry) in filtered.into_iter().enumerate() {
+                let dot_color = match entry.severity {
+                    ActivitySeverity::Info => theme.status_success,
+                    ActivitySeverity::Warn => theme.status_warning,
+                    ActivitySeverity::Error => theme.danger,
+                };
+                let subtitle = entry
+                    .short_overview
+                    .as_deref()
+                    .or(entry.overview.as_deref())
+                    .unwrap_or("")
+                    .to_owned();
+                let rel = Self::format_relative_time(&entry.date);
+                list = list.child(
+                    div()
+                        .w_full()
+                        .px(px(16.0))
+                        .py(px(12.0))
+                        .flex()
+                        .items_start()
+                        .justify_between()
+                        .gap_3()
+                        .when(idx + 1 < total, |this| {
+                            return this.border_b_1().border_color(theme.border.opacity(0.5));
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_start()
+                                .gap_3()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .mt(px(6.0))
+                                        .size(px(7.0))
+                                        .flex_none()
+                                        .rounded_full()
+                                        .bg(dot_color),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .min_w_0()
+                                        .child(
+                                            Label::new(entry.name.clone())
+                                                .font_weight(FontWeight::MEDIUM),
+                                        )
+                                        .when(!subtitle.is_empty(), |this| {
+                                            return this.child(
+                                                Label::new(subtitle)
+                                                    .text_size(theme.text(Text::Small))
+                                                    .text_color(theme.muted_foreground),
+                                            );
+                                        }),
+                                ),
+                        )
+                        .child(
+                            Label::new(rel)
+                                .flex_none()
+                                .text_size(theme.text(Text::Small))
+                                .text_color(theme.muted_foreground),
+                        ),
+                );
+            }
+        }
+
+        return div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(div().flex_1().min_w(px(220.0)).child(self.activity_search.clone()))
+                    .child(filter_row),
+            )
+            .child(list);
+    }
+
+    fn api_keys_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut list = div()
+            .w_full()
+            .rounded(theme.radius)
+            .bg(theme.popover.opacity(0.65))
+            .border_1()
+            .border_color(theme.border.opacity(0.65))
+            .overflow_hidden()
+            .flex()
+            .flex_col();
+
+        if !self.api_keys_loaded {
+            list = list.child(
+                div().p(px(16.0)).child(
+                    Label::new(t!("account-devices-loading"))
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.muted_foreground),
+                ),
+            );
+        } else if self.api_keys.is_empty() {
+            list = list.child(
+                div().p(px(16.0)).child(
+                    Label::new(t!("account-keys-empty"))
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.muted_foreground),
+                ),
+            );
+        } else {
+            let total = self.api_keys.len();
+            for (idx, key) in self.api_keys.iter().enumerate() {
+                let date = key
+                    .date_created
+                    .as_deref()
+                    .map(|raw| return Self::format_activity(Some(raw)))
+                    .unwrap_or_else(|| return "—".to_owned());
+                let masked = jellyfin::mask_api_key(&key.access_token);
+                let token_copy = key.access_token.clone();
+                let key_revoke = key.clone();
+                list = list.child(
+                    div()
+                        .w_full()
+                        .px(px(16.0))
+                        .py(px(12.0))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .when(idx + 1 < total, |this| {
+                            return this.border_b_1().border_color(theme.border.opacity(0.5));
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .size(px(DEVICE_ICON_BOX))
+                                        .flex_none()
+                                        .rounded(theme.radius)
+                                        .bg(theme.secondary)
+                                        .border_1()
+                                        .border_color(theme.border.opacity(0.65))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            svg()
+                                                .path(icons::path("icons/lock.svg"))
+                                                .size(px(16.0))
+                                                .text_color(theme.muted_foreground),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(1.0))
+                                        .min_w_0()
+                                        .child(
+                                            Label::new(key.name.clone())
+                                                .font_weight(FontWeight::MEDIUM),
+                                        )
+                                        .child(
+                                            Label::new(t!(
+                                                "account-keys-created",
+                                                date = date,
+                                                masked = masked
+                                            ))
+                                            .text_size(theme.text(Text::Small))
+                                            .text_color(theme.muted_foreground),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .flex_none()
+                                .child(
+                                    Button::new(format!("api-key-copy-{}", key.id))
+                                        .outline()
+                                        .small()
+                                        .label(t!("account-keys-copy"))
+                                        .on_click(move |_ev, _window, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                token_copy.clone(),
+                                            ));
+                                            Toasts::show(
+                                                Kind::Success,
+                                                t!("account-keys-copied"),
+                                                cx,
+                                            );
+                                        }),
+                                )
+                                .child(
+                                    dialog::danger_outline_button(
+                                        format!("api-key-revoke-{}", key.id),
+                                        t!("account-keys-revoke"),
+                                        theme,
+                                    )
+                                    .small()
+                                    .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                        this.set_dialog(
+                                            Some(DialogState::ConfirmRevokeKey(
+                                                key_revoke.clone(),
+                                            )),
+                                            cx,
+                                        );
+                                    })),
+                                ),
+                        ),
+                );
+            }
+        }
+
+        return div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_start()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                Label::new(t!("account-keys-heading"))
+                                    .text_size(theme.text(Text::Heading))
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(
+                                Label::new(t!("account-keys-desc"))
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            ),
+                    )
+                    .child(
+                        Button::new("api-key-new")
+                            .primary()
+                            .small()
+                            .leading(
+                                svg()
+                                    .path(icons::path("icons/plus.svg"))
+                                    .size(px(14.0))
+                                    .text_color(theme.primary_foreground),
+                            )
+                            .label(t!("account-keys-new"))
+                            .on_click(cx.listener(|this, _ev, _window, cx| {
+                                this.open_new_api_key_dialog(cx);
+                            })),
+                    ),
+            )
+            .child(list);
+    }
+
     fn render_dialog(
         &self,
         entity: Entity<Self>,
@@ -3694,6 +5130,701 @@ impl AccountView {
                     theme,
                     cx,
                 ));
+            }
+            DialogState::ConfirmDeleteUser(user) => {
+                let name = user.name.clone();
+                let user_confirm = user.clone();
+                let entity_cancel = entity.clone();
+                let entity_confirm = entity;
+                return Some(dialog::confirm_dialog(
+                    ConfirmDialogSpec {
+                        id: SharedString::from("account-confirm-delete-user"),
+                        title: t!("account-users-delete-title", name = name),
+                        message: t!("account-users-delete-message"),
+                        cancel_label: t!("account-cancel"),
+                        confirm_label: t!("account-users-delete-confirm"),
+                        destructive: true,
+                        busy: false,
+                        on_cancel: Box::new(move |_ev, _window, cx| {
+                            entity_cancel.update(cx, |this, cx| {
+                                this.set_dialog(None, cx);
+                            });
+                        }),
+                        on_confirm: Box::new(move |_ev, _window, cx| {
+                            let user = user_confirm.clone();
+                            entity_confirm.update(cx, |this, cx| {
+                                this.delete_selected_user(user, cx);
+                            });
+                        }),
+                    },
+                    theme,
+                    cx,
+                ));
+            }
+            DialogState::ConfirmRevokeKey(key) => {
+                let name = key.name.clone();
+                let key_confirm = key.clone();
+                let entity_cancel = entity.clone();
+                let entity_confirm = entity;
+                return Some(dialog::confirm_dialog(
+                    ConfirmDialogSpec {
+                        id: SharedString::from("account-confirm-revoke-key"),
+                        title: t!("account-keys-revoke-title", name = name),
+                        message: t!("account-keys-revoke-message"),
+                        cancel_label: t!("account-cancel"),
+                        confirm_label: t!("account-keys-revoke-confirm"),
+                        destructive: true,
+                        busy: false,
+                        on_cancel: Box::new(move |_ev, _window, cx| {
+                            entity_cancel.update(cx, |this, cx| {
+                                this.set_dialog(None, cx);
+                            });
+                        }),
+                        on_confirm: Box::new(move |_ev, _window, cx| {
+                            let key = key_confirm.clone();
+                            entity_confirm.update(cx, |this, cx| {
+                                this.revoke_api_key(key, cx);
+                            });
+                        }),
+                    },
+                    theme,
+                    cx,
+                ));
+            }
+            DialogState::AddUser(state) => {
+                let entity_dismiss = entity.clone();
+                let entity_cancel = entity.clone();
+                let entity_save = entity.clone();
+                let entity_admin = entity.clone();
+                let entity_remote = entity.clone();
+                let mut lib_chips = div().flex().flex_wrap().gap_2();
+                for lib in &self.libraries {
+                    let lib_id = lib.id.clone();
+                    let checked = state.enable_all_folders
+                        || state.enabled_folders.iter().any(|id| return id == &lib_id);
+                    let entity_chip = entity.clone();
+                    let label = match checked {
+                        true => format!("{} ✓", lib.name),
+                        false => lib.name.clone(),
+                    };
+                    lib_chips = lib_chips.child(
+                        Button::new(format!("add-user-lib-{}", lib.id))
+                            .ghost()
+                            .small()
+                            .fill(
+                                match checked {
+                                    true => theme.secondary,
+                                    false => theme.popover.opacity(0.45),
+                                },
+                                theme.secondary_hover,
+                            )
+                            .border_1()
+                            .border_color(match checked {
+                                true => theme.primary.opacity(0.45),
+                                false => theme.border.opacity(0.65),
+                            })
+                            .tint(match checked {
+                                true => theme.foreground,
+                                false => theme.muted_foreground,
+                            })
+                            .label(label)
+                            .on_click(move |_ev, _window, cx| {
+                                let lib_id = lib_id.clone();
+                                entity_chip.update(cx, |this, cx| {
+                                    if let Some(DialogState::AddUser(s)) = &mut this.dialog {
+                                        if let Some(pos) =
+                                            s.enabled_folders.iter().position(|id| return id == &lib_id)
+                                        {
+                                            s.enabled_folders.remove(pos);
+                                        } else {
+                                            s.enabled_folders.push(lib_id.clone());
+                                        }
+                                        cx.notify();
+                                    }
+                                });
+                            }),
+                    );
+                }
+                let body = div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                Label::new(t!("account-users-add-title"))
+                                    .text_size(theme.text(Text::Heading))
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(
+                                Label::new(t!(
+                                    "account-users-add-desc",
+                                    server = Self::display_server(&self.session.server)
+                                ))
+                                .text_size(theme.text(Text::Small))
+                                .text_color(theme.muted_foreground),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(
+                                Label::new(t!("account-users-add-username"))
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            )
+                            .child(state.username.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(
+                                Label::new(t!("account-users-add-password"))
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            )
+                            .child(state.password.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(
+                                Label::new(t!("account-users-add-confirm"))
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            )
+                            .child(state.confirm.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(
+                                Label::new(t!("account-users-libraries"))
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            )
+                            .child(lib_chips),
+                    )
+                    .child(Self::toggle_row(
+                        SharedString::from("add-user-admin"),
+                        t!("account-users-admin-toggle"),
+                        None,
+                        state.is_admin,
+                        theme,
+                        move |_ev, _window, cx| {
+                            entity_admin.update(cx, |this, cx| {
+                                if let Some(DialogState::AddUser(s)) = &mut this.dialog {
+                                    s.is_admin = !s.is_admin;
+                                    cx.notify();
+                                }
+                            });
+                        },
+                    ))
+                    .child(Self::toggle_row(
+                        SharedString::from("add-user-remote"),
+                        t!("account-users-remote-toggle"),
+                        None,
+                        state.remote_access,
+                        theme,
+                        move |_ev, _window, cx| {
+                            entity_remote.update(cx, |this, cx| {
+                                if let Some(DialogState::AddUser(s)) = &mut this.dialog {
+                                    s.remote_access = !s.remote_access;
+                                    cx.notify();
+                                }
+                            });
+                        },
+                    ))
+                    .when_some(state.error.clone(), |this, err| {
+                        return this.child(
+                            Label::new(err)
+                                .text_size(theme.text(Text::Small))
+                                .text_color(theme.danger),
+                        );
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap_2()
+                            .pt(px(4.0))
+                            .child(
+                                Button::new("add-user-cancel")
+                                    .outline()
+                                    .small()
+                                    .disabled(state.saving)
+                                    .label(t!("account-cancel"))
+                                    .on_click(move |_ev, _window, cx| {
+                                        entity_cancel.update(cx, |this, cx| {
+                                            this.set_dialog(None, cx);
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("add-user-submit")
+                                    .primary()
+                                    .small()
+                                    .disabled(state.saving)
+                                    .label(t!("account-users-add-submit"))
+                                    .on_click(move |_ev, _window, cx| {
+                                        entity_save.update(cx, |this, cx| {
+                                            this.submit_add_user(cx);
+                                        });
+                                    }),
+                            ),
+                    );
+                return Some(
+                    dialog::dialog_shell(
+                        "account-add-user-dialog",
+                        DIALOG_WIDTH,
+                        theme,
+                        cx,
+                        move |_ev, _window, cx| {
+                            entity_dismiss.update(cx, |this, cx| {
+                                this.set_dialog(None, cx);
+                            });
+                        },
+                        body,
+                    )
+                    .into_any_element(),
+                );
+            }
+            DialogState::ResetPassword(state) => {
+                let entity_dismiss = entity.clone();
+                let entity_cancel = entity.clone();
+                let entity_save = entity.clone();
+                let entity_mode_set = entity.clone();
+                let entity_mode_rm = entity.clone();
+                let entity_signout = entity;
+                let name = state.user.name.clone();
+                let body = div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                Label::new(t!("account-reset-title", name = name.clone()))
+                                    .text_size(theme.text(Text::Heading))
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(
+                                Label::new(t!("account-reset-desc", name = name.clone()))
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("reset-mode-set")
+                            .p(px(12.0))
+                            .rounded(theme.radius)
+                            .border_1()
+                            .border_color(match !state.remove_password {
+                                true => theme.primary.opacity(0.6),
+                                false => theme.border.opacity(0.7),
+                            })
+                            .bg(match !state.remove_password {
+                                true => theme.primary.opacity(0.08),
+                                false => Hsla::transparent_black(),
+                            })
+                            .cursor_pointer()
+                            .on_click(move |_ev, _window, cx| {
+                                entity_mode_set.update(cx, |this, cx| {
+                                    if let Some(DialogState::ResetPassword(s)) = &mut this.dialog {
+                                        s.remove_password = false;
+                                        cx.notify();
+                                    }
+                                });
+                            })
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .size(px(14.0))
+                                            .rounded_full()
+                                            .border_1()
+                                            .border_color(match !state.remove_password {
+                                                true => theme.primary,
+                                                false => theme.muted_foreground,
+                                            })
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .when(!state.remove_password, |this| {
+                                                return this.child(
+                                                    div()
+                                                        .size(px(6.0))
+                                                        .rounded_full()
+                                                        .bg(theme.primary),
+                                                );
+                                            }),
+                                    )
+                                    .child(
+                                        Label::new(t!("account-reset-set-title"))
+                                            .font_weight(FontWeight::MEDIUM),
+                                    ),
+                            )
+                            .child(
+                                Label::new(t!("account-reset-set-desc"))
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            ),
+                    )
+                    .when(!state.remove_password, |this| {
+                        return this
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(6.0))
+                                    .child(
+                                        Label::new(t!("account-reset-new-pw"))
+                                            .text_size(theme.text(Text::Small))
+                                            .text_color(theme.muted_foreground),
+                                    )
+                                    .child(state.new_pw.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(6.0))
+                                    .child(
+                                        Label::new(t!("account-reset-confirm-pw"))
+                                            .text_size(theme.text(Text::Small))
+                                            .text_color(theme.muted_foreground),
+                                    )
+                                    .child(state.confirm_pw.clone()),
+                            );
+                    })
+                    .child(
+                        div()
+                            .id("reset-mode-remove")
+                            .p(px(12.0))
+                            .rounded(theme.radius)
+                            .border_1()
+                            .border_color(match state.remove_password {
+                                true => theme.primary.opacity(0.6),
+                                false => theme.border.opacity(0.7),
+                            })
+                            .bg(match state.remove_password {
+                                true => theme.primary.opacity(0.08),
+                                false => Hsla::transparent_black(),
+                            })
+                            .cursor_pointer()
+                            .on_click(move |_ev, _window, cx| {
+                                entity_mode_rm.update(cx, |this, cx| {
+                                    if let Some(DialogState::ResetPassword(s)) = &mut this.dialog {
+                                        s.remove_password = true;
+                                        cx.notify();
+                                    }
+                                });
+                            })
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .size(px(14.0))
+                                            .rounded_full()
+                                            .border_1()
+                                            .border_color(match state.remove_password {
+                                                true => theme.primary,
+                                                false => theme.muted_foreground,
+                                            })
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .when(state.remove_password, |this| {
+                                                return this.child(
+                                                    div()
+                                                        .size(px(6.0))
+                                                        .rounded_full()
+                                                        .bg(theme.primary),
+                                                );
+                                            }),
+                                    )
+                                    .child(
+                                        Label::new(t!("account-reset-remove-title"))
+                                            .font_weight(FontWeight::MEDIUM),
+                                    ),
+                            )
+                            .child(
+                                Label::new(t!("account-reset-remove-desc", name = name.clone()))
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            ),
+                    )
+                    .child(Self::toggle_row(
+                        SharedString::from("reset-signout-all"),
+                        t!("account-reset-signout-all", name = name),
+                        Some(t!("account-reset-signout-desc")),
+                        state.sign_out_all,
+                        theme,
+                        move |_ev, _window, cx| {
+                            entity_signout.update(cx, |this, cx| {
+                                if let Some(DialogState::ResetPassword(s)) = &mut this.dialog {
+                                    s.sign_out_all = !s.sign_out_all;
+                                    cx.notify();
+                                }
+                            });
+                        },
+                    ))
+                    .when_some(state.error.clone(), |this, err| {
+                        return this.child(
+                            Label::new(err)
+                                .text_size(theme.text(Text::Small))
+                                .text_color(theme.danger),
+                        );
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap_2()
+                            .pt(px(4.0))
+                            .child(
+                                Button::new("reset-pw-cancel")
+                                    .outline()
+                                    .small()
+                                    .disabled(state.saving)
+                                    .label(t!("account-cancel"))
+                                    .on_click(move |_ev, _window, cx| {
+                                        entity_cancel.update(cx, |this, cx| {
+                                            this.set_dialog(None, cx);
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("reset-pw-submit")
+                                    .primary()
+                                    .small()
+                                    .disabled(state.saving)
+                                    .label(t!("account-reset-submit"))
+                                    .on_click(move |_ev, _window, cx| {
+                                        entity_save.update(cx, |this, cx| {
+                                            this.submit_reset_password(cx);
+                                        });
+                                    }),
+                            ),
+                    );
+                return Some(
+                    dialog::dialog_shell(
+                        "account-reset-pw-dialog",
+                        DIALOG_WIDTH,
+                        theme,
+                        cx,
+                        move |_ev, _window, cx| {
+                            entity_dismiss.update(cx, |this, cx| {
+                                this.set_dialog(None, cx);
+                            });
+                        },
+                        body,
+                    )
+                    .into_any_element(),
+                );
+            }
+            DialogState::NewApiKey(state) => {
+                let entity_dismiss = entity.clone();
+                let entity_cancel = entity.clone();
+                let entity_save = entity;
+                let body = div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                Label::new(t!("account-keys-new-title"))
+                                    .text_size(theme.text(Text::Heading))
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(
+                                Label::new(t!("account-keys-new-desc"))
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(
+                                Label::new(t!("account-keys-app-name"))
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            )
+                            .child(state.app_name.clone()),
+                    )
+                    .when_some(state.error.clone(), |this, err| {
+                        return this.child(
+                            Label::new(err)
+                                .text_size(theme.text(Text::Small))
+                                .text_color(theme.danger),
+                        );
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap_2()
+                            .pt(px(4.0))
+                            .child(
+                                Button::new("new-key-cancel")
+                                    .outline()
+                                    .small()
+                                    .disabled(state.saving)
+                                    .label(t!("account-cancel"))
+                                    .on_click(move |_ev, _window, cx| {
+                                        entity_cancel.update(cx, |this, cx| {
+                                            this.set_dialog(None, cx);
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("new-key-submit")
+                                    .primary()
+                                    .small()
+                                    .disabled(state.saving)
+                                    .label(t!("account-keys-create"))
+                                    .on_click(move |_ev, _window, cx| {
+                                        entity_save.update(cx, |this, cx| {
+                                            this.submit_new_api_key(cx);
+                                        });
+                                    }),
+                            ),
+                    );
+                return Some(
+                    dialog::dialog_shell(
+                        "account-new-key-dialog",
+                        DIALOG_WIDTH,
+                        theme,
+                        cx,
+                        move |_ev, _window, cx| {
+                            entity_dismiss.update(cx, |this, cx| {
+                                this.set_dialog(None, cx);
+                            });
+                        },
+                        body,
+                    )
+                    .into_any_element(),
+                );
+            }
+            DialogState::KeyCreated(state) => {
+                let entity_dismiss = entity.clone();
+                let entity_done = entity;
+                let token_copy = state.token.clone();
+                let body = div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                Label::new(t!("account-keys-created-title"))
+                                    .text_size(theme.text(Text::Heading))
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(
+                                Label::new(t!("account-keys-created-desc"))
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .px(px(12.0))
+                            .py(px(10.0))
+                            .rounded(theme.radius)
+                            .bg(theme.background.opacity(0.6))
+                            .border_1()
+                            .border_color(theme.border)
+                            .child(Label::new(state.token.clone()).text_color(theme.foreground)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap_2()
+                            .pt(px(4.0))
+                            .child(
+                                Button::new("created-key-copy")
+                                    .outline()
+                                    .small()
+                                    .label(t!("account-keys-copy"))
+                                    .on_click(move |_ev, _window, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            token_copy.clone(),
+                                        ));
+                                        Toasts::show(Kind::Success, t!("account-keys-copied"), cx);
+                                    }),
+                            )
+                            .child(
+                                Button::new("created-key-done")
+                                    .primary()
+                                    .small()
+                                    .label(t!("account-keys-done"))
+                                    .on_click(move |_ev, _window, cx| {
+                                        entity_done.update(cx, |this, cx| {
+                                            this.set_dialog(None, cx);
+                                        });
+                                    }),
+                            ),
+                    );
+                let _ = state.name.as_str();
+                return Some(
+                    dialog::dialog_shell(
+                        "account-key-created-dialog",
+                        DIALOG_WIDTH,
+                        theme,
+                        cx,
+                        move |_ev, _window, cx| {
+                            entity_dismiss.update(cx, |this, cx| {
+                                this.set_dialog(None, cx);
+                            });
+                        },
+                        body,
+                    )
+                    .into_any_element(),
+                );
             }
             DialogState::MessageStream(state) => {
                 let entity_dismiss = entity.clone();
@@ -4105,7 +6236,10 @@ impl Render for AccountView {
             Section::Profile => self.profile_section(&theme, cx).into_any_element(),
             Section::Sessions => self.sessions_section(&theme, cx).into_any_element(),
             Section::Dashboard => self.dashboard_section(&theme, cx).into_any_element(),
+            Section::Users => self.users_section(&theme, cx).into_any_element(),
             Section::LibrariesTasks => self.libraries_tasks_section(&theme, cx).into_any_element(),
+            Section::Activity => self.activity_section(&theme, cx).into_any_element(),
+            Section::ApiKeys => self.api_keys_section(&theme, cx).into_any_element(),
         };
 
         let content = match mode {
