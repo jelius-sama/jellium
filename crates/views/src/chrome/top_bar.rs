@@ -24,9 +24,19 @@ pub const NARROW_WIDTH: f32 = 700.0;
 const BAR_BUTTON: f32 = 34.0;
 const BAR_GAP: f32 = 6.0;
 const BAR_SIDE: f32 = 14.0;
-/// The search pill's width and height, centered in the bar on the pages that carry one.
+/// The search pill's maximum width and height, centered in the bar on the pages that carry one.
 const PILL_WIDTH: f32 = 440.0;
 const PILL_HEIGHT: f32 = 34.0;
+/// Space occupied by the four left-hand bar buttons (toggle, back, forward, refresh) plus
+/// the gap kept between them and the centered search pill.
+const LEFT_CONTROLS_WIDTH: f32 = BAR_SIDE + BAR_BUTTON * 4.0 + BAR_GAP * 3.0;
+const PILL_MIN_GAP: f32 = 16.0;
+
+/// Computes the centered search pill width so it never overlaps the left-hand buttons.
+fn pill_width(window_width: f32) -> f32 {
+    let available = window_width - (LEFT_CONTROLS_WIDTH + PILL_MIN_GAP) * 2.0;
+    return available.clamp(0.0, PILL_WIDTH);
+}
 
 /// What the top bar asks of the shell: the sidebar's fold, and a fresh look at the page.
 pub enum TopBarEvent {
@@ -110,7 +120,9 @@ impl Render for TopBarView {
         let current = navigation.read(cx).current();
         let can_back = navigation.read(cx).can_go_back();
         let can_forward = navigation.read(cx).can_go_forward();
-        let narrow = f32::from(window.bounds().size.width) < NARROW_WIDTH;
+        let window_width = f32::from(window.bounds().size.width);
+        let narrow = window_width < NARROW_WIDTH;
+        let pill_w = pill_width(window_width);
         // The pill fades with its own spring as the walk enters and leaves the pages that
         // carry one; the library it names is held while it fades out.
         let scope = search_scope(&current);
@@ -212,7 +224,7 @@ impl Render for TopBarView {
                                 Button::new("top-bar-search")
                                     .outline()
                                     .h(px(PILL_HEIGHT))
-                                    .w(px(PILL_WIDTH))
+                                    .w(px(pill_w))
                                     .tint(theme.muted_foreground)
                                     .opacity(pill)
                                     .when(pill < 0.01, |this| this.invisible())
@@ -231,5 +243,27 @@ impl Render for TopBarView {
                     );
                 });
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pill_width_avoids_left_controls_and_caps_at_max() {
+        for width in [700.0, 720.0, 740.0, 760.0, 808.0, 1280.0] {
+            let pill = pill_width(width);
+            let left_edge = (width - pill) / 2.0;
+            assert!(pill <= PILL_WIDTH);
+            assert!(
+                left_edge >= LEFT_CONTROLS_WIDTH + PILL_MIN_GAP,
+                "width={width} pill={pill} left_edge={left_edge}"
+            );
+        }
+        assert_eq!(pill_width(700.0), 332.0);
+        assert_eq!(pill_width(740.0), 372.0);
+        assert_eq!(pill_width(808.0), PILL_WIDTH);
+        assert_eq!(pill_width(1280.0), PILL_WIDTH);
     }
 }
