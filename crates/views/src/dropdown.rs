@@ -1177,9 +1177,17 @@ impl Render for DropdownView {
                     .left_0()
                     .right_0()
                     .bottom_0()
+                    .occlude()
                     .on_click(cx.listener(|_this, _event, _window, cx| {
                         cx.emit(DropdownEvent::Close);
-                    })),
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|_this, _event, _window, cx| {
+                            cx.stop_propagation();
+                            cx.emit(DropdownEvent::Close);
+                        }),
+                    ),
             )
             .child(panel)
             .children(collections);
