@@ -30,6 +30,9 @@ pub const POSTER_HEIGHT: f32 = 225.0;
 pub const POSTER_MIN_WIDTH: f32 = 140.0;
 pub const ART_RADIUS: f32 = 8.0;
 pub const PROGRESS_HEIGHT: f32 = 4.0;
+const PROGRESS_UNWATCHED: f32 = 0.05;
+const PROGRESS_MIN_ACTIVE: f32 = 0.04;
+const PROGRESS_MAX_INCOMPLETE: f32 = 0.96;
 /// Inner padding and border reserved inside `CardView` so the focus ring never clips against
 /// horizontal scroll containers or `.pressing(...)` layer bounds.
 pub const CARD_FOCUS_PAD: f32 = 4.0;
@@ -73,6 +76,31 @@ pub fn grid_layout(available_width: f32, wide: bool, grid_gap: f32) -> GridLayou
         outer_width,
         col_gap,
     };
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum WatchState {
+    Unwatched,
+    InProgress(f32),
+    Complete,
+}
+
+/// Classifies a card's watch progress bar state, clamping partial bars so they stay
+/// visibly started and visibly distinct from a completed (100%) item.
+fn watch_state(item: &Item) -> Option<WatchState> {
+    if matches!(item.kind, Kind::Playlist | Kind::Other) {
+        return None;
+    }
+    if item.played {
+        return Some(WatchState::Complete);
+    }
+    let raw = item.progress().or(item.played_percentage).unwrap_or(0.0);
+    if raw > 0.0 {
+        return Some(WatchState::InProgress(
+            raw.clamp(PROGRESS_MIN_ACTIVE, PROGRESS_MAX_INCOMPLETE),
+        ));
+    }
+    return Some(WatchState::Unwatched);
 }
 
 /// Events emitted from a card to the screen that owns it.
@@ -234,6 +262,13 @@ impl Render for CardView {
             false => Hsla::transparent_black(),
         };
 
+        let watch = watch_state(item).map(|state| {
+            return match state {
+                WatchState::Unwatched => (PROGRESS_UNWATCHED, theme.status_warning),
+                WatchState::InProgress(share) => (share, theme.progress_bar),
+                WatchState::Complete => (1.0, theme.status_success),
+            };
+        });
         let card = div()
             .id(self.key())
             .flex()
@@ -251,6 +286,8 @@ impl Render for CardView {
                     .flex_none()
                     .w(px(width))
                     .h(px(height))
+                    .rounded(px(ART_RADIUS))
+                    .overflow_hidden()
                     .child(
                         Artwork::new(self.cover.clone())
                             .size(px(width))
@@ -258,35 +295,32 @@ impl Render for CardView {
                             .sampled_at(px(sample_width))
                             .corner_radius(px(ART_RADIUS)),
                     )
+                    .when_some(watch, |this, (share, color)| {
+                        return this.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .bottom_0()
+                                .h(px(PROGRESS_HEIGHT))
+                                .bg(Hsla::black().opacity(0.45))
+                                .child(div().h_full().w(px(width * share)).bg(color)),
+                        );
+                    })
                     .when(self.wide, |this| {
-                        return this
-                            .when_some(item.progress(), |this, share| {
-                                return this.child(
-                                    div()
-                                        .absolute()
-                                        .left_0()
-                                        .right_0()
-                                        .bottom_0()
-                                        .h(px(PROGRESS_HEIGHT))
-                                        .bg(Hsla::black().opacity(0.4))
-                                        .child(
-                                            div().h_full().w(px(width * share)).bg(theme.primary),
-                                        ),
-                                );
-                            })
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left(px(OVERLAY_INSET))
-                                    .right(px(OVERLAY_INSET))
-                                    .bottom(px(OVERLAY_INSET + PROGRESS_HEIGHT))
-                                    .child(
-                                        Label::new(item.name.clone())
-                                            .text_size(theme.text(Text::Label))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(gpui::white()),
-                                    ),
-                            );
+                        return this.child(
+                            div()
+                                .absolute()
+                                .left(px(OVERLAY_INSET))
+                                .right(px(OVERLAY_INSET))
+                                .bottom(px(OVERLAY_INSET + PROGRESS_HEIGHT))
+                                .child(
+                                    Label::new(item.name.clone())
+                                        .text_size(theme.text(Text::Label))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(gpui::white()),
+                                ),
+                        );
                     })
                     .when(self.favorite_button, |this| {
                         let favorite_label = match item.favorite {
@@ -573,5 +607,56 @@ mod tests {
         assert_eq!(layout.outer_width, 1.0);
         assert_eq!(layout.card_width, 1.0);
         assert_eq!(layout.card_height, 1.0);
+    }
+
+    fn sample_item(kind: Kind, played: bool, played_percentage: Option<f32>) -> Item {
+        return Item {
+            id: "i1".into(),
+            name: "Item".into(),
+            kind,
+            year: None,
+            genres: vec![],
+            runtime: None,
+            position: None,
+            played,
+            played_percentage,
+            favorite: false,
+            series: None,
+            season: None,
+            episode: None,
+            children: 0,
+            cover: None,
+            entry: None,
+            last_played: None,
+        };
+    }
+
+    #[test]
+    fn watch_state_distinguishes_unwatched_partial_and_complete() {
+        assert_eq!(
+            watch_state(&sample_item(Kind::Movie, false, None)),
+            Some(WatchState::Unwatched)
+        );
+        assert_eq!(
+            watch_state(&sample_item(Kind::Series, false, Some(0.0))),
+            Some(WatchState::Unwatched)
+        );
+        assert_eq!(
+            watch_state(&sample_item(Kind::Series, false, Some(0.005))),
+            Some(WatchState::InProgress(PROGRESS_MIN_ACTIVE))
+        );
+        assert_eq!(
+            watch_state(&sample_item(Kind::Series, false, Some(0.5))),
+            Some(WatchState::InProgress(0.5))
+        );
+        assert_eq!(
+            watch_state(&sample_item(Kind::Series, false, Some(0.995))),
+            Some(WatchState::InProgress(PROGRESS_MAX_INCOMPLETE))
+        );
+        assert_eq!(
+            watch_state(&sample_item(Kind::Series, true, Some(1.0))),
+            Some(WatchState::Complete)
+        );
+        assert_eq!(watch_state(&sample_item(Kind::Playlist, false, None)), None);
     }
 }

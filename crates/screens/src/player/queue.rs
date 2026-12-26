@@ -469,6 +469,7 @@ mod tests {
             runtime: Some(Duration::from_secs(1200)),
             position: pos_secs.map(Duration::from_secs),
             played,
+            played_percentage: None,
             favorite: false,
             series: None,
             season: None,

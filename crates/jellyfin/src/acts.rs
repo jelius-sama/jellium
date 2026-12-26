@@ -439,6 +439,7 @@ mod tests {
             runtime: None,
             position: None,
             played: false,
+            played_percentage: None,
             favorite: false,
             series: None,
             season: None,
