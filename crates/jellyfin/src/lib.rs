@@ -8,6 +8,7 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
+mod account;
 mod acts;
 mod auth;
 mod client;
@@ -20,6 +21,9 @@ mod wire;
 
 use std::fmt;
 
+pub use account::{
+    UserProfile, avatar_url, change_password, delete_avatar, upload_avatar, user_profile,
+};
 pub use acts::{
     ItemState, Playlist, RefreshMode, add_to_playlist, create_playlist, delete_playlist, favorite,
     item, played, playlist_cover, playlist_entries, playlists, refresh, remove_from_playlist,

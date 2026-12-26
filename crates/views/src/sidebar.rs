@@ -101,6 +101,7 @@ const SETTINGS: Entry = Entry {
 /// draw time, and an entry's press walks the navigation itself.
 pub struct SidebarView {
     session: Session,
+    is_admin: bool,
     libraries: Vec<MediaLibrary>,
     scrollbar: Entity<Scrollbar>,
 }
@@ -111,11 +112,21 @@ impl SidebarView {
         let scrollbar = cx.new(move |_| Scrollbar::new(ScrollHandle::new()).watching(me));
         let mut this = Self {
             session,
+            is_admin: false,
             libraries: Vec::new(),
             scrollbar,
         };
         this.fetch_libraries(cx);
         return this;
+    }
+
+    /// Updates whether the signed-in account holds administrator permissions, showing or
+    /// hiding the compact `Admin` badge beside the username in the footer.
+    pub fn set_admin(&mut self, is_admin: bool, cx: &mut Context<Self>) {
+        if self.is_admin != is_admin {
+            self.is_admin = is_admin;
+            cx.notify();
+        }
     }
 
     fn fetch_libraries(&mut self, cx: &mut Context<Self>) {
@@ -310,10 +321,33 @@ impl SidebarView {
                             .flex_col()
                             .min_w_0()
                             .child(
-                                Label::new(self.session.username.clone())
-                                    .text_color(match on {
-                                        true => theme.foreground,
-                                        false => theme.muted_foreground,
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .min_w_0()
+                                    .child(
+                                        Label::new(self.session.username.clone())
+                                            .text_color(match on {
+                                                true => theme.foreground,
+                                                false => theme.muted_foreground,
+                                            }),
+                                    )
+                                    .when(self.is_admin, |this| {
+                                        return this.child(
+                                            div()
+                                                .flex_none()
+                                                .px(px(6.0))
+                                                .py(px(1.0))
+                                                .rounded_full()
+                                                .bg(theme.primary.opacity(0.18))
+                                                .border_1()
+                                                .border_color(theme.primary.opacity(0.35))
+                                                .text_size(px(10.0))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(theme.primary)
+                                                .child(t!("sidebar-admin-badge")),
+                                        );
                                     }),
                             )
                             .child(
