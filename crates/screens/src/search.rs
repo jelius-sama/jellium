@@ -3,12 +3,14 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Global,
-    Hsla, IntoElement, KeyDownEvent, MouseButton, Render, ScrollHandle, SharedString, Window, div,
-    prelude::*, px, svg,
+    AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    Global, Hsla, IntoElement, KeyDownEvent, MouseButton, Pixels, Render, ScrollHandle,
+    SharedString, Window, div, prelude::*, px, svg,
 };
 
 use i18n::{lookup, t};
@@ -18,7 +20,7 @@ use ui::{
     ActiveTheme as _, Artwork, Button, Input, Kbd, Label, Scrollbar, Scroller, Springs, Sprung,
     TabBar, Text, Wash,
 };
-use views::cards::{self, CardEvent, CardView};
+use views::cards::{self, CARD_FOCUS_INSET, CardEvent, CardView, GridLayout};
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
 use views::image_quality;
 use views::pick;
@@ -31,6 +33,7 @@ const PALETTE_LIMIT: usize = 20;
 const PAGE_LIMIT: usize = 60;
 const HISTORY_LIMIT: usize = 10;
 const PANEL_PAD: f32 = 32.0;
+const GRID_GAP: f32 = 16.0;
 const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
 const WASH_HEIGHT: f32 = 300.0;
 const PERSON_SIZE: f32 = 88.0;
@@ -1008,6 +1011,8 @@ pub struct SearchView {
     loading: bool,
     search_gen: u64,
     cards: Vec<Entity<CardView>>,
+    card_width: Rc<Cell<f32>>,
+    scroller_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     scrollbar: Entity<Scrollbar>,
     focus_handle: FocusHandle,
     needs_focus: bool,
@@ -1035,6 +1040,7 @@ impl SearchView {
         let scrollbar = cx.new(move |_| Scrollbar::new(ScrollHandle::new()).watching(me));
         let history = storage::all_search_history(HISTORY_LIMIT);
 
+        let initial_layout = cards::grid_layout(0.0, false, GRID_GAP);
         let mut this = Self {
             session: session.clone(),
             input,
@@ -1047,6 +1053,8 @@ impl SearchView {
             loading: false,
             search_gen: 0,
             cards: Vec::new(),
+            card_width: Rc::new(Cell::new(initial_layout.card_width)),
+            scroller_bounds: Rc::new(Cell::new(None)),
             scrollbar,
             focus_handle: cx.focus_handle(),
             needs_focus: true,
@@ -1173,7 +1181,10 @@ impl SearchView {
         let mut built = Vec::new();
         for item in &self.results.items {
             let to = destination_for_item(item);
-            let card = cx.new(|cx| return cards::card(&self.session, item, false, to, cx));
+            let width = self.card_width.clone();
+            let card = cx.new(|cx| {
+                return cards::card(&self.session, item, false, to, cx).with_shared_width(width);
+            });
             cx.subscribe(&card, Self::on_card_event).detach();
             built.push(card);
         }
@@ -1362,7 +1373,36 @@ impl SearchView {
         return col.into_any_element();
     }
 
-    fn results_state(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn card_grid(&self, cards: &[Entity<CardView>], layout: GridLayout) -> AnyElement {
+        let rows: Vec<AnyElement> = cards
+            .chunks(layout.cols)
+            .map(|chunk| {
+                return div()
+                    .flex()
+                    .gap(px(layout.col_gap))
+                    .children(
+                        chunk
+                            .iter()
+                            .cloned()
+                            .map(|card| return card.into_any_element()),
+                    )
+                    .into_any_element();
+            })
+            .collect();
+        return div()
+            .flex()
+            .flex_col()
+            .gap(px(GRID_GAP - CARD_FOCUS_INSET))
+            .children(rows)
+            .into_any_element();
+    }
+
+    fn results_state(
+        &self,
+        layout: GridLayout,
+        theme: &ui::Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let movies: Vec<Entity<CardView>> = self
             .cards
             .iter()
@@ -1520,7 +1560,7 @@ impl SearchView {
                             .text_size(theme.text(Text::Title))
                             .font_weight(FontWeight::SEMIBOLD),
                     )
-                    .child(div().flex().flex_wrap().gap_4().children(movies)),
+                    .child(self.card_grid(&movies, layout)),
             );
         }
 
@@ -1535,7 +1575,7 @@ impl SearchView {
                             .text_size(theme.text(Text::Title))
                             .font_weight(FontWeight::SEMIBOLD),
                     )
-                    .child(div().flex().flex_wrap().gap_4().children(shows)),
+                    .child(self.card_grid(&shows, layout)),
             );
         }
 
@@ -1550,7 +1590,7 @@ impl SearchView {
                             .text_size(theme.text(Text::Title))
                             .font_weight(FontWeight::SEMIBOLD),
                     )
-                    .child(div().flex().flex_wrap().gap_4().children(episodes)),
+                    .child(self.card_grid(&episodes, layout)),
             );
         }
 
@@ -1627,17 +1667,25 @@ impl Render for SearchView {
             });
         }
         let theme = *cx.theme();
-        let narrow = f32::from(window.bounds().size.width) < NARROW_WIDTH;
+        let window_width = f32::from(window.bounds().size.width);
+        let narrow = window_width < NARROW_WIDTH;
         let head = match narrow {
             true => NARROW_HEAD,
             false => PANEL_PAD,
         };
+        let available_width = match self.scroller_bounds.get() {
+            Some(bounds) if f32::from(bounds.size.width) > 0.0 => f32::from(bounds.size.width),
+            _ => (window_width - PANEL_PAD * 2.0).max(0.0),
+        };
+        let layout = cards::grid_layout(available_width, false, GRID_GAP);
+        self.card_width.set(layout.card_width);
         let has_query = !self.query.trim().is_empty() || self.active_genre.is_some();
         let body = if has_query {
-            self.results_state(&theme, cx)
+            self.results_state(layout, &theme, cx)
         } else {
             self.empty_state(&theme, cx)
         };
+        let scroller_bounds = self.scroller_bounds.clone();
         let wash = div()
             .absolute()
             .top_0()
@@ -1692,12 +1740,18 @@ impl Render for SearchView {
                             }),
                     )
                     .child(
-                        div().flex_1().min_h_0().child(
-                            Scroller::new("search-scroll", &self.scrollbar)
-                                .size_full()
-                                .pb(px(PANEL_PAD))
-                                .child(body),
-                        ),
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .on_children_prepainted(move |bounds, _window, _cx| {
+                                scroller_bounds.set(bounds.into_iter().next());
+                            })
+                            .child(
+                                Scroller::new("search-scroll", &self.scrollbar)
+                                    .size_full()
+                                    .pb(px(PANEL_PAD))
+                                    .child(body),
+                            ),
                     ),
             );
     }
