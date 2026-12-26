@@ -756,6 +756,10 @@ impl Render for RecentsView {
             true => NARROW_HEAD,
             false => PANEL_PAD,
         };
+        let wash_radius = match narrow {
+            true => px(0.),
+            false => theme.radius,
+        };
 
         if matches!(self.load, Load::Ready)
             && self.has_more
@@ -788,7 +792,7 @@ impl Render for RecentsView {
             .relative()
             .flex()
             .flex_col()
-            .children(self.wash(theme.radius))
+            .children(self.wash(wash_radius))
             .child(
                 div()
                     .size_full()

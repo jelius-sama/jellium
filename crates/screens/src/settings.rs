@@ -33,12 +33,12 @@ use views::image_quality::{self, ArtQuality};
 use views::nav_keys::{self, NavMode};
 
 const PANEL_PAD: f32 = 32.0;
+const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
 const NAV_WIDTH: f32 = 192.0;
 const NAV_GAP: f32 = 28.0;
 const CONTENT_MAX_WIDTH: f32 = 740.0;
 const WASH_HEIGHT: f32 = 300.0;
 const WASH_ALPHA: f32 = 0.35;
-const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
 const ENTRY_HEIGHT: f32 = 36.0;
 const ENTRY_ICON: f32 = 16.0;
 const SECTION_ENTER_SPAN: Duration = Duration::from_millis(220);

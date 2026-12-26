@@ -38,12 +38,12 @@ const ROW_SCROLL_PAD: f32 = 2.0;
 const SECTION_REVEAL_PAD: f32 = 48.0;
 const WASH_HEIGHT: f32 = 360.0;
 const WASH_ALPHA: f32 = 0.5;
+const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
 const ROUND_BUTTON: f32 = 40.0;
 const BUTTON_GAP: f32 = 10.0;
 const RESUME_LIMIT: usize = 12;
 const RECENT_LIMIT: usize = 12;
 const PALETTE_EDGE: u32 = 300;
-const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
 
 pub enum HomeEvent {
     Dropdown(gpui::Entity<DropdownView>),
@@ -1099,6 +1099,10 @@ impl Render for HomeView {
             true => NARROW_HEAD,
             false => PANEL_PAD,
         };
+        let wash_radius = match narrow {
+            true => px(0.),
+            false => cx.theme().radius,
+        };
         let body = match &self.load {
             Load::Loading => self.skeleton().into_any_element(),
             Load::Failed(err) => self.failed(err, cx).into_any_element(),
@@ -1122,7 +1126,7 @@ impl Render for HomeView {
             .relative()
             .flex()
             .flex_col()
-            .children(self.wash(cx.theme().radius))
+            .children(self.wash(wash_radius))
             .child(
                 div()
                     .size_full()

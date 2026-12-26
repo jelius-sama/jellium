@@ -1858,6 +1858,10 @@ impl Render for LibraryView {
             true => NARROW_HEAD,
             false => PANEL_PAD,
         };
+        let wash_radius = match narrow {
+            true => px(0.),
+            false => theme.radius,
+        };
         let panel_width = match self.scroller_bounds.get() {
             Some(bounds) if f32::from(bounds.size.width) > 0.0 => f32::from(bounds.size.width),
             _ => window_width,
@@ -1909,7 +1913,7 @@ impl Render for LibraryView {
             .relative()
             .flex()
             .flex_col()
-            .children(self.wash(theme.radius))
+            .children(self.wash(wash_radius))
             .child(
                 div()
                     .size_full()

@@ -39,8 +39,8 @@ const AVATAR_SIZE: f32 = 76.0;
 const ROUND_BUTTON: f32 = 40.0;
 const WASH_HEIGHT: f32 = 360.0;
 const WASH_ALPHA: f32 = 0.5;
-const PALETTE_EDGE: u32 = 300;
 const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
+const PALETTE_EDGE: u32 = 300;
 
 pub enum DetailEvent {
     Dropdown(Entity<DropdownView>),
@@ -1249,6 +1249,10 @@ impl Render for DetailView {
             true => NARROW_HEAD,
             false => PANEL_PAD,
         };
+        let wash_radius = match narrow {
+            true => px(0.),
+            false => theme.radius,
+        };
         let body = match &self.load {
             Load::Loading => self.skeleton().into_any_element(),
             Load::Failed(err) => self.failed(err, cx).into_any_element(),
@@ -1270,7 +1274,7 @@ impl Render for DetailView {
             .relative()
             .flex()
             .flex_col()
-            .children(self.wash(theme.radius))
+            .children(self.wash(wash_radius))
             .child(
                 div()
                     .size_full()
