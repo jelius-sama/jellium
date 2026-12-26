@@ -40,6 +40,7 @@ use screens::settings::{SettingsEvent, SettingsView};
 use screens::splash::SplashView;
 use views::chrome::toasts::ToastStack;
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH, TopBarEvent, TopBarView, search_scope};
+use views::dialog::DialogOverlay;
 use views::dropdown::{DropdownEvent, DropdownView};
 use views::sidebar::SidebarView;
 
@@ -141,6 +142,8 @@ pub struct RootView {
     /// The dropdown a page opened for one of its items, drawn at the window's foot so it
     /// stands over whatever opened it.
     dropdown: Option<Entity<DropdownView>>,
+    /// Active glass modal dialog rendered over the full window (sidebar, top bar, and page).
+    dialog: Option<Entity<DialogOverlay>>,
     /// Scoped command-palette search overlay opened from the top-bar pill or `/`.
     search_palette: Option<Entity<SearchPaletteView>>,
     session: Option<Session>,
@@ -179,6 +182,7 @@ impl RootView {
             narrow: false,
             stack,
             dropdown: None,
+            dialog: None,
             search_palette: None,
             session: None,
             discord,
@@ -200,7 +204,12 @@ impl RootView {
             let mods = event.keystroke.modifiers;
             if key == "escape" {
                 let _ = weak.update(cx, |this, cx| {
-                    if let Some(palette) = this.search_palette.clone() {
+                    if let Some(dialog) = this.dialog.take() {
+                        let dismiss = dialog.read(cx).dismiss_action();
+                        dismiss(cx);
+                        this.refocus_screen = true;
+                        cx.notify();
+                    } else if let Some(palette) = this.search_palette.clone() {
                         palette.update(cx, |p, cx| p.begin_close(false, cx));
                     } else if this.dropdown.is_some() {
                         this.dropdown = None;
@@ -214,7 +223,7 @@ impl RootView {
                 || (key == "k" && mods.control && !mods.alt)
             {
                 let _ = weak.update(cx, |this, cx| {
-                    if this.search_palette.is_some() || this.session.is_none() {
+                    if this.dialog.is_some() || this.search_palette.is_some() || this.session.is_none() {
                         return;
                     }
                     let current = router::trail(cx).read(cx).current();
@@ -632,12 +641,40 @@ impl RootView {
 
     /// Takes the session the pages run under, and with it the sidebar that walks for it.
     fn set_session(&mut self, session: Option<Session>, cx: &mut Context<Self>) {
+        if session.is_none() {
+            self.dialog = None;
+        }
         self.notifications.set_session(session.clone());
-        self.session = session;
+        self.session = session.clone();
         self.sidebar = self
             .session
             .as_ref()
             .map(|session| Self::open_sidebar(session, cx));
+        if let Some(session) = session {
+            let check = session.clone();
+            cx.spawn(async move |this, cx| {
+                let profile = cx
+                    .background_executor()
+                    .spawn(async move {
+                        return jellyfin::user_profile(&check);
+                    })
+                    .await;
+                if let Ok(profile) = profile {
+                    let _ = this.update(cx, |this, cx| {
+                        let still_same = this.session.as_ref().is_some_and(|active| {
+                            return active.server == session.server
+                                && active.user_id == session.user_id;
+                        });
+                        if still_same && let Some(sidebar) = &this.sidebar {
+                            sidebar.update(cx, |sidebar, cx| {
+                                sidebar.set_admin(profile.is_admin, cx);
+                            });
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
     }
 
     /// The page on show, or the run of a swap mid-slide: the leaving and the arriving page
@@ -1104,6 +1141,24 @@ impl RootView {
                 })
                 .detach();
             }
+            AccountEvent::ProfileLoaded { is_admin } => {
+                if let Some(sidebar) = &this.sidebar {
+                    let is_admin = *is_admin;
+                    sidebar.update(cx, |sidebar, cx| {
+                        sidebar.set_admin(is_admin, cx);
+                    });
+                }
+            }
+            AccountEvent::SessionUpdated(stored) => {
+                let stored = stored.as_ref().clone();
+                if stored.is_active {
+                    this.set_session(Some(stored.session), cx);
+                }
+            }
+            AccountEvent::Dialog(overlay) => {
+                this.dialog = overlay.clone();
+                cx.notify();
+            }
         }
     }
 
@@ -1116,6 +1171,15 @@ impl RootView {
             let kept = cx
                 .background_executor()
                 .spawn(async {
+                    if let Some(raw_id) = storage::load_meta("launch_session_id")
+                        && let Ok(id) = raw_id.trim().parse::<i64>()
+                        && let Some(chosen) = storage::load_sessions()
+                            .into_iter()
+                            .find(|item| return item.id == id)
+                    {
+                        let _ = storage::set_active_session(chosen.id);
+                        return Some(chosen);
+                    }
                     return storage::load_active_session();
                 })
                 .await;
@@ -1560,6 +1624,9 @@ impl Render for RootView {
                     })
                     .when_some(self.search_palette.clone(), |this, palette| {
                         return this.child(palette);
+                    })
+                    .when_some(self.dialog.clone(), |this, dialog| {
+                        return this.child(dialog);
                     })
                     .child(ui::lingers())
                     .child(self.stack.clone())

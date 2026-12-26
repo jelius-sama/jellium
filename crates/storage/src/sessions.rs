@@ -20,12 +20,23 @@ pub struct StoredSession {
     /// UTC date string in `YYYY-MM-DD` format when known (`None` for migrated legacy rows).
     pub signed_in_at: Option<String>,
     pub is_active: bool,
+    /// Optional user-chosen display label for this saved account on this machine.
+    pub label: Option<String>,
 }
 
 impl StoredSession {
     /// Returns true when this row matches the server and user of `session`.
     pub fn matches(&self, session: &Session) -> bool {
         return self.session.server == session.server && self.session.user_id == session.user_id;
+    }
+
+    /// Returns the user-chosen label when non-empty, falling back to the account username.
+    pub fn display_name(&self) -> &str {
+        return self
+            .label
+            .as_deref()
+            .filter(|label| return !label.trim().is_empty())
+            .unwrap_or(&self.session.username);
     }
 }
 
@@ -146,6 +157,10 @@ fn row_to_stored(row: &Row<'_>) -> Result<StoredSession, rusqlite::Error> {
         Ok(v) => v,
         Err(err) => return Err(err),
     };
+    let label: Option<String> = match row.get(10) {
+        Ok(v) => v,
+        Err(err) => return Err(err),
+    };
     return Ok(StoredSession {
         id,
         session: Session {
@@ -159,6 +174,7 @@ fn row_to_stored(row: &Row<'_>) -> Result<StoredSession, rusqlite::Error> {
         },
         signed_in_at: signed_in_at.filter(|date| !date.is_empty()),
         is_active: active_flag != 0,
+        label: label.filter(|label| return !label.trim().is_empty()),
     });
 }
 
@@ -166,7 +182,7 @@ fn row_to_stored(row: &Row<'_>) -> Result<StoredSession, rusqlite::Error> {
 pub(crate) fn read_active_session(connection: &Connection) -> Option<StoredSession> {
     let result = connection.query_row(
         "SELECT id, server, server_name, server_version, user_id, username, token, device_id, \
-                signed_in_at, is_active \
+                signed_in_at, is_active, label \
          FROM sessions WHERE is_active = 1 LIMIT 1",
         [],
         row_to_stored,
@@ -178,7 +194,7 @@ pub(crate) fn read_active_session(connection: &Connection) -> Option<StoredSessi
 pub(crate) fn read_all_sessions(connection: &Connection) -> Vec<StoredSession> {
     let mut stmt = match connection.prepare(
         "SELECT id, server, server_name, server_version, user_id, username, token, device_id, \
-                signed_in_at, is_active \
+                signed_in_at, is_active, label \
          FROM sessions ORDER BY is_active DESC, id DESC",
     ) {
         Ok(stmt) => stmt,
@@ -236,7 +252,7 @@ pub(crate) fn write_session(
     }
     let stored = match tx.query_row(
         "SELECT id, server, server_name, server_version, user_id, username, token, device_id, \
-                signed_in_at, is_active \
+                signed_in_at, is_active, label \
          FROM sessions WHERE server = ?1 AND user_id = ?2",
         params![session.server, session.user_id],
         row_to_stored,
@@ -282,7 +298,7 @@ pub(crate) fn activate_session(
     }
     let stored = match tx.query_row(
         "SELECT id, server, server_name, server_version, user_id, username, token, device_id, \
-                signed_in_at, is_active \
+                signed_in_at, is_active, label \
          FROM sessions WHERE id = ?1",
         params![id],
         row_to_stored,
@@ -308,6 +324,73 @@ pub(crate) fn forget_active_session(connection: &Connection) -> Result<(), Stora
 pub(crate) fn remove_session(connection: &Connection, id: i64) -> Result<(), StorageError> {
     return match connection.execute("DELETE FROM sessions WHERE id = ?1", params![id]) {
         Ok(_) => Ok(()),
+        Err(err) => Err(StorageError::Sqlite(err)),
+    };
+}
+
+/// Updates a saved session's label and optionally replaces its server/account credentials.
+pub(crate) fn edit_session(
+    connection: &mut Connection,
+    id: i64,
+    label: Option<&str>,
+    updated: Option<&Session>,
+    signed_in_at: &str,
+) -> Result<Option<StoredSession>, StorageError> {
+    let clean_label = label
+        .map(str::trim)
+        .filter(|value| return !value.is_empty());
+    let tx = match connection.transaction() {
+        Ok(tx) => tx,
+        Err(err) => return Err(StorageError::Sqlite(err)),
+    };
+    let rows = match updated {
+        Some(session) => tx.execute(
+            "UPDATE sessions SET \
+                label = ?1, \
+                server = ?2, \
+                server_name = ?3, \
+                server_version = ?4, \
+                user_id = ?5, \
+                username = ?6, \
+                token = ?7, \
+                device_id = ?8, \
+                signed_in_at = ?9 \
+             WHERE id = ?10",
+            params![
+                clean_label,
+                session.server,
+                session.server_name,
+                session.server_version,
+                session.user_id,
+                session.username,
+                session.token,
+                session.device_id,
+                signed_in_at,
+                id,
+            ],
+        ),
+        None => tx.execute(
+            "UPDATE sessions SET label = ?1 WHERE id = ?2",
+            params![clean_label, id],
+        ),
+    };
+    match rows {
+        Ok(0) => return Ok(None),
+        Ok(_) => {}
+        Err(err) => return Err(StorageError::Sqlite(err)),
+    }
+    let stored = match tx.query_row(
+        "SELECT id, server, server_name, server_version, user_id, username, token, device_id, \
+                signed_in_at, is_active, label \
+         FROM sessions WHERE id = ?1",
+        params![id],
+        row_to_stored,
+    ) {
+        Ok(stored) => stored,
+        Err(err) => return Err(StorageError::Sqlite(err)),
+    };
+    return match tx.commit() {
+        Ok(()) => Ok(Some(stored)),
         Err(err) => Err(StorageError::Sqlite(err)),
     };
 }

@@ -8,6 +8,7 @@
 pub mod branding;
 pub mod cards;
 pub mod chrome;
+pub mod dialog;
 pub mod dropdown;
 pub mod image_quality;
 pub mod media_row;

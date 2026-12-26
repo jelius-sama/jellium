@@ -27,7 +27,7 @@ pub use settings::{
 const FILE: &str = "jellium.db";
 
 /// Current schema version tracked via SQLite `PRAGMA user_version`.
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 /// The tables the database starts with, made whenever it is opened and missing.
 const SCHEMA: &str = "
@@ -42,6 +42,7 @@ const SCHEMA: &str = "
         device_id TEXT NOT NULL,
         signed_in_at TEXT,
         is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
+        label TEXT,
         UNIQUE (server, user_id)
     );
     CREATE TABLE IF NOT EXISTS settings (
@@ -230,6 +231,20 @@ fn migrate_schema(connection: &mut Connection) -> Result<(), StorageError> {
             return Err(StorageError::Sqlite(err));
         }
     }
+    if version < 5 {
+        let has_label = match tx.prepare("PRAGMA table_info(sessions)") {
+            Ok(mut stmt) => match stmt.query_map([], |row| return row.get::<_, String>(1)) {
+                Ok(rows) => rows.flatten().any(|col| return col == "label"),
+                Err(err) => return Err(StorageError::Sqlite(err)),
+            },
+            Err(err) => return Err(StorageError::Sqlite(err)),
+        };
+        if !has_label
+            && let Err(err) = tx.execute("ALTER TABLE sessions ADD COLUMN label TEXT", [])
+        {
+            return Err(StorageError::Sqlite(err));
+        }
+    }
     if let Err(err) = tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};")) {
         return Err(StorageError::Sqlite(err));
     }
@@ -329,6 +344,19 @@ pub fn clear_session() -> Result<(), StorageError> {
 /// Deletes a specific saved session row by database id.
 pub fn delete_session(id: i64) -> Result<(), StorageError> {
     return with_db(|connection| return sessions::remove_session(connection, id));
+}
+
+/// Updates the custom label on a saved session row, and optionally replaces its stored
+/// credentials/server metadata when the user re-authenticated via the edit dialog.
+pub fn update_session(
+    id: i64,
+    label: Option<&str>,
+    updated: Option<&Session>,
+) -> Result<Option<StoredSession>, StorageError> {
+    let date = sessions::today_iso();
+    return with_db(|connection| {
+        return sessions::edit_session(connection, id, label, updated, &date);
+    });
 }
 
 /// Loads persisted user settings, falling back to defaults for any missing values.
@@ -764,6 +792,61 @@ mod tests {
             meta::read_meta(&conn, "log_last_cleanup").as_deref(),
             Some("1700000000")
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn migrates_v4_sessions_adding_label_and_updates_in_place() {
+        let path = scratch();
+        let raw = Connection::open(&path).expect("open raw db");
+        raw.execute_batch(
+            "CREATE TABLE sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                server TEXT NOT NULL,
+                server_name TEXT,
+                server_version TEXT,
+                user_id TEXT NOT NULL,
+                username TEXT NOT NULL,
+                token TEXT NOT NULL,
+                device_id TEXT NOT NULL,
+                signed_in_at TEXT,
+                is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
+                UNIQUE (server, user_id)
+            );
+            INSERT INTO sessions (server, user_id, username, token, device_id, signed_in_at, is_active)
+            VALUES ('https://tv.local', 'u1', 'kazuma', 'tok-1', 'dev-1', '2026-11-12', 1);
+            PRAGMA user_version = 4;",
+        )
+        .expect("seed v4 sessions");
+        drop(raw);
+
+        let mut conn = open_at(&path).expect("open with v5 migration");
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| return row.get(0))
+            .expect("read user_version");
+        assert_eq!(version, SCHEMA_VERSION);
+        let active = sessions::read_active_session(&conn).expect("active session");
+        assert!(active.label.is_none());
+
+        let edited = sessions::edit_session(&mut conn, active.id, Some("Home"), None, "2026-12-26")
+            .expect("edit label")
+            .expect("row exists");
+        assert_eq!(edited.label.as_deref(), Some("Home"));
+        assert_eq!(edited.session.token, "tok-1");
+
+        // Re-signing in preserves the user's custom label.
+        let mut renewed = edited.session.clone();
+        renewed.token = "tok-2".to_owned();
+        let upserted =
+            sessions::write_session(&mut conn, &renewed, "2026-12-26").expect("upsert session");
+        assert_eq!(upserted.label.as_deref(), Some("Home"));
+        assert_eq!(upserted.session.token, "tok-2");
+
+        // Clearing label resets it to None.
+        let cleared = sessions::edit_session(&mut conn, upserted.id, Some("   "), None, "2026-12-26")
+            .expect("clear label")
+            .expect("row exists");
+        assert!(cleared.label.is_none());
         let _ = std::fs::remove_file(&path);
     }
 }
