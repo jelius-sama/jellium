@@ -104,7 +104,7 @@ Before non-trivial architectural, UI, or API work:
   - `cargo build --workspace` — full link check (including Wayland/Vulkan libs)
   - `cargo clippy --workspace --all-targets` — lint check, expected clean
   - `cargo test --workspace` — pure-logic unit tests and `crates/ui` accessibility tests (use `-p <crate>` for targeted runs)
-- **Headless verification limits:** Painting, scrolling, hover races, input feel, focus rings, and rasterization cannot be verified here (programmatic row scrolling and focus-ring geometry previously regressed on reasoning alone). Never claim visual or interactive behavior is verified—report it as written and list it under **"needs a display"** in commit bodies and summaries.
+- **Headless verification limits:** Painting, scrolling, hover races, input feel, focus rings, and rasterization cannot be verified here (programmatic row scrolling and focus-ring geometry previously regressed on reasoning alone). Never claim visual or interactive behavior is verified—report it as written and flag what needs a display in chat replies only, never in commit messages or code comments.
 
 ---
 
