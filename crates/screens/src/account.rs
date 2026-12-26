@@ -10,9 +10,10 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    AnyElement, Bounds, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, Hsla, IntoElement, KeyDownEvent, Pixels, Render, ScrollHandle, SharedString, Task,
-    Window, div, prelude::*, px, svg,
+    Animation, AnimationExt as _, AnyElement, App, Bounds, ClipboardItem, Context, ElementId,
+    Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, IntoElement, KeyDownEvent,
+    Pixels, Render, ScrollHandle, SharedString, Task, Window, div, ease_out_quint, prelude::*, px,
+    svg,
 };
 
 use i18n::t;
@@ -25,7 +26,7 @@ use state::toast::{Kind, Toasts};
 use storage::StoredSession;
 use ui::{
     ActiveTheme as _, Artwork, Button, Input, Label, PRESS_SCALE_CARD, Pressing as _, Scrollbar,
-    Scroller, Switch, Text, Wash,
+    Scroller, Skeleton, Switch, Text, Wash,
 };
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
 use views::dialog::{self, ConfirmDialogSpec, DIALOG_WIDTH, DialogOverlay};
@@ -39,6 +40,8 @@ const ENTRY_HEIGHT: f32 = 36.0;
 const ENTRY_ICON: f32 = 16.0;
 const INDEX_ICON_TILE: f32 = 34.0;
 const CONTENT_MAX_WIDTH: f32 = 960.0;
+const SECTION_ENTER_SPAN: Duration = Duration::from_millis(220);
+const SECTION_ENTER_SCALE: f32 = 0.965;
 const WASH_HEIGHT: f32 = 280.0;
 const WASH_ALPHA: f32 = 0.35;
 const HERO_AVATAR_SIZE: f32 = 68.0;
@@ -207,8 +210,13 @@ pub enum AccountEvent {
     SwitchServer,
     /// The user chose another saved session to become the active session.
     SwitchSession(Box<StoredSession>),
-    /// Reports the server-verified administrator flag so the sidebar badge stays in sync.
-    ProfileLoaded { is_admin: bool },
+    /// Reports the server-verified administrator flag and avatar URL so the sidebar stays in sync.
+    ProfileLoaded {
+        is_admin: bool,
+        avatar_url: Option<String>,
+    },
+    /// The signed-in user's username was renamed by an administrator.
+    UsernameUpdated(String),
     /// The active saved session was edited and re-authenticated.
     SessionUpdated(Box<StoredSession>),
     /// Opens or closes a root-level glass dialog overlay spanning the whole window.
@@ -294,6 +302,7 @@ pub struct AccountView {
     users_loaded: bool,
     users_search: Entity<Input>,
     selected_user_id: Option<String>,
+    user_name_input: Entity<Input>,
     user_draft: Option<UserPolicyUpdate>,
     user_saving: bool,
     activity_entries: Vec<ActivityEntry>,
@@ -303,7 +312,10 @@ pub struct AccountView {
     api_keys: Vec<ApiKey>,
     api_keys_loaded: bool,
     section: Section,
+    section_anim_gen: u64,
     narrow_detail: bool,
+    username_input: Entity<Input>,
+    username_saving: bool,
     current_pw: Entity<Input>,
     new_pw: Entity<Input>,
     confirm_pw: Entity<Input>,
@@ -328,6 +340,13 @@ impl AccountView {
     pub fn new(session: Session, cx: &mut Context<Self>) -> Self {
         let me = cx.entity_id();
         let scrollbar = cx.new(move |_| Scrollbar::new(ScrollHandle::new()).watching(me));
+        let initial_username = session.username.clone();
+        let username_input = cx.new(|cx| {
+            let mut input = Input::new("", cx);
+            input.set_text(initial_username, cx);
+            return input;
+        });
+        let user_name_input = cx.new(|cx| return Input::new("", cx));
         let current_pw = cx.new(|cx| return Input::new("", cx).masked());
         let new_pw = cx.new(|cx| return Input::new("", cx).masked());
         let confirm_pw = cx.new(|cx| return Input::new("", cx).masked());
@@ -371,6 +390,7 @@ impl AccountView {
             users_loaded: false,
             users_search,
             selected_user_id: None,
+            user_name_input,
             user_draft: None,
             user_saving: false,
             activity_entries: Vec::new(),
@@ -380,7 +400,10 @@ impl AccountView {
             api_keys: Vec::new(),
             api_keys_loaded: false,
             section: Section::Profile,
+            section_anim_gen: 0,
             narrow_detail: false,
+            username_input,
+            username_saving: false,
             current_pw,
             new_pw,
             confirm_pw,
@@ -455,12 +478,16 @@ impl AccountView {
                 this.libraries = libs;
                 if let Ok(profile) = profile_res {
                     let is_admin = profile.is_admin;
+                    let avatar_url = jellyfin::avatar_url(&this.session, &profile, 64);
                     this.profile = Some(profile);
                     if !is_admin && this.section.is_admin_only() {
                         this.section = Section::Profile;
                         this._admin_poll_task = None;
                     }
-                    cx.emit(AccountEvent::ProfileLoaded { is_admin });
+                    cx.emit(AccountEvent::ProfileLoaded {
+                        is_admin,
+                        avatar_url,
+                    });
                 }
                 cx.notify();
             });
@@ -484,9 +511,72 @@ impl AccountView {
         return out;
     }
 
+    fn save_own_username(&mut self, cx: &mut Context<Self>) {
+        if self.username_saving || !self.is_admin() {
+            return;
+        }
+        let new_name = self.username_input.read(cx).text().trim().to_owned();
+        if new_name.is_empty() {
+            Toasts::show(Kind::Failed, t!("account-profile-username-empty"), cx);
+            return;
+        }
+        if new_name == self.session.username {
+            return;
+        }
+        self.username_saving = true;
+        cx.notify();
+        let session = self.session.clone();
+        let user_id = self.session.user_id.clone();
+        let saved_id = self
+            .saved
+            .iter()
+            .find(|item| return item.matches(&self.session))
+            .map(|item| return (item.id, item.label.clone()));
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let res = jellyfin::rename_user(&session, &user_id, &new_name);
+                    if res.is_ok()
+                        && let Some((id, label)) = saved_id
+                    {
+                        let mut updated = session;
+                        updated.username = new_name.clone();
+                        let _ = storage::update_session(id, label.as_deref(), Some(&updated));
+                    }
+                    return res.map(|_| return new_name);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.username_saving = false;
+                match result {
+                    Ok(updated_name) => {
+                        this.session.username = updated_name.clone();
+                        this.reload_saved(cx);
+                        cx.emit(AccountEvent::UsernameUpdated(updated_name));
+                        Toasts::show(Kind::Success, t!("account-profile-username-updated"), cx);
+                    }
+                    Err(err) => {
+                        Toasts::with_detail(
+                            Kind::Failed,
+                            t!("account-profile-username-failed"),
+                            err.to_string(),
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn select_section(&mut self, section: Section, enter_detail: bool, cx: &mut Context<Self>) {
         if section.is_admin_only() && !self.is_admin() {
             return;
+        }
+        if self.section != section || (enter_detail && !self.narrow_detail) {
+            self.section_anim_gen = self.section_anim_gen.wrapping_add(1);
         }
         self.section = section;
         if enter_detail {
@@ -541,11 +631,21 @@ impl AccountView {
                     let keep = this.selected_user_id.as_deref().and_then(|id| {
                         return this.users.iter().find(|u| return u.id == id).cloned();
                     });
-                    if keep.is_none()
-                        && let Some(first) = this.users.first().cloned()
-                    {
+                    if let Some(kept) = keep {
+                        if this.user_draft.is_none() {
+                            this.user_draft = Some(Self::policy_of(&kept));
+                            let name = kept.name.clone();
+                            this.user_name_input.update(cx, |input, cx| {
+                                input.set_text(name, cx);
+                            });
+                        }
+                    } else if let Some(first) = this.users.first().cloned() {
                         this.selected_user_id = Some(first.id.clone());
                         this.user_draft = Some(Self::policy_of(&first));
+                        let name = first.name.clone();
+                        this.user_name_input.update(cx, |input, cx| {
+                            input.set_text(name, cx);
+                        });
                     }
                 }
                 cx.notify();
@@ -568,6 +668,10 @@ impl AccountView {
     fn select_user(&mut self, user: &AdminUser, cx: &mut Context<Self>) {
         self.selected_user_id = Some(user.id.clone());
         self.user_draft = Some(Self::policy_of(user));
+        let name = user.name.clone();
+        self.user_name_input.update(cx, |input, cx| {
+            input.set_text(name, cx);
+        });
         cx.notify();
     }
 
@@ -579,12 +683,25 @@ impl AccountView {
         else {
             return;
         };
-        let user_name = self
+        let old_name = self
             .users
             .iter()
             .find(|u| return u.id == user_id)
             .map(|u| return u.name.clone())
             .unwrap_or_default();
+        let typed_name = self.user_name_input.read(cx).text().trim().to_owned();
+        let rename_to = if !typed_name.is_empty() && typed_name != old_name {
+            Some(typed_name)
+        } else {
+            None
+        };
+        let user_name = rename_to.clone().unwrap_or_else(|| return old_name.clone());
+        let is_self = user_id == self.session.user_id;
+        let saved_id = self
+            .saved
+            .iter()
+            .find(|item| return item.matches(&self.session))
+            .map(|item| return (item.id, item.label.clone()));
         self.user_saving = true;
         cx.notify();
         let session = self.session.clone();
@@ -592,13 +709,36 @@ impl AccountView {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    return jellyfin::update_user_policy(&session, &user_id, &draft);
+                    if let Some(ref new_name) = rename_to {
+                        if let Err(err) = jellyfin::rename_user(&session, &user_id, new_name) {
+                            return Err(err);
+                        }
+                        if is_self && let Some((id, label)) = saved_id {
+                            let mut updated = session.clone();
+                            updated.username = new_name.clone();
+                            let _ = storage::update_session(id, label.as_deref(), Some(&updated));
+                        }
+                    }
+                    if let Err(err) = jellyfin::update_user_policy(&session, &user_id, &draft) {
+                        return Err(err);
+                    }
+                    return Ok(rename_to);
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.user_saving = false;
                 match result {
-                    Ok(()) => {
+                    Ok(renamed) => {
+                        if let Some(new_name) = renamed
+                            && is_self
+                        {
+                            this.session.username = new_name.clone();
+                            this.username_input.update(cx, |input, cx| {
+                                input.set_text(new_name.clone(), cx);
+                            });
+                            this.reload_saved(cx);
+                            cx.emit(AccountEvent::UsernameUpdated(new_name));
+                        }
                         Toasts::show(Kind::Success, t!("account-users-saved", name = user_name), cx);
                         this.load_users(cx);
                     }
@@ -1855,6 +1995,7 @@ impl AccountView {
             let width = f32::from(window.bounds().size.width);
             if layout_mode(width) == LayoutMode::Narrow && self.narrow_detail {
                 self.narrow_detail = false;
+                self.section_anim_gen = self.section_anim_gen.wrapping_add(1);
                 cx.notify();
                 cx.stop_propagation();
             }
@@ -2455,8 +2596,40 @@ impl AccountView {
                             ),
                     ),
             )
-            .child(
-                div()
+            .child(match is_admin {
+                true => div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        Label::new(t!("account-profile-username"))
+                            .text_size(theme.text(Text::Small))
+                            .text_color(theme.muted_foreground),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().flex_1().min_w_0().child(self.username_input.clone()))
+                            .child(
+                                Button::new("account-profile-username-save")
+                                    .outline()
+                                    .small()
+                                    .disabled(self.username_saving)
+                                    .label(t!("account-profile-username-save"))
+                                    .on_click(cx.listener(|this, _ev, _window, cx| {
+                                        this.save_own_username(cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        Label::new(t!("account-profile-username-admin-note"))
+                            .text_size(theme.text(Text::Small))
+                            .text_color(theme.muted_foreground),
+                    )
+                    .into_any_element(),
+                false => div()
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
@@ -2469,8 +2642,9 @@ impl AccountView {
                         Label::new(t!("account-profile-username-note"))
                             .text_size(theme.text(Text::Small))
                             .text_color(theme.muted_foreground),
-                    ),
-            )
+                    )
+                    .into_any_element(),
+            })
             .child(Self::readonly_field(
                 t!("account-profile-role"),
                 role_label,
@@ -2479,7 +2653,14 @@ impl AccountView {
 
         let library_chips: Vec<SharedString> = match &self.profile {
             Some(profile) if profile.enable_all_folders => {
-                vec![t!("account-profile-libraries-all")]
+                if !self.libraries.is_empty() {
+                    self.libraries
+                        .iter()
+                        .map(|lib| return SharedString::from(lib.name.clone()))
+                        .collect()
+                } else {
+                    vec![t!("account-profile-libraries-all")]
+                }
             }
             Some(profile) => {
                 let mut names = Vec::new();
@@ -2506,9 +2687,29 @@ impl AccountView {
 
         let libraries_card = Self::card_shell(theme)
             .child(
-                Label::new(t!("account-profile-libraries-heading"))
-                    .text_size(theme.text(Text::Heading))
-                    .font_weight(FontWeight::SEMIBOLD),
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        Label::new(t!("account-profile-libraries-heading"))
+                            .text_size(theme.text(Text::Heading))
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .when(is_admin, |this| {
+                        return this.child(
+                            Button::new("account-profile-libraries-manage")
+                                .ghost()
+                                .small()
+                                .tint(theme.primary)
+                                .label(t!("account-profile-libraries-manage"))
+                                .on_click(cx.listener(|this, _ev, _window, cx| {
+                                    this.selected_user_id = Some(this.session.user_id.clone());
+                                    this.select_section(Section::Users, true, cx);
+                                })),
+                        );
+                    }),
             )
             .child(match library_chips.is_empty() {
                 true => Label::new(t!("account-profile-libraries-none"))
@@ -2519,7 +2720,22 @@ impl AccountView {
                     .flex()
                     .flex_wrap()
                     .gap_2()
-                    .children(library_chips.into_iter().map(|name| {
+                    .children(library_chips.into_iter().enumerate().map(|(idx, name)| {
+                        if is_admin {
+                            return Button::new(format!("profile-lib-chip-{idx}"))
+                                .ghost()
+                                .small()
+                                .fill(theme.secondary.opacity(0.75), theme.secondary_hover)
+                                .border_1()
+                                .border_color(theme.border.opacity(0.7))
+                                .tint(theme.foreground)
+                                .label(name)
+                                .on_click(cx.listener(|this, _ev, _window, cx| {
+                                    this.selected_user_id = Some(this.session.user_id.clone());
+                                    this.select_section(Section::Users, true, cx);
+                                }))
+                                .into_any_element();
+                        }
                         return div()
                             .px(px(12.0))
                             .py(px(5.0))
@@ -2529,14 +2745,18 @@ impl AccountView {
                             .border_color(theme.border.opacity(0.7))
                             .text_size(theme.text(Text::Small))
                             .text_color(theme.foreground)
-                            .child(name);
+                            .child(name)
+                            .into_any_element();
                     }))
                     .into_any_element(),
             })
             .child(
-                Label::new(t!("account-profile-libraries-note"))
-                    .text_size(theme.text(Text::Small))
-                    .text_color(theme.muted_foreground),
+                Label::new(match is_admin {
+                    true => t!("account-profile-libraries-admin-note"),
+                    false => t!("account-profile-libraries-note"),
+                })
+                .text_size(theme.text(Text::Small))
+                .text_color(theme.muted_foreground),
             );
 
         let password_card = Self::card_shell(theme)
@@ -2948,13 +3168,7 @@ impl AccountView {
 
         match &self.devices {
             DevicesLoad::Loading => {
-                card = card.child(
-                    div().px(px(16.0)).py(px(14.0)).child(
-                        Label::new(t!("account-devices-loading"))
-                            .text_size(theme.text(Text::Small))
-                            .text_color(theme.muted_foreground),
-                    ),
-                );
+                card = card.child(Self::skeleton_list_rows(4, theme));
             }
             DevicesLoad::Ready(list) => {
                 let filtered: Vec<RemoteDevice> = if list.is_empty() {
@@ -3270,21 +3484,177 @@ impl AccountView {
             .child(sub);
     }
 
-    fn dashboard_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(snap) = &self.dashboard else {
+    fn skeleton_list_rows(count: usize, theme: &ui::Theme) -> impl IntoElement {
+        return div().w_full().flex().flex_col().children((0..count).map(|idx| {
             return div()
                 .w_full()
-                .p(px(20.0))
+                .px(px(16.0))
+                .py(px(12.0))
+                .flex()
+                .items_center()
+                .gap_3()
+                .when(idx + 1 < count, |this| {
+                    return this.border_b_1().border_color(theme.border.opacity(0.5));
+                })
+                .child(Skeleton::new().size(px(SMALL_AVATAR_SIZE)).rounded_full())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .child(Skeleton::new().w(px(160.0)).h(px(14.0)).rounded(px(4.0)))
+                        .child(Skeleton::new().w(px(220.0)).h(px(11.0)).rounded(px(4.0))),
+                )
+                .child(Skeleton::new().w(px(64.0)).h(px(26.0)).rounded(theme.radius));
+        }));
+    }
+
+    fn skeleton_dashboard(theme: &ui::Theme) -> AnyElement {
+        let stats = div().w_full().flex().flex_wrap().gap_4().children((0..4).map(|_| {
+            return div()
+                .flex_1()
+                .min_w(px(150.0))
+                .p(px(16.0))
                 .rounded(theme.radius)
                 .bg(theme.popover.opacity(0.65))
                 .border_1()
                 .border_color(theme.border.opacity(0.65))
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(Skeleton::new().w(px(72.0)).h(px(12.0)).rounded(px(4.0)))
+                .child(Skeleton::new().w(px(96.0)).h(px(24.0)).rounded(px(6.0)))
+                .child(Skeleton::new().w(px(116.0)).h(px(11.0)).rounded(px(4.0)));
+        }));
+        let cols = div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_start()
+            .gap_5()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(300.0))
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(Skeleton::new().w(px(120.0)).h(px(18.0)).rounded(px(4.0)))
+                    .child(
+                        div()
+                            .w_full()
+                            .rounded(theme.radius)
+                            .bg(theme.popover.opacity(0.65))
+                            .border_1()
+                            .border_color(theme.border.opacity(0.65))
+                            .overflow_hidden()
+                            .child(Self::skeleton_list_rows(2, theme)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(240.0))
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(Skeleton::new().w(px(130.0)).h(px(18.0)).rounded(px(4.0)))
+                    .child(
+                        div()
+                            .w_full()
+                            .rounded(theme.radius)
+                            .bg(theme.popover.opacity(0.65))
+                            .border_1()
+                            .border_color(theme.border.opacity(0.65))
+                            .overflow_hidden()
+                            .child(Self::skeleton_list_rows(3, theme)),
+                    ),
+            );
+        return div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .child(stats)
+            .child(cols)
+            .into_any_element();
+    }
+
+    fn skeleton_libraries_tasks(theme: &ui::Theme) -> AnyElement {
+        let libs = div().w_full().flex().flex_wrap().gap_4().children((0..4).map(|_| {
+            return div()
+                .flex_1()
+                .min_w(px(280.0))
+                .p(px(16.0))
+                .rounded(theme.radius)
+                .bg(theme.popover.opacity(0.65))
+                .border_1()
+                .border_color(theme.border.opacity(0.65))
+                .flex()
+                .flex_col()
+                .gap_3()
                 .child(
-                    Label::new(t!("account-devices-loading"))
-                        .text_size(theme.text(Text::Small))
-                        .text_color(theme.muted_foreground),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(Skeleton::new().size(px(DEVICE_ICON_BOX)).rounded(theme.radius))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.0))
+                                .child(Skeleton::new().w(px(120.0)).h(px(14.0)).rounded(px(4.0)))
+                                .child(Skeleton::new().w(px(80.0)).h(px(11.0)).rounded(px(4.0))),
+                        ),
                 )
-                .into_any_element();
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap_2()
+                        .child(Skeleton::new().w(px(64.0)).h(px(26.0)).rounded(theme.radius))
+                        .child(Skeleton::new().w(px(120.0)).h(px(26.0)).rounded(theme.radius)),
+                );
+        }));
+        let tasks = div()
+            .w_full()
+            .rounded(theme.radius)
+            .bg(theme.popover.opacity(0.65))
+            .border_1()
+            .border_color(theme.border.opacity(0.65))
+            .overflow_hidden()
+            .child(Self::skeleton_list_rows(4, theme));
+        return div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(Skeleton::new().w(px(110.0)).h(px(20.0)).rounded(px(4.0)))
+                    .child(libs),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(Skeleton::new().w(px(150.0)).h(px(20.0)).rounded(px(4.0)))
+                    .child(tasks),
+            )
+            .into_any_element();
+    }
+
+    fn dashboard_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(snap) = &self.dashboard else {
+            return Self::skeleton_dashboard(theme);
         };
 
         let server_ver = snap
@@ -3439,6 +3809,12 @@ impl AccountView {
                         .flex()
                         .flex_col()
                         .gap(px(10.0))
+                        .when(idx == 0, |this| {
+                            return this.rounded_t(theme.radius - px(1.0));
+                        })
+                        .when(idx + 1 == total, |this| {
+                            return this.rounded_b(theme.radius - px(1.0));
+                        })
                         .when(idx + 1 < total, |this| {
                             return this.border_b_1().border_color(theme.border.opacity(0.5));
                         })
@@ -3699,6 +4075,12 @@ impl AccountView {
                         .flex()
                         .items_start()
                         .gap_3()
+                        .when(idx == 0, |this| {
+                            return this.rounded_t(theme.radius - px(1.0));
+                        })
+                        .when(idx + 1 == total, |this| {
+                            return this.rounded_b(theme.radius - px(1.0));
+                        })
                         .when(idx + 1 < total, |this| {
                             return this.border_b_1().border_color(theme.border.opacity(0.5));
                         })
@@ -3984,19 +4366,7 @@ impl AccountView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let Some(snap) = self.dashboard.clone() else {
-            return div()
-                .w_full()
-                .p(px(20.0))
-                .rounded(theme.radius)
-                .bg(theme.popover.opacity(0.65))
-                .border_1()
-                .border_color(theme.border.opacity(0.65))
-                .child(
-                    Label::new(t!("account-devices-loading"))
-                        .text_size(theme.text(Text::Small))
-                        .text_color(theme.muted_foreground),
-                )
-                .into_any_element();
+            return Self::skeleton_libraries_tasks(theme);
         };
 
         let mut libs_grid = div().w_full().flex().flex_wrap().gap_4();
@@ -4072,6 +4442,12 @@ impl AccountView {
                         .items_center()
                         .justify_between()
                         .gap_3()
+                        .when(idx == 0, |this| {
+                            return this.rounded_t(theme.radius - px(1.0));
+                        })
+                        .when(idx + 1 == total, |this| {
+                            return this.rounded_b(theme.radius - px(1.0));
+                        })
                         .when(idx + 1 < total, |this| {
                             return this.border_b_1().border_color(theme.border.opacity(0.5));
                         })
@@ -4250,13 +4626,7 @@ impl AccountView {
             .flex_col();
 
         if !self.users_loaded {
-            list_card = list_card.child(
-                div().p(px(16.0)).child(
-                    Label::new(t!("account-devices-loading"))
-                        .text_size(theme.text(Text::Small))
-                        .text_color(theme.muted_foreground),
-                ),
-            );
+            list_card = list_card.child(Self::skeleton_list_rows(4, theme));
         } else if filtered.is_empty() {
             list_card = list_card.child(
                 div().p(px(16.0)).child(
@@ -4295,6 +4665,12 @@ impl AccountView {
                             false => Hsla::transparent_black(),
                         })
                         .hover(|s| return s.bg(theme.secondary_hover))
+                        .when(idx == 0, |this| {
+                            return this.rounded_t(theme.radius - px(1.0));
+                        })
+                        .when(idx + 1 == total, |this| {
+                            return this.rounded_b(theme.radius - px(1.0));
+                        })
                         .when(idx + 1 < total, |this| {
                             return this.border_b_1().border_color(theme.border.opacity(0.5));
                         })
@@ -4504,6 +4880,18 @@ impl AccountView {
                                             .text_color(theme.muted_foreground),
                                     ),
                             ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(
+                                Label::new(t!("account-profile-username"))
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            )
+                            .child(self.user_name_input.clone()),
                     )
                     .child(Self::toggle_row(
                         SharedString::from("user-edit-admin"),
@@ -4722,13 +5110,7 @@ impl AccountView {
             .flex()
             .flex_col();
         if !self.activity_loaded {
-            list = list.child(
-                div().p(px(16.0)).child(
-                    Label::new(t!("account-devices-loading"))
-                        .text_size(theme.text(Text::Small))
-                        .text_color(theme.muted_foreground),
-                ),
-            );
+            list = list.child(Self::skeleton_list_rows(6, theme));
         } else if filtered.is_empty() {
             list = list.child(
                 div().p(px(16.0)).child(
@@ -4761,6 +5143,12 @@ impl AccountView {
                         .items_start()
                         .justify_between()
                         .gap_3()
+                        .when(idx == 0, |this| {
+                            return this.rounded_t(theme.radius - px(1.0));
+                        })
+                        .when(idx + 1 == total, |this| {
+                            return this.rounded_b(theme.radius - px(1.0));
+                        })
                         .when(idx + 1 < total, |this| {
                             return this.border_b_1().border_color(theme.border.opacity(0.5));
                         })
@@ -4838,13 +5226,7 @@ impl AccountView {
             .flex_col();
 
         if !self.api_keys_loaded {
-            list = list.child(
-                div().p(px(16.0)).child(
-                    Label::new(t!("account-devices-loading"))
-                        .text_size(theme.text(Text::Small))
-                        .text_color(theme.muted_foreground),
-                ),
-            );
+            list = list.child(Self::skeleton_list_rows(3, theme));
         } else if self.api_keys.is_empty() {
             list = list.child(
                 div().p(px(16.0)).child(
@@ -4874,6 +5256,12 @@ impl AccountView {
                         .items_center()
                         .justify_between()
                         .gap_3()
+                        .when(idx == 0, |this| {
+                            return this.rounded_t(theme.radius - px(1.0));
+                        })
+                        .when(idx + 1 == total, |this| {
+                            return this.rounded_b(theme.radius - px(1.0));
+                        })
                         .when(idx + 1 < total, |this| {
                             return this.border_b_1().border_color(theme.border.opacity(0.5));
                         })
@@ -6242,6 +6630,26 @@ impl Render for AccountView {
             Section::ApiKeys => self.api_keys_section(&theme, cx).into_any_element(),
         };
 
+        let animate = |id: String, content: gpui::Div, cx: &App| -> AnyElement {
+            if cx.reduce_motion() {
+                return content.into_any_element();
+            }
+            return content
+                .with_animation(
+                    ElementId::Name(id.into()),
+                    Animation::new(SECTION_ENTER_SPAN).with_easing(ease_out_quint()),
+                    |this, delta| {
+                        let scale = SECTION_ENTER_SCALE + (1.0 - SECTION_ENTER_SCALE) * delta;
+                        return this
+                            .layer_scale(scale)
+                            .when(delta < 0.995, |el| {
+                                return el.opacity(0.25 + 0.75 * delta);
+                            });
+                    },
+                )
+                .into_any_element();
+        };
+
         let content = match mode {
             LayoutMode::Narrow if !self.narrow_detail => div()
                 .w_full()
@@ -6253,12 +6661,21 @@ impl Render for AccountView {
                 .flex_col()
                 .gap_6()
                 .child(self.hero_header(&theme, cx))
-                .child(self.narrow_index(&theme, window, cx))
-                .child(
-                    Label::new(t!("account-footer-note"))
-                        .text_size(theme.text(Text::Small))
-                        .text_color(theme.muted_foreground),
-                )
+                .child(animate(
+                    format!("account-narrow-index-{}", self.section_anim_gen),
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_6()
+                        .child(self.narrow_index(&theme, window, cx))
+                        .child(
+                            Label::new(t!("account-footer-note"))
+                                .text_size(theme.text(Text::Small))
+                                .text_color(theme.muted_foreground),
+                        ),
+                    cx,
+                ))
                 .into_any_element(),
             LayoutMode::Narrow => div()
                 .w_full()
@@ -6279,6 +6696,7 @@ impl Render for AccountView {
                         .hover(|style| return style.opacity(0.8))
                         .on_click(cx.listener(|this, _event, _window, cx| {
                             this.narrow_detail = false;
+                            this.section_anim_gen = this.section_anim_gen.wrapping_add(1);
                             cx.notify();
                         }))
                         .child(
@@ -6295,12 +6713,21 @@ impl Render for AccountView {
                         ),
                 )
                 .child(self.hero_header(&theme, cx))
-                .child(
-                    Label::new(self.section.label())
-                        .text_size(theme.text(Text::Title))
-                        .font_weight(FontWeight::BOLD),
-                )
-                .child(section_body)
+                .child(animate(
+                    format!("account-narrow-detail-{}", self.section_anim_gen),
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_5()
+                        .child(
+                            Label::new(self.section.label())
+                                .text_size(theme.text(Text::Title))
+                                .font_weight(FontWeight::BOLD),
+                        )
+                        .child(section_body),
+                    cx,
+                ))
                 .into_any_element(),
             LayoutMode::Medium => div()
                 .w_full()
@@ -6313,12 +6740,21 @@ impl Render for AccountView {
                 .gap_5()
                 .child(self.hero_header(&theme, cx))
                 .child(self.section_tabs(&theme, cx))
-                .child(section_body)
-                .child(
-                    Label::new(t!("account-footer-note"))
-                        .text_size(theme.text(Text::Small))
-                        .text_color(theme.muted_foreground),
-                )
+                .child(animate(
+                    format!("account-medium-section-{}", self.section_anim_gen),
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_5()
+                        .child(section_body)
+                        .child(
+                            Label::new(t!("account-footer-note"))
+                                .text_size(theme.text(Text::Small))
+                                .text_color(theme.muted_foreground),
+                        ),
+                    cx,
+                ))
                 .into_any_element(),
             LayoutMode::Wide => div()
                 .w_full()
@@ -6338,18 +6774,21 @@ impl Render for AccountView {
                         .gap(px(NAV_GAP))
                         .child(self.nav_list(&theme, cx))
                         .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap_6()
-                                .child(section_body)
-                                .child(
-                                    Label::new(t!("account-footer-note"))
-                                        .text_size(theme.text(Text::Small))
-                                        .text_color(theme.muted_foreground),
-                                ),
+                            div().flex_1().min_w_0().child(animate(
+                                format!("account-wide-section-{}", self.section_anim_gen),
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_6()
+                                    .child(section_body)
+                                    .child(
+                                        Label::new(t!("account-footer-note"))
+                                            .text_size(theme.text(Text::Small))
+                                            .text_color(theme.muted_foreground),
+                                    ),
+                                cx,
+                            )),
                         ),
                 )
                 .into_any_element(),

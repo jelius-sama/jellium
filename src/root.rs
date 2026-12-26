@@ -666,8 +666,10 @@ impl RootView {
                                 && active.user_id == session.user_id;
                         });
                         if still_same && let Some(sidebar) = &this.sidebar {
+                            let avatar = jellyfin::avatar_url(&session, &profile, 64);
                             sidebar.update(cx, |sidebar, cx| {
                                 sidebar.set_admin(profile.is_admin, cx);
+                                sidebar.set_avatar_url(avatar, cx);
                             });
                         }
                     });
@@ -1141,11 +1143,27 @@ impl RootView {
                 })
                 .detach();
             }
-            AccountEvent::ProfileLoaded { is_admin } => {
+            AccountEvent::ProfileLoaded {
+                is_admin,
+                avatar_url,
+            } => {
                 if let Some(sidebar) = &this.sidebar {
                     let is_admin = *is_admin;
+                    let avatar_url = avatar_url.clone();
                     sidebar.update(cx, |sidebar, cx| {
                         sidebar.set_admin(is_admin, cx);
+                        sidebar.set_avatar_url(avatar_url, cx);
+                    });
+                }
+            }
+            AccountEvent::UsernameUpdated(username) => {
+                if let Some(session) = &mut this.session {
+                    session.username = username.clone();
+                }
+                if let Some(sidebar) = &this.sidebar {
+                    let username = username.clone();
+                    sidebar.update(cx, |sidebar, cx| {
+                        sidebar.set_username(username, cx);
                     });
                 }
             }

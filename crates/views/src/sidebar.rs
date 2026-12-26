@@ -11,7 +11,7 @@ use gpui::{
 use i18n::{lookup, t};
 use jellyfin::{MediaLibrary, Session};
 use router::Destination;
-use ui::{ActiveTheme as _, Button, Label, Scrollbar, Scroller, Text};
+use ui::{ActiveTheme as _, Artwork, Button, Label, Scrollbar, Scroller, Text};
 
 /// The geometry the design gives the sidebar, in pixels: its width and padding, the gap
 /// between its rows, the room an entry leaves around its icon and name, the room a section
@@ -102,6 +102,7 @@ const SETTINGS: Entry = Entry {
 pub struct SidebarView {
     session: Session,
     is_admin: bool,
+    avatar_url: Option<String>,
     libraries: Vec<MediaLibrary>,
     scrollbar: Entity<Scrollbar>,
 }
@@ -113,6 +114,7 @@ impl SidebarView {
         let mut this = Self {
             session,
             is_admin: false,
+            avatar_url: None,
             libraries: Vec::new(),
             scrollbar,
         };
@@ -125,6 +127,23 @@ impl SidebarView {
     pub fn set_admin(&mut self, is_admin: bool, cx: &mut Context<Self>) {
         if self.is_admin != is_admin {
             self.is_admin = is_admin;
+            cx.notify();
+        }
+    }
+
+    /// Updates the signed-in account's avatar URL in the sidebar footer, falling back to
+    /// the initial circle when `None`.
+    pub fn set_avatar_url(&mut self, avatar_url: Option<String>, cx: &mut Context<Self>) {
+        if self.avatar_url != avatar_url {
+            self.avatar_url = avatar_url;
+            cx.notify();
+        }
+    }
+
+    /// Updates the displayed username in the sidebar footer after an admin rename.
+    pub fn set_username(&mut self, username: String, cx: &mut Context<Self>) {
+        if self.session.username != username {
+            self.session.username = username;
             cx.notify();
         }
     }
@@ -303,9 +322,18 @@ impl SidebarView {
                     .flex()
                     .items_center()
                     .gap(px(ACCOUNT_GAP))
-                    .child(
-                        div()
+                    .child(match self.avatar_url.clone() {
+                        Some(url) => div()
                             .size(px(AVATAR_SIDE))
+                            .flex_none()
+                            .rounded(px(AVATAR_SIDE / 2.))
+                            .overflow_hidden()
+                            .bg(theme.primary)
+                            .child(Artwork::new(Some(url)).size(px(AVATAR_SIDE)).circle())
+                            .into_any_element(),
+                        None => div()
+                            .size(px(AVATAR_SIDE))
+                            .flex_none()
                             .rounded(px(AVATAR_SIDE / 2.))
                             .bg(theme.primary)
                             .flex()
@@ -313,8 +341,9 @@ impl SidebarView {
                             .justify_center()
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.primary_foreground)
-                            .child(initial),
-                    )
+                            .child(initial)
+                            .into_any_element(),
+                    })
                     .child(
                         div()
                             .flex()

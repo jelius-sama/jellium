@@ -207,6 +207,64 @@ pub fn delete_avatar(session: &Session) -> Result<(), JellyfinError> {
     return Ok(());
 }
 
+/// Renames a user account on the server (`POST /Users/{userId}`).
+/// Jellyfin protects this endpoint with `RequiresElevation`, so only administrator tokens
+/// may rename accounts. Fetches the current `UserDto` first and updates only `Name` so
+/// existing fields are preserved.
+pub fn rename_user(
+    session: &Session,
+    user_id: &str,
+    new_name: &str,
+) -> Result<(), JellyfinError> {
+    let client = match client::http_client(ACCOUNT_TIMEOUT) {
+        Ok(client) => client,
+        Err(err) => return Err(err),
+    };
+    let url = format!("{}/Users/{}", session.server, auth::escape(user_id));
+    let get_resp = client
+        .get(&url)
+        .header(AUTHORIZATION, client::authorization(session))
+        .send();
+    let get_resp = match get_resp {
+        Ok(resp) => resp,
+        Err(err) => return Err(JellyfinError::Unreachable(err)),
+    };
+    let get_status = get_resp.status();
+    if matches!(get_status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+        return Err(JellyfinError::PasswordRejected);
+    }
+    if !get_status.is_success() {
+        return Err(JellyfinError::Status(get_status));
+    }
+    let mut dto: serde_json::Value = match get_resp.json() {
+        Ok(dto) => dto,
+        Err(_) => return Err(JellyfinError::InvalidAnswer("user profile")),
+    };
+    if let Some(obj) = dto.as_object_mut() {
+        obj.insert(
+            "Name".to_owned(),
+            serde_json::Value::String(new_name.to_owned()),
+        );
+    }
+    let post_resp = client
+        .post(&url)
+        .header(AUTHORIZATION, client::authorization(session))
+        .json(&dto)
+        .send();
+    let post_resp = match post_resp {
+        Ok(resp) => resp,
+        Err(err) => return Err(JellyfinError::Unreachable(err)),
+    };
+    let post_status = post_resp.status();
+    if matches!(post_status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+        return Err(JellyfinError::PasswordRejected);
+    }
+    if !post_status.is_success() {
+        return Err(JellyfinError::Status(post_status));
+    }
+    return Ok(());
+}
+
 /// Standard RFC 4648 base64 encoder with `=` padding and no external crate dependency.
 pub(crate) fn encode_base64(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

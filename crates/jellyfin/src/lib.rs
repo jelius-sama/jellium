@@ -23,7 +23,8 @@ mod wire;
 use std::fmt;
 
 pub use account::{
-    UserProfile, avatar_url, change_password, delete_avatar, upload_avatar, user_profile,
+    UserProfile, avatar_url, change_password, delete_avatar, rename_user, upload_avatar,
+    user_profile,
 };
 pub use acts::{
     ItemState, Playlist, RefreshMode, add_to_playlist, create_playlist, delete_playlist, favorite,
