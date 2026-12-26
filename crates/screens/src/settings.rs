@@ -2027,7 +2027,8 @@ impl Render for SettingsView {
                                             svg()
                                                 .path(icons::path("icons/chevron-left.svg"))
                                                 .size(px(14.0))
-                                                .flex_none(),
+                                                .flex_none()
+                                                .text_color(theme.muted_foreground),
                                         )
                                         .child(t!("settings-title")),
                                 )
