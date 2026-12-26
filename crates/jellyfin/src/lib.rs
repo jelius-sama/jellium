@@ -30,11 +30,13 @@ pub use acts::{
     item, played, playlist_cover, playlist_entries, playlists, refresh, remove_from_playlist,
 };
 pub use admin::{
-    ActiveSession, ActivityEntry, ActivitySeverity, DashboardSnapshot, ItemCounts, ScheduledTask,
-    ServerInfo, TaskState, VirtualLibrary, active_sessions, activity_log, dashboard_snapshot,
-    item_counts, restart_server, run_scheduled_task, scan_all_libraries, scheduled_tasks,
-    send_session_message, server_info, shutdown_server, stop_session_playback, user_count,
-    virtual_libraries,
+    ActiveSession, ActivityEntry, ActivitySeverity, AdminUser, ApiKey, DashboardSnapshot,
+    ItemCounts, ScheduledTask, ServerInfo, TaskState, UserPolicyUpdate, VirtualLibrary,
+    active_sessions, activity_log, admin_users, api_keys, create_api_key, create_user,
+    dashboard_snapshot, delete_user, item_counts, mask_api_key, reset_user_password,
+    restart_server, revoke_api_key, revoke_user_devices, run_scheduled_task, scan_all_libraries,
+    scheduled_tasks, send_session_message, server_info, shutdown_server, stop_session_playback,
+    update_user_policy, user_count, virtual_libraries,
 };
 pub use auth::device_name;
 pub use client::{NetworkConfig, Session, build_client, configure_network, retry_count, sign_in, sign_out, verify_session};
