@@ -11,7 +11,7 @@ use gpui::{
 use i18n::{lookup, t};
 use jellyfin::{MediaLibrary, Session};
 use router::Destination;
-use ui::{ActiveTheme as _, Button, Label, Scrollbar, Scroller, Text};
+use ui::{ActiveTheme as _, Artwork, Button, Label, Scrollbar, Scroller, Text};
 
 /// The geometry the design gives the sidebar, in pixels: its width and padding, the gap
 /// between its rows, the room an entry leaves around its icon and name, the room a section
@@ -101,6 +101,8 @@ const SETTINGS: Entry = Entry {
 /// draw time, and an entry's press walks the navigation itself.
 pub struct SidebarView {
     session: Session,
+    is_admin: bool,
+    avatar_url: Option<String>,
     libraries: Vec<MediaLibrary>,
     scrollbar: Entity<Scrollbar>,
 }
@@ -111,11 +113,39 @@ impl SidebarView {
         let scrollbar = cx.new(move |_| Scrollbar::new(ScrollHandle::new()).watching(me));
         let mut this = Self {
             session,
+            is_admin: false,
+            avatar_url: None,
             libraries: Vec::new(),
             scrollbar,
         };
         this.fetch_libraries(cx);
         return this;
+    }
+
+    /// Updates whether the signed-in account holds administrator permissions, showing or
+    /// hiding the compact `Admin` badge beside the username in the footer.
+    pub fn set_admin(&mut self, is_admin: bool, cx: &mut Context<Self>) {
+        if self.is_admin != is_admin {
+            self.is_admin = is_admin;
+            cx.notify();
+        }
+    }
+
+    /// Updates the signed-in account's avatar URL in the sidebar footer, falling back to
+    /// the initial circle when `None`.
+    pub fn set_avatar_url(&mut self, avatar_url: Option<String>, cx: &mut Context<Self>) {
+        if self.avatar_url != avatar_url {
+            self.avatar_url = avatar_url;
+            cx.notify();
+        }
+    }
+
+    /// Updates the displayed username in the sidebar footer after an admin rename.
+    pub fn set_username(&mut self, username: String, cx: &mut Context<Self>) {
+        if self.session.username != username {
+            self.session.username = username;
+            cx.notify();
+        }
     }
 
     fn fetch_libraries(&mut self, cx: &mut Context<Self>) {
@@ -292,9 +322,18 @@ impl SidebarView {
                     .flex()
                     .items_center()
                     .gap(px(ACCOUNT_GAP))
-                    .child(
-                        div()
+                    .child(match self.avatar_url.clone() {
+                        Some(url) => div()
                             .size(px(AVATAR_SIDE))
+                            .flex_none()
+                            .rounded(px(AVATAR_SIDE / 2.))
+                            .overflow_hidden()
+                            .bg(theme.primary)
+                            .child(Artwork::new(Some(url)).size(px(AVATAR_SIDE)).circle())
+                            .into_any_element(),
+                        None => div()
+                            .size(px(AVATAR_SIDE))
+                            .flex_none()
                             .rounded(px(AVATAR_SIDE / 2.))
                             .bg(theme.primary)
                             .flex()
@@ -302,18 +341,42 @@ impl SidebarView {
                             .justify_center()
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.primary_foreground)
-                            .child(initial),
-                    )
+                            .child(initial)
+                            .into_any_element(),
+                    })
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .min_w_0()
                             .child(
-                                Label::new(self.session.username.clone())
-                                    .text_color(match on {
-                                        true => theme.foreground,
-                                        false => theme.muted_foreground,
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .min_w_0()
+                                    .child(
+                                        Label::new(self.session.username.clone())
+                                            .text_color(match on {
+                                                true => theme.foreground,
+                                                false => theme.muted_foreground,
+                                            }),
+                                    )
+                                    .when(self.is_admin, |this| {
+                                        return this.child(
+                                            div()
+                                                .flex_none()
+                                                .px(px(6.0))
+                                                .py(px(1.0))
+                                                .rounded_full()
+                                                .bg(theme.primary.opacity(0.18))
+                                                .border_1()
+                                                .border_color(theme.primary.opacity(0.35))
+                                                .text_size(px(10.0))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(theme.primary)
+                                                .child(t!("sidebar-admin-badge")),
+                                        );
                                     }),
                             )
                             .child(
