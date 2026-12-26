@@ -333,8 +333,8 @@ impl DetailView {
                 });
             views::playback::launch(req, cx);
         });
-        let tiles = cards::item_tiles(item, on_act);
-        let rows = cards::rows_with_play(item, on_play);
+        let tiles = cards::item_tiles(item, on_act.clone());
+        let rows = cards::rows_with_play(item, on_play, on_act);
         let session = self.session.clone();
         let item_id = item.id.clone();
         let dropdown = cx.new(|cx| {
@@ -536,7 +536,7 @@ impl DetailView {
                 })
                 .detach();
             }
-            Act::Refresh(id) => {
+            Act::Refresh(id, mode) => {
                 let is_root = id == self.item_id;
                 cx.spawn(async move |this, cx| {
                     let answer = cx
@@ -545,7 +545,7 @@ impl DetailView {
                             let session = session.clone();
                             let id = id.clone();
                             async move {
-                                return match jellyfin::refresh(&session, &id) {
+                                return match jellyfin::refresh(&session, &id, mode) {
                                     Ok(_) => jellyfin::item(&session, &id),
                                     Err(err) => Err(err),
                                 };

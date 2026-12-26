@@ -12,7 +12,7 @@ use gpui::{
 };
 
 use i18n::t;
-use jellyfin::{Item, Kind};
+use jellyfin::{Item, Kind, RefreshMode};
 use router::Destination;
 use ui::{ActiveTheme as _, Artwork, Button, Label, PRESS_SCALE_CARD, Pressing as _, Text};
 
@@ -89,7 +89,7 @@ impl EventEmitter<CardEvent> for CardView {}
 pub enum Act {
     Favorite(String),
     Watched(String),
-    Refresh(String),
+    Refresh(String, RefreshMode),
 }
 
 pub type OnAct = Rc<dyn Fn(Act, &mut App)>;
@@ -393,10 +393,8 @@ pub type OnPlay = Rc<dyn Fn(bool, &mut App)>;
 pub fn item_tiles(item: &Item, on_act: OnAct) -> Vec<Tile> {
     let favorite = item.id.clone();
     let watched = item.id.clone();
-    let refreshed = item.id.clone();
     let act_favorite = on_act.clone();
-    let act_watched = on_act.clone();
-    let act_refresh = on_act;
+    let act_watched = on_act;
     let (fav_icon, fav_tip) = match item.favorite {
         true => ("icons/heart-filled.svg", "action-remove-favorite"),
         false => ("icons/heart.svg", "action-add-favorite"),
@@ -419,18 +417,10 @@ pub fn item_tiles(item: &Item, on_act: OnAct) -> Vec<Tile> {
             },
         )
         .active(item.played),
-        Tile::new(
-            "tile-refresh",
-            "icons/refresh-cw.svg",
-            "action-refresh-metadata",
-            move |cx: &mut App| {
-                (act_refresh)(Act::Refresh(refreshed.clone()), cx);
-            },
-        ),
     ];
 }
 
-pub fn rows(item: &Item, to: Destination) -> Vec<Row> {
+pub fn rows(item: &Item, to: Destination, on_act: OnAct) -> Vec<Row> {
     let walk = item.clone();
     let walk_to = to.clone();
     let on_play: OnPlay = Rc::new(move |from_start, cx| {
@@ -441,10 +431,10 @@ pub fn rows(item: &Item, to: Destination) -> Vec<Row> {
             router::navigate(walk_to.clone(), cx);
         }
     });
-    return rows_with_play(item, on_play);
+    return rows_with_play(item, on_play, on_act);
 }
 
-pub fn rows_with_play(_item: &Item, on_play: OnPlay) -> Vec<Row> {
+pub fn rows_with_play(item: &Item, on_play: OnPlay, on_act: OnAct) -> Vec<Row> {
     let play_cb = on_play.clone();
     let playback = move |cx: &mut App| {
         (play_cb)(false, cx);
@@ -453,6 +443,12 @@ pub fn rows_with_play(_item: &Item, on_play: OnPlay) -> Vec<Row> {
     let play_from_start = move |cx: &mut App| {
         (start_cb)(true, cx);
     };
+    let scan_id = item.id.clone();
+    let missing_id = item.id.clone();
+    let replace_id = item.id.clone();
+    let act_scan = on_act.clone();
+    let act_missing = on_act.clone();
+    let act_replace = on_act;
     return vec![
         Row::act(t!("action-play"), Some("icons/play.svg"), playback),
         Row::act(
@@ -462,6 +458,31 @@ pub fn rows_with_play(_item: &Item, on_play: OnPlay) -> Vec<Row> {
         ),
         Row::rule(),
         Row::Collection,
+        Row::rule(),
+        Row::act(
+            t!("action-refresh-scan"),
+            Some("icons/refresh-cw.svg"),
+            move |cx: &mut App| {
+                (act_scan)(Act::Refresh(scan_id.clone(), RefreshMode::Scan), cx);
+            },
+        ),
+        Row::act(
+            t!("action-refresh-missing"),
+            Some("icons/search.svg"),
+            move |cx: &mut App| {
+                (act_missing)(Act::Refresh(missing_id.clone(), RefreshMode::Missing), cx);
+            },
+        ),
+        Row::act(
+            t!("action-refresh-replace-all"),
+            Some("icons/download.svg"),
+            move |cx: &mut App| {
+                (act_replace)(
+                    Act::Refresh(replace_id.clone(), RefreshMode::ReplaceAll),
+                    cx,
+                );
+            },
+        ),
     ];
 }
 
