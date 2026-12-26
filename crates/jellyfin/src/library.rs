@@ -43,6 +43,9 @@ pub struct Item {
     pub position: Option<Duration>,
     /// Whether the user has played the item to its end.
     pub played: bool,
+    /// Aggregate watched fraction (`0.0..=1.0`) reported by Jellyfin's `PlayedPercentage`,
+    /// notably for `Series` items where individual position/runtime are absent.
+    pub played_percentage: Option<f32>,
     /// Whether the user has marked the item a favorite.
     pub favorite: bool,
     /// The series an episode belongs to, and the numbers that place it in it.
@@ -792,6 +795,7 @@ struct WireImageTags {
 pub(crate) struct WireUserData {
     pub(crate) played: bool,
     pub(crate) playback_position_ticks: u64,
+    pub(crate) played_percentage: Option<f64>,
     pub(crate) is_favorite: bool,
     pub(crate) last_played_date: Option<String>,
 }
@@ -817,6 +821,12 @@ impl WireItem {
             .filter(|data| data.playback_position_ticks > 0)
             .map(|data| from_ticks(data.playback_position_ticks));
         let played = item.user_data.as_ref().is_some_and(|data| data.played);
+        let played_percentage = item
+            .user_data
+            .as_ref()
+            .and_then(|data| return data.played_percentage)
+            .filter(|pct| return pct.is_finite())
+            .map(|pct| return (pct / 100.0).clamp(0.0, 1.0) as f32);
         let favorite = item
             .user_data
             .as_ref()
@@ -840,6 +850,7 @@ impl WireItem {
             runtime: item.run_time_ticks.map(from_ticks),
             position: ticks,
             played,
+            played_percentage,
             favorite,
             series: item.series_name.filter(|name| !name.is_empty()),
             season: item
@@ -948,6 +959,7 @@ mod tests {
             runtime: Some(Duration::from_secs(100)),
             position: Some(Duration::from_secs(25)),
             played: false,
+            played_percentage: None,
             favorite: false,
             series: None,
             season: None,
@@ -1172,6 +1184,7 @@ mod tests {
             runtime: None,
             position: None,
             played: false,
+            played_percentage: None,
             favorite: false,
             series: None,
             season: None,
