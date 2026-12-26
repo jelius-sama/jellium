@@ -204,17 +204,17 @@ impl RootView {
             let mods = event.keystroke.modifiers;
             if key == "escape" {
                 let _ = weak.update(cx, |this, cx| {
-                    if let Some(dialog) = this.dialog.take() {
+                    if this.dropdown.is_some() {
+                        this.dropdown = None;
+                        this.refocus_screen = true;
+                        cx.notify();
+                    } else if let Some(dialog) = this.dialog.take() {
                         let dismiss = dialog.read(cx).dismiss_action();
                         dismiss(cx);
                         this.refocus_screen = true;
                         cx.notify();
                     } else if let Some(palette) = this.search_palette.clone() {
                         palette.update(cx, |p, cx| p.begin_close(false, cx));
-                    } else if this.dropdown.is_some() {
-                        this.dropdown = None;
-                        this.refocus_screen = true;
-                        cx.notify();
                     }
                 });
                 return;
@@ -1159,6 +1159,11 @@ impl RootView {
                 this.dialog = overlay.clone();
                 cx.notify();
             }
+            AccountEvent::Dropdown(dropdown) => {
+                this.dropdown = Some(dropdown.clone());
+                cx.subscribe(dropdown, Self::on_dropdown_event).detach();
+                cx.notify();
+            }
         }
     }
 
@@ -1617,16 +1622,16 @@ impl Render for RootView {
                                     }),
                             );
                     })
-                    // The dropdown a page opened stands over the walk at the window's foot,
+                    .when_some(self.dialog.clone(), |this, dialog| {
+                        return this.child(dialog);
+                    })
+                    // The dropdown a page opened stands over the walk and any open dialog,
                     // the way the toast stack does.
                     .when_some(self.dropdown.clone(), |this, dropdown| {
                         return this.child(dropdown);
                     })
                     .when_some(self.search_palette.clone(), |this, palette| {
                         return this.child(palette);
-                    })
-                    .when_some(self.dialog.clone(), |this, dialog| {
-                        return this.child(dialog);
                     })
                     .child(ui::lingers())
                     .child(self.stack.clone())

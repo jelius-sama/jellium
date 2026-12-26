@@ -10,6 +10,7 @@
 
 mod account;
 mod acts;
+mod admin;
 mod auth;
 mod client;
 mod detail;
@@ -27,6 +28,13 @@ pub use account::{
 pub use acts::{
     ItemState, Playlist, RefreshMode, add_to_playlist, create_playlist, delete_playlist, favorite,
     item, played, playlist_cover, playlist_entries, playlists, refresh, remove_from_playlist,
+};
+pub use admin::{
+    ActiveSession, ActivityEntry, ActivitySeverity, DashboardSnapshot, ItemCounts, ScheduledTask,
+    ServerInfo, TaskState, VirtualLibrary, active_sessions, activity_log, dashboard_snapshot,
+    item_counts, restart_server, run_scheduled_task, scan_all_libraries, scheduled_tasks,
+    send_session_message, server_info, shutdown_server, stop_session_playback, user_count,
+    virtual_libraries,
 };
 pub use auth::device_name;
 pub use client::{NetworkConfig, Session, build_client, configure_network, retry_count, sign_in, sign_out, verify_session};

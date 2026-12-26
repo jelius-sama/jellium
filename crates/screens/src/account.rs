@@ -3,17 +3,23 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
+use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::rc::Rc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    IntoElement, KeyDownEvent, Render, ScrollHandle, SharedString, Task, Window, div, prelude::*,
-    px, svg,
+    AnyElement, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
+    IntoElement, KeyDownEvent, Pixels, Render, ScrollHandle, SharedString, Task, Window, div,
+    prelude::*, px, svg,
 };
 
 use i18n::t;
-use jellyfin::{JellyfinError, MediaLibrary, RemoteDevice, Session, UserProfile};
+use jellyfin::{
+    ActiveSession, ActivitySeverity, DashboardSnapshot, JellyfinError, MediaLibrary, RefreshMode,
+    RemoteDevice, ScheduledTask, Session, TaskState, UserProfile, VirtualLibrary,
+};
 use state::toast::{Kind, Toasts};
 use storage::StoredSession;
 use ui::{
@@ -22,6 +28,7 @@ use ui::{
 };
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
 use views::dialog::{self, ConfirmDialogSpec, DIALOG_WIDTH, DialogOverlay};
+use views::dropdown::{self, DropdownView, Row as DropdownRow};
 
 const PANEL_PAD: f32 = 32.0;
 const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
@@ -62,15 +69,24 @@ enum Section {
     #[default]
     Profile,
     Sessions,
+    Dashboard,
+    LibrariesTasks,
 }
 
 impl Section {
-    const ALL: [Self; 2] = [Self::Profile, Self::Sessions];
+    const YOU: [Self; 2] = [Self::Profile, Self::Sessions];
+    const SERVER: [Self; 2] = [Self::Dashboard, Self::LibrariesTasks];
+
+    fn is_admin_only(self) -> bool {
+        return matches!(self, Self::Dashboard | Self::LibrariesTasks);
+    }
 
     fn id(self) -> &'static str {
         return match self {
             Self::Profile => "account-nav-profile",
             Self::Sessions => "account-nav-sessions",
+            Self::Dashboard => "account-nav-dashboard",
+            Self::LibrariesTasks => "account-nav-libraries",
         };
     }
 
@@ -78,6 +94,8 @@ impl Section {
         return match self {
             Self::Profile => "icons/circle-user-round.svg",
             Self::Sessions => "icons/monitor.svg",
+            Self::Dashboard => "icons/layout-grid.svg",
+            Self::LibrariesTasks => "icons/list.svg",
         };
     }
 
@@ -85,6 +103,8 @@ impl Section {
         return match self {
             Self::Profile => t!("account-nav-profile"),
             Self::Sessions => t!("account-nav-sessions"),
+            Self::Dashboard => t!("account-nav-dashboard"),
+            Self::LibrariesTasks => t!("account-nav-libraries"),
         };
     }
 
@@ -92,6 +112,8 @@ impl Section {
         return match self {
             Self::Profile => t!("account-nav-profile-desc"),
             Self::Sessions => t!("account-nav-sessions-desc"),
+            Self::Dashboard => t!("account-nav-dashboard-desc"),
+            Self::LibrariesTasks => t!("account-nav-libraries-desc"),
         };
     }
 }
@@ -120,6 +142,8 @@ pub enum AccountEvent {
     SessionUpdated(Box<StoredSession>),
     /// Opens or closes a root-level glass dialog overlay spanning the whole window.
     Dialog(Option<Entity<DialogOverlay>>),
+    /// Opens a frosted dropdown menu anchored to a trigger button on this screen.
+    Dropdown(Entity<DropdownView>),
 }
 
 impl EventEmitter<AccountEvent> for AccountView {}
@@ -150,16 +174,29 @@ struct EditDialogState {
     error: Option<SharedString>,
 }
 
+struct MessageDialogState {
+    stream: ActiveSession,
+    header: Entity<Input>,
+    body: Entity<Input>,
+    timeout_ms: u64,
+    sending: bool,
+    error: Option<SharedString>,
+    duration_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
 enum DialogState {
     ConfirmRemove(StoredSession),
     ConfirmSignOutAll,
+    ConfirmRestart,
+    ConfirmShutdown,
     EditAccount(EditDialogState),
+    MessageStream(MessageDialogState),
 }
 
 /// The redesigned account screen opened from the sidebar footer. Displays the persistent
-/// identity header, responsive `You` sub-navigation (`Profile`, `Sessions & devices`),
-/// profile photo/password/library access management, saved accounts with edit dialog, and
-/// signed-in devices with filtering and bulk sign-out.
+/// identity header, responsive `You` (`Profile`, `Sessions & devices`) and admin-gated
+/// `Server` (`Dashboard`, `Libraries & tasks`) sub-navigation, profile management, saved
+/// accounts, signed-in devices, server status, active streams, libraries, and tasks.
 pub struct AccountView {
     session: Session,
     saved: Vec<StoredSession>,
@@ -171,6 +208,10 @@ pub struct AccountView {
     revoking: Option<String>,
     revoking_all: bool,
     photo_busy: bool,
+    dashboard: Option<DashboardSnapshot>,
+    dashboard_loading: bool,
+    admin_busy: bool,
+    refresh_bounds: HashMap<String, Rc<Cell<Option<Bounds<Pixels>>>>>,
     section: Section,
     narrow_detail: bool,
     current_pw: Entity<Input>,
@@ -183,6 +224,8 @@ pub struct AccountView {
     scrollbar: Entity<Scrollbar>,
     _profile_task: Option<Task<()>>,
     _devices_task: Option<Task<()>>,
+    _admin_task: Option<Task<()>>,
+    _admin_poll_task: Option<Task<()>>,
 }
 
 impl Focusable for AccountView {
@@ -212,6 +255,10 @@ impl AccountView {
             revoking: None,
             revoking_all: false,
             photo_busy: false,
+            dashboard: None,
+            dashboard_loading: false,
+            admin_busy: false,
+            refresh_bounds: HashMap::new(),
             section: Section::Profile,
             narrow_detail: false,
             current_pw,
@@ -224,6 +271,8 @@ impl AccountView {
             scrollbar,
             _profile_task: None,
             _devices_task: None,
+            _admin_task: None,
+            _admin_poll_task: None,
         };
         this.load_profile(cx);
         this.load_devices(cx);
@@ -287,12 +336,390 @@ impl AccountView {
                 if let Ok(profile) = profile_res {
                     let is_admin = profile.is_admin;
                     this.profile = Some(profile);
+                    if !is_admin && this.section.is_admin_only() {
+                        this.section = Section::Profile;
+                        this._admin_poll_task = None;
+                    }
                     cx.emit(AccountEvent::ProfileLoaded { is_admin });
                 }
                 cx.notify();
             });
         });
         self._profile_task = Some(task);
+    }
+
+    fn is_admin(&self) -> bool {
+        return self
+            .profile
+            .as_ref()
+            .is_some_and(|profile| return profile.is_admin);
+    }
+
+    fn visible_sections(&self) -> Vec<Section> {
+        let mut out = Vec::with_capacity(4);
+        out.extend_from_slice(&Section::YOU);
+        if self.is_admin() {
+            out.extend_from_slice(&Section::SERVER);
+        }
+        return out;
+    }
+
+    fn select_section(&mut self, section: Section, enter_detail: bool, cx: &mut Context<Self>) {
+        if section.is_admin_only() && !self.is_admin() {
+            return;
+        }
+        self.section = section;
+        if enter_detail {
+            self.narrow_detail = true;
+        }
+        if section.is_admin_only() {
+            self.load_dashboard(cx);
+            self.start_admin_polling(cx);
+        } else {
+            self._admin_poll_task = None;
+        }
+        cx.notify();
+    }
+
+    fn load_dashboard(&mut self, cx: &mut Context<Self>) {
+        if !self.is_admin() {
+            return;
+        }
+        self.dashboard_loading = self.dashboard.is_none();
+        let session = self.session.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let snapshot = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::dashboard_snapshot(&session);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.dashboard = Some(snapshot);
+                this.dashboard_loading = false;
+                cx.notify();
+            });
+        });
+        self._admin_task = Some(task);
+    }
+
+    fn start_admin_polling(&mut self, cx: &mut Context<Self>) {
+        let task = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(5)).await;
+                let keep_going = this
+                    .update(cx, |this, cx| {
+                        if !this.is_admin() || !this.section.is_admin_only() {
+                            return false;
+                        }
+                        this.load_dashboard(cx);
+                        return true;
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        });
+        self._admin_poll_task = Some(task);
+    }
+
+    fn scan_all_libraries(&mut self, cx: &mut Context<Self>) {
+        if self.admin_busy {
+            return;
+        }
+        self.admin_busy = true;
+        cx.notify();
+        let session = self.session.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::scan_all_libraries(&session);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.admin_busy = false;
+                match result {
+                    Ok(()) => {
+                        Toasts::show(Kind::Success, t!("account-dashboard-scan-started"), cx);
+                        this.load_dashboard(cx);
+                    }
+                    Err(err) => {
+                        Toasts::with_detail(
+                            Kind::Failed,
+                            t!("account-dashboard-scan-failed"),
+                            err.to_string(),
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn refresh_library(
+        &mut self,
+        lib_id: String,
+        lib_name: String,
+        mode: RefreshMode,
+        cx: &mut Context<Self>,
+    ) {
+        let session = self.session.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::refresh(&session, &lib_id, mode);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        Toasts::show(
+                            Kind::Success,
+                            t!("account-libraries-refresh-started", name = lib_name),
+                            cx,
+                        );
+                        this.load_dashboard(cx);
+                    }
+                    Err(err) => {
+                        Toasts::with_detail(
+                            Kind::Failed,
+                            t!("account-libraries-refresh-failed", name = lib_name),
+                            err.to_string(),
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn run_task(&mut self, task_id: String, task_name: String, cx: &mut Context<Self>) {
+        let session = self.session.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::run_scheduled_task(&session, &task_id);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        Toasts::show(
+                            Kind::Success,
+                            t!("account-tasks-started", name = task_name),
+                            cx,
+                        );
+                        this.load_dashboard(cx);
+                    }
+                    Err(err) => {
+                        Toasts::with_detail(
+                            Kind::Failed,
+                            t!("account-tasks-run-failed"),
+                            err.to_string(),
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn stop_stream(&mut self, stream: ActiveSession, cx: &mut Context<Self>) {
+        let session = self.session.clone();
+        let id = stream.id;
+        let user = stream.user_name;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::stop_session_playback(&session, &id);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        Toasts::show(
+                            Kind::Success,
+                            t!("account-dashboard-stopped", user = user),
+                            cx,
+                        );
+                        this.load_dashboard(cx);
+                    }
+                    Err(err) => {
+                        Toasts::with_detail(
+                            Kind::Failed,
+                            t!("account-dashboard-stop-failed"),
+                            err.to_string(),
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_message_dialog(&mut self, stream: ActiveSession, cx: &mut Context<Self>) {
+        let header = cx.new(|cx| return Input::new(t!("account-message-header-placeholder"), cx));
+        let body = cx.new(|cx| return Input::new(t!("account-message-body-placeholder"), cx));
+        self.set_dialog(
+            Some(DialogState::MessageStream(MessageDialogState {
+                stream,
+                header,
+                body,
+                timeout_ms: 10_000,
+                sending: false,
+                error: None,
+                duration_bounds: Rc::new(Cell::new(None)),
+            })),
+            cx,
+        );
+    }
+
+    fn send_message_dialog(&mut self, cx: &mut Context<Self>) {
+        let Some(DialogState::MessageStream(state)) = &mut self.dialog else {
+            return;
+        };
+        if state.sending {
+            return;
+        }
+        let body_text = state.body.read(cx).text().trim().to_owned();
+        if body_text.is_empty() {
+            state.error = Some(t!("account-message-empty"));
+            cx.notify();
+            return;
+        }
+        let header_text = state.header.read(cx).text().trim().to_owned();
+        let timeout_ms = state.timeout_ms;
+        let session_id = state.stream.id.clone();
+        let user = state.stream.user_name.clone();
+        state.sending = true;
+        state.error = None;
+        cx.notify();
+        let session = self.session.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::send_session_message(
+                        &session,
+                        &session_id,
+                        &header_text,
+                        &body_text,
+                        timeout_ms,
+                    );
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.set_dialog(None, cx);
+                        Toasts::show(
+                            Kind::Success,
+                            t!("account-message-sent", user = user),
+                            cx,
+                        );
+                    }
+                    Err(err) => {
+                        if let Some(DialogState::MessageStream(state)) = &mut this.dialog {
+                            state.sending = false;
+                            state.error = Some(SharedString::from(err.to_string()));
+                        }
+                        Toasts::with_detail(
+                            Kind::Failed,
+                            t!("account-message-failed"),
+                            err.to_string(),
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn restart_server(&mut self, cx: &mut Context<Self>) {
+        if self.admin_busy {
+            return;
+        }
+        self.admin_busy = true;
+        cx.notify();
+        let session = self.session.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::restart_server(&session);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.admin_busy = false;
+                this.set_dialog(None, cx);
+                match result {
+                    Ok(()) => {
+                        Toasts::show(Kind::Success, t!("account-dashboard-restarting"), cx);
+                    }
+                    Err(err) => {
+                        Toasts::with_detail(
+                            Kind::Failed,
+                            t!("account-dashboard-restart-failed"),
+                            err.to_string(),
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn shutdown_server(&mut self, cx: &mut Context<Self>) {
+        if self.admin_busy {
+            return;
+        }
+        self.admin_busy = true;
+        cx.notify();
+        let session = self.session.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    return jellyfin::shutdown_server(&session);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.admin_busy = false;
+                this.set_dialog(None, cx);
+                match result {
+                    Ok(()) => {
+                        Toasts::show(Kind::Success, t!("account-dashboard-shutting-down"), cx);
+                    }
+                    Err(err) => {
+                        Toasts::with_detail(
+                            Kind::Failed,
+                            t!("account-dashboard-shutdown-failed"),
+                            err.to_string(),
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn load_devices(&mut self, cx: &mut Context<Self>) {
@@ -1125,51 +1552,89 @@ impl AccountView {
                         .text_color(theme.muted_foreground),
                 ),
             );
-        for section in Section::ALL {
-            let active = self.section == section;
+        for section in Section::YOU {
+            col = col.child(self.nav_button(section, theme, cx));
+        }
+        if self.is_admin() {
             col = col.child(
-                Button::new(section.id())
-                    .ghost()
-                    .fill(
-                        match active {
-                            true => theme.secondary,
-                            false => Hsla::transparent_black(),
-                        },
-                        theme.secondary_hover,
-                    )
-                    .w_full()
-                    .h(px(ENTRY_HEIGHT))
-                    .justify_start()
-                    .gap(px(10.0))
+                div()
                     .px(px(10.0))
-                    .tint(match active {
-                        true => theme.foreground,
-                        false => theme.muted_foreground,
-                    })
-                    .leading(
-                        svg()
-                            .path(icons::path(section.icon()))
-                            .size(px(ENTRY_ICON))
-                            .flex_none()
-                            .text_color(match active {
-                                true => theme.primary,
-                                false => theme.muted_foreground,
-                            }),
+                    .pt(px(14.0))
+                    .pb(px(4.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        Label::new(t!("account-group-server"))
+                            .text_size(theme.text(Text::Small))
+                            .text_color(theme.muted_foreground),
                     )
-                    .label(section.label())
-                    .on_click(cx.listener(move |this, _event, _window, cx| {
-                        this.section = section;
-                        this.narrow_detail = true;
-                        cx.notify();
-                    })),
+                    .child(
+                        div()
+                            .flex_none()
+                            .px(px(6.0))
+                            .py(px(1.0))
+                            .rounded_full()
+                            .bg(theme.primary.opacity(0.18))
+                            .border_1()
+                            .border_color(theme.primary.opacity(0.35))
+                            .text_size(px(10.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.primary)
+                            .child(t!("account-group-admin-only")),
+                    ),
             );
+            for section in Section::SERVER {
+                col = col.child(self.nav_button(section, theme, cx));
+            }
         }
         return col;
     }
 
+    fn nav_button(
+        &self,
+        section: Section,
+        theme: &ui::Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let active = self.section == section;
+        return Button::new(section.id())
+            .ghost()
+            .fill(
+                match active {
+                    true => theme.secondary,
+                    false => Hsla::transparent_black(),
+                },
+                theme.secondary_hover,
+            )
+            .w_full()
+            .h(px(ENTRY_HEIGHT))
+            .justify_start()
+            .gap(px(10.0))
+            .px(px(10.0))
+            .tint(match active {
+                true => theme.foreground,
+                false => theme.muted_foreground,
+            })
+            .leading(
+                svg()
+                    .path(icons::path(section.icon()))
+                    .size(px(ENTRY_ICON))
+                    .flex_none()
+                    .text_color(match active {
+                        true => theme.primary,
+                        false => theme.muted_foreground,
+                    }),
+            )
+            .label(section.label())
+            .on_click(cx.listener(move |this, _event, _window, cx| {
+                this.select_section(section, true, cx);
+            }));
+    }
+
     fn section_tabs(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let mut row = div().flex().flex_wrap().items_center().gap(px(8.0));
-        for section in Section::ALL {
+        for section in self.visible_sections() {
             let active = self.section == section;
             row = row.child(
                 Button::new(format!("{}-tab", section.id()))
@@ -1193,8 +1658,7 @@ impl AccountView {
                     })
                     .label(section.label())
                     .on_click(cx.listener(move |this, _event, _window, cx| {
-                        this.section = section;
-                        cx.notify();
+                        this.select_section(section, false, cx);
                     })),
             );
         }
@@ -1207,6 +1671,8 @@ impl AccountView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let sections = self.visible_sections();
+        let total = sections.len();
         let mut list = div()
             .w_full()
             .rounded(theme.radius)
@@ -1216,7 +1682,7 @@ impl AccountView {
             .overflow_hidden()
             .flex()
             .flex_col();
-        for (idx, section) in Section::ALL.iter().copied().enumerate() {
+        for (idx, section) in sections.into_iter().enumerate() {
             let press_id = gpui::ElementId::from(SharedString::from(format!(
                 "{}-index-press",
                 section.id()
@@ -1231,16 +1697,14 @@ impl AccountView {
                     .gap_3()
                     .px(px(16.0))
                     .py(px(14.0))
-                    .when(idx + 1 < Section::ALL.len(), |this| {
+                    .when(idx + 1 < total, |this| {
                         return this.border_b_1().border_color(theme.border.opacity(0.5));
                     })
                     .hover(|style| return style.bg(theme.secondary_hover))
                     .pressing(&press_id, PRESS_SCALE_CARD, window, cx)
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _event, _window, cx| {
-                        this.section = section;
-                        this.narrow_detail = true;
-                        cx.notify();
+                        this.select_section(section, true, cx);
                     }))
                     .child(
                         div()
@@ -2051,6 +2515,1067 @@ impl AccountView {
             .child(self.devices_section(theme, cx));
     }
 
+    fn format_relative_time(raw: &str) -> String {
+        let Some(ts) = Self::parse_iso_secs(raw) else {
+            return Self::format_activity(Some(raw));
+        };
+        let now = match SystemTime::now().duration_since(UNIX_EPOCH) {
+            Ok(dur) => dur.as_secs() as i64,
+            Err(_) => return Self::format_activity(Some(raw)),
+        };
+        let diff = (now - ts).max(0);
+        if diff < 60 {
+            return "just now".to_owned();
+        }
+        if diff < 3_600 {
+            return format!("{} min ago", diff / 60);
+        }
+        if diff < 86_400 {
+            return format!("{} h ago", diff / 3_600);
+        }
+        let days = diff / 86_400;
+        if days == 1 {
+            return "Yesterday".to_owned();
+        }
+        return format!("{days} days ago");
+    }
+
+    fn parse_iso_secs(raw: &str) -> Option<i64> {
+        let date = raw.get(0..10)?;
+        let time = raw.get(11..19)?;
+        let mut dp = date.split('-');
+        let y: i64 = match dp.next().and_then(|s| return s.parse().ok()) {
+            Some(v) => v,
+            None => return None,
+        };
+        let m: u64 = match dp.next().and_then(|s| return s.parse().ok()) {
+            Some(v) => v,
+            None => return None,
+        };
+        let d: u64 = match dp.next().and_then(|s| return s.parse().ok()) {
+            Some(v) => v,
+            None => return None,
+        };
+        let mut tp = time.split(':');
+        let hh: i64 = match tp.next().and_then(|s| return s.parse().ok()) {
+            Some(v) => v,
+            None => return None,
+        };
+        let mm: i64 = match tp.next().and_then(|s| return s.parse().ok()) {
+            Some(v) => v,
+            None => return None,
+        };
+        let ss: i64 = match tp.next().and_then(|s| return s.parse().ok()) {
+            Some(v) => v,
+            None => return None,
+        };
+        return Some(Self::days_from_civil(y, m, d) * 86_400 + hh * 3_600 + mm * 60 + ss);
+    }
+
+    fn format_duration_short(secs: u64) -> String {
+        if secs < 60 {
+            return format!("{secs} s");
+        }
+        let mins = secs / 60;
+        if mins < 60 {
+            return format!("{mins} min");
+        }
+        return format!("{} h {} m", mins / 60, mins % 60);
+    }
+
+    fn library_icon(collection_type: Option<&str>) -> &'static str {
+        return match collection_type {
+            Some("movies") => "icons/disc-3.svg",
+            Some("tvshows") => "icons/tv.svg",
+            Some("music") | Some("musicvideos") => "icons/music.svg",
+            Some("homevideos") | Some("photos") => "icons/image.svg",
+            _ => "icons/folder.svg",
+        };
+    }
+
+    fn library_type_label(collection_type: Option<&str>) -> &'static str {
+        return match collection_type {
+            Some("movies") => "Movies",
+            Some("tvshows") => "Shows",
+            Some("music") => "Music",
+            Some("musicvideos") => "Music videos",
+            Some("homevideos") => "Home videos",
+            Some("photos") => "Photos",
+            Some("playlists") => "Playlists",
+            _ => "Mixed",
+        };
+    }
+
+    fn format_count(n: u64) -> String {
+        let s = n.to_string();
+        let mut out = String::with_capacity(s.len() + s.len() / 3);
+        for (idx, ch) in s.chars().rev().enumerate() {
+            if idx > 0 && idx % 3 == 0 {
+                out.push(',');
+            }
+            out.push(ch);
+        }
+        return out.chars().rev().collect();
+    }
+
+    fn progress_bar(pct: f32, color: Hsla, theme: &ui::Theme) -> impl IntoElement {
+        let fraction = (pct / 100.0).clamp(0.0, 1.0);
+        return div()
+            .w_full()
+            .h(px(4.0))
+            .rounded_full()
+            .bg(theme.secondary)
+            .overflow_hidden()
+            .child(
+                div()
+                    .h_full()
+                    .w(gpui::relative(fraction))
+                    .rounded_full()
+                    .bg(color),
+            );
+    }
+
+    fn status_card(
+        label: SharedString,
+        value: SharedString,
+        sub: AnyElement,
+        theme: &ui::Theme,
+    ) -> impl IntoElement {
+        return div()
+            .flex_1()
+            .min_w(px(150.0))
+            .p(px(16.0))
+            .rounded(theme.radius)
+            .bg(theme.popover.opacity(0.65))
+            .border_1()
+            .border_color(theme.border.opacity(0.65))
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(
+                Label::new(label)
+                    .text_size(theme.text(Text::Small))
+                    .text_color(theme.muted_foreground),
+            )
+            .child(
+                Label::new(value)
+                    .text_size(theme.text(Text::Title))
+                    .font_weight(FontWeight::BOLD),
+            )
+            .child(sub);
+    }
+
+    fn dashboard_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(snap) = &self.dashboard else {
+            return div()
+                .w_full()
+                .p(px(20.0))
+                .rounded(theme.radius)
+                .bg(theme.popover.opacity(0.65))
+                .border_1()
+                .border_color(theme.border.opacity(0.65))
+                .child(
+                    Label::new(t!("account-devices-loading"))
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.muted_foreground),
+                )
+                .into_any_element();
+        };
+
+        let server_ver = snap
+            .server_info
+            .as_ref()
+            .map(|i| return i.version.clone())
+            .or_else(|| return self.session.server_version.clone())
+            .unwrap_or_else(|| return "—".to_owned());
+        let has_update = snap
+            .server_info
+            .as_ref()
+            .is_some_and(|i| return i.has_update_available);
+        let os_suffix = snap
+            .server_info
+            .as_ref()
+            .and_then(|i| return i.operating_system.as_deref())
+            .map(|os| return format!(" · {os}"))
+            .unwrap_or_default();
+
+        let playing: Vec<ActiveSession> = snap
+            .sessions
+            .iter()
+            .filter(|s| return s.now_playing_title.is_some())
+            .cloned()
+            .collect();
+        let transcoding_count = playing.iter().filter(|s| return s.is_transcoding).count();
+        let online_users = {
+            let mut ids = std::collections::HashSet::new();
+            for s in &snap.sessions {
+                if let Some(uid) = &s.user_id {
+                    ids.insert(uid.as_str());
+                } else {
+                    ids.insert(s.user_name.as_str());
+                }
+            }
+            ids.len()
+        };
+        let running_tasks: Vec<ScheduledTask> = snap
+            .tasks
+            .iter()
+            .filter(|task| return matches!(task.state, TaskState::Running | TaskState::Cancelling))
+            .cloned()
+            .collect();
+
+        let stats_row = div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .gap_4()
+            .child(Self::status_card(
+                t!("account-dashboard-server"),
+                SharedString::from(server_ver),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(div().size(px(7.0)).rounded_full().bg(match has_update {
+                        true => theme.status_warning,
+                        false => theme.status_success,
+                    }))
+                    .child(
+                        Label::new(format!(
+                            "{}{os_suffix}",
+                            match has_update {
+                                true => t!("account-dashboard-update-available"),
+                                false => t!("account-dashboard-up-to-date"),
+                            }
+                        ))
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.muted_foreground),
+                    )
+                    .into_any_element(),
+                theme,
+            ))
+            .child(Self::status_card(
+                t!("account-dashboard-streams"),
+                SharedString::from(playing.len().to_string()),
+                Label::new(match transcoding_count > 0 {
+                    true => t!("account-dashboard-streams-transcoding", count = transcoding_count),
+                    false => t!("account-dashboard-streams-direct"),
+                })
+                .text_size(theme.text(Text::Small))
+                .text_color(theme.muted_foreground)
+                .into_any_element(),
+                theme,
+            ))
+            .child(Self::status_card(
+                t!("account-dashboard-users"),
+                SharedString::from(snap.total_users.to_string()),
+                Label::new(t!("account-dashboard-users-online", count = online_users))
+                    .text_size(theme.text(Text::Small))
+                    .text_color(theme.muted_foreground)
+                    .into_any_element(),
+                theme,
+            ))
+            .child(Self::status_card(
+                t!("account-dashboard-libraries"),
+                SharedString::from(snap.libraries.len().to_string()),
+                Label::new(t!(
+                    "account-dashboard-items",
+                    count = Self::format_count(snap.counts.total())
+                ))
+                .text_size(theme.text(Text::Small))
+                .text_color(theme.muted_foreground)
+                .into_any_element(),
+                theme,
+            ));
+
+        let mut streams_card = div()
+            .w_full()
+            .rounded(theme.radius)
+            .bg(theme.popover.opacity(0.65))
+            .border_1()
+            .border_color(theme.border.opacity(0.65))
+            .overflow_hidden()
+            .flex()
+            .flex_col();
+        if playing.is_empty() {
+            streams_card = streams_card.child(
+                div().p(px(16.0)).child(
+                    Label::new(t!("account-dashboard-no-streams"))
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.muted_foreground),
+                ),
+            );
+        } else {
+            let total = playing.len();
+            for (idx, stream) in playing.into_iter().enumerate() {
+                let title = format!(
+                    "{} · {}",
+                    stream.user_name,
+                    stream.now_playing_title.as_deref().unwrap_or("")
+                );
+                let method_color = match stream.is_transcoding {
+                    true => theme.status_warning,
+                    false => theme.status_success,
+                };
+                let bar_color = match stream.is_transcoding {
+                    true => theme.status_warning,
+                    false => theme.progress_bar,
+                };
+                let stream_for_msg = stream.clone();
+                let stream_for_stop = stream.clone();
+                let msg_id = format!("dash-stream-msg-{}", stream.id);
+                let stop_id = format!("dash-stream-stop-{}", stream.id);
+
+                streams_card = streams_card.child(
+                    div()
+                        .w_full()
+                        .px(px(16.0))
+                        .py(px(14.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .when(idx + 1 < total, |this| {
+                            return this.border_b_1().border_color(theme.border.opacity(0.5));
+                        })
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_3()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .size(px(SMALL_AVATAR_SIZE))
+                                                .flex_none()
+                                                .rounded_full()
+                                                .bg(theme.secondary)
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_size(theme.text(Text::Small))
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(theme.foreground)
+                                                .child(Self::initial_of(&stream.user_name)),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(2.0))
+                                                .min_w_0()
+                                                .child(
+                                                    Label::new(title)
+                                                        .font_weight(FontWeight::MEDIUM),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .flex_wrap()
+                                                        .items_center()
+                                                        .gap(px(4.0))
+                                                        .child(
+                                                            Label::new(format!(
+                                                                "{} · {}",
+                                                                stream.client, stream.device_name
+                                                            ))
+                                                            .text_size(theme.text(Text::Small))
+                                                            .text_color(theme.muted_foreground),
+                                                        )
+                                                        .when_some(
+                                                            stream.play_method.clone(),
+                                                            |this, method| {
+                                                                return this.child(
+                                                                    Label::new(format!(
+                                                                        "· {method}"
+                                                                    ))
+                                                                    .text_size(
+                                                                        theme.text(Text::Small),
+                                                                    )
+                                                                    .text_color(method_color),
+                                                                );
+                                                            },
+                                                        ),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .flex_none()
+                                        .child(
+                                            Button::new(msg_id)
+                                                .outline()
+                                                .small()
+                                                .name(t!("account-dashboard-message-btn"))
+                                                .leading(
+                                                    svg()
+                                                        .path(icons::path(
+                                                            "icons/message-circle.svg",
+                                                        ))
+                                                        .size(px(14.0))
+                                                        .text_color(theme.foreground),
+                                                )
+                                                .on_click(cx.listener(
+                                                    move |this, _ev, _window, cx| {
+                                                        this.open_message_dialog(
+                                                            stream_for_msg.clone(),
+                                                            cx,
+                                                        );
+                                                    },
+                                                )),
+                                        )
+                                        .child(
+                                            Button::new(stop_id)
+                                                .outline()
+                                                .small()
+                                                .name(t!("account-dashboard-stop-btn"))
+                                                .leading(
+                                                    svg()
+                                                        .path(icons::path("icons/stop-filled.svg"))
+                                                        .size(px(12.0))
+                                                        .text_color(theme.foreground),
+                                                )
+                                                .on_click(cx.listener(
+                                                    move |this, _ev, _window, cx| {
+                                                        this.stop_stream(
+                                                            stream_for_stop.clone(),
+                                                            cx,
+                                                        );
+                                                    },
+                                                )),
+                                        ),
+                                ),
+                        )
+                        .when_some(stream.progress_pct, |this, pct| {
+                            return this.child(Self::progress_bar(pct, bar_color, theme));
+                        }),
+                );
+            }
+        }
+
+        let quick_actions = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                Label::new(t!("account-dashboard-quick-actions"))
+                    .text_size(theme.text(Text::Heading))
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Button::new("dash-scan-all")
+                            .primary()
+                            .small()
+                            .disabled(self.admin_busy)
+                            .label(t!("account-dashboard-scan-all"))
+                            .on_click(cx.listener(|this, _ev, _window, cx| {
+                                this.scan_all_libraries(cx);
+                            })),
+                    )
+                    .child(
+                        dialog::danger_outline_button(
+                            "dash-restart-server",
+                            t!("account-dashboard-restart"),
+                            theme,
+                        )
+                        .small()
+                        .disabled(self.admin_busy)
+                        .on_click(cx.listener(|this, _ev, _window, cx| {
+                            this.set_dialog(Some(DialogState::ConfirmRestart), cx);
+                        })),
+                    )
+                    .child(
+                        dialog::danger_outline_button(
+                            "dash-shutdown-server",
+                            t!("account-dashboard-shutdown"),
+                            theme,
+                        )
+                        .small()
+                        .disabled(self.admin_busy)
+                        .on_click(cx.listener(|this, _ev, _window, cx| {
+                            this.set_dialog(Some(DialogState::ConfirmShutdown), cx);
+                        })),
+                    ),
+            );
+
+        let mut running_card = div()
+            .w_full()
+            .rounded(theme.radius)
+            .bg(theme.popover.opacity(0.65))
+            .border_1()
+            .border_color(theme.border.opacity(0.65))
+            .p(px(16.0))
+            .flex()
+            .flex_col()
+            .gap_3();
+        if running_tasks.is_empty() {
+            running_card = running_card.child(
+                Label::new(t!("account-dashboard-no-running-tasks"))
+                    .text_size(theme.text(Text::Small))
+                    .text_color(theme.muted_foreground),
+            );
+        } else {
+            for task in running_tasks {
+                let pct = task.progress_pct.unwrap_or(0.0);
+                running_card = running_card.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(Label::new(task.name).font_weight(FontWeight::MEDIUM))
+                                .child(
+                                    Label::new(format!("{pct:.0}%"))
+                                        .text_size(theme.text(Text::Small))
+                                        .text_color(theme.muted_foreground),
+                                ),
+                        )
+                        .child(Self::progress_bar(pct, theme.progress_bar, theme)),
+                );
+            }
+        }
+
+        let mut activity_card = div()
+            .w_full()
+            .rounded(theme.radius)
+            .bg(theme.popover.opacity(0.65))
+            .border_1()
+            .border_color(theme.border.opacity(0.65))
+            .overflow_hidden()
+            .flex()
+            .flex_col();
+        if snap.activity.is_empty() {
+            activity_card = activity_card.child(
+                div().p(px(16.0)).child(
+                    Label::new(t!("account-dashboard-no-activity"))
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.muted_foreground),
+                ),
+            );
+        } else {
+            let total = snap.activity.len();
+            for (idx, entry) in snap.activity.iter().enumerate() {
+                let dot_color = match entry.severity {
+                    ActivitySeverity::Info => theme.status_success,
+                    ActivitySeverity::Warn => theme.status_warning,
+                    ActivitySeverity::Error => theme.danger,
+                };
+                let rel = Self::format_relative_time(&entry.date);
+                let detail = entry
+                    .short_overview
+                    .as_deref()
+                    .or(entry.overview.as_deref())
+                    .map(|ov| return format!("{ov} · {rel}"))
+                    .unwrap_or(rel);
+                activity_card = activity_card.child(
+                    div()
+                        .px(px(16.0))
+                        .py(px(12.0))
+                        .flex()
+                        .items_start()
+                        .gap_3()
+                        .when(idx + 1 < total, |this| {
+                            return this.border_b_1().border_color(theme.border.opacity(0.5));
+                        })
+                        .child(
+                            div()
+                                .mt(px(6.0))
+                                .size(px(7.0))
+                                .flex_none()
+                                .rounded_full()
+                                .bg(dot_color),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .min_w_0()
+                                .child(
+                                    Label::new(entry.name.clone())
+                                        .font_weight(FontWeight::MEDIUM),
+                                )
+                                .child(
+                                    Label::new(detail)
+                                        .text_size(theme.text(Text::Small))
+                                        .text_color(theme.muted_foreground),
+                                ),
+                        ),
+                );
+            }
+        }
+
+        let main_columns = div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_start()
+            .gap_5()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(300.0))
+                    .flex()
+                    .flex_col()
+                    .gap_5()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .child(
+                                Label::new(t!("account-dashboard-now-playing"))
+                                    .text_size(theme.text(Text::Heading))
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(streams_card),
+                    )
+                    .child(quick_actions),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(240.0))
+                    .flex()
+                    .flex_col()
+                    .gap_5()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .child(
+                                Label::new(t!("account-dashboard-running-tasks"))
+                                    .text_size(theme.text(Text::Heading))
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(running_card),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .child(
+                                Label::new(t!("account-dashboard-recent-activity"))
+                                    .text_size(theme.text(Text::Heading))
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(activity_card),
+                    ),
+            );
+
+        return div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .child(stats_row)
+            .child(main_columns)
+            .into_any_element();
+    }
+
+    fn library_card(
+        &mut self,
+        lib: VirtualLibrary,
+        theme: &ui::Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let bounds_cell = self
+            .refresh_bounds
+            .entry(lib.item_id.clone())
+            .or_insert_with(|| return Rc::new(Cell::new(None)))
+            .clone();
+        let icon = Self::library_icon(lib.collection_type.as_deref());
+        let type_label = Self::library_type_label(lib.collection_type.as_deref());
+        let lib_id_scan = lib.item_id.clone();
+        let lib_name_scan = lib.name.clone();
+        let lib_id_menu = lib.item_id.clone();
+        let lib_name_menu = lib.name.clone();
+        let entity = cx.entity();
+        let progress = lib.refresh_progress.filter(|p| return *p > 0.0 && *p < 100.0);
+
+        let refresh_btn = dropdown::track_trigger(
+            &bounds_cell.clone(),
+            Button::new(format!("lib-refresh-{}", lib.item_id))
+                .outline()
+                .small()
+                .trailing("icons/chevron-down.svg")
+                .label(t!("account-libraries-refresh"))
+                .on_click(cx.listener(move |_this, ev: &gpui::ClickEvent, _window, cx| {
+                    let at = dropdown::anchor_below_right(bounds_cell.get(), ev.position());
+                    let e1 = entity.clone();
+                    let e2 = entity.clone();
+                    let e3 = entity.clone();
+                    let id1 = lib_id_menu.clone();
+                    let name1 = lib_name_menu.clone();
+                    let id2 = lib_id_menu.clone();
+                    let name2 = lib_name_menu.clone();
+                    let id3 = lib_id_menu.clone();
+                    let name3 = lib_name_menu.clone();
+                    let rows = vec![
+                        DropdownRow::act(
+                            t!("account-libraries-refresh-scan"),
+                            Some("icons/refresh-cw.svg"),
+                            move |cx| {
+                                let id = id1.clone();
+                                let name = name1.clone();
+                                e1.update(cx, |this, cx| {
+                                    this.refresh_library(id, name, RefreshMode::Scan, cx);
+                                });
+                            },
+                        ),
+                        DropdownRow::act(
+                            t!("account-libraries-refresh-missing"),
+                            Some("icons/search.svg"),
+                            move |cx| {
+                                let id = id2.clone();
+                                let name = name2.clone();
+                                e2.update(cx, |this, cx| {
+                                    this.refresh_library(id, name, RefreshMode::Missing, cx);
+                                });
+                            },
+                        ),
+                        DropdownRow::act(
+                            t!("account-libraries-refresh-replace"),
+                            Some("icons/refresh-cw.svg"),
+                            move |cx| {
+                                let id = id3.clone();
+                                let name = name3.clone();
+                                e3.update(cx, |this, cx| {
+                                    this.refresh_library(id, name, RefreshMode::ReplaceAll, cx);
+                                });
+                            },
+                        ),
+                    ];
+                    let menu = cx.new(|cx| {
+                        return DropdownView::menu(at, rows, cx).align_right();
+                    });
+                    cx.emit(AccountEvent::Dropdown(menu));
+                })),
+        );
+
+        return div()
+            .flex_1()
+            .min_w(px(280.0))
+            .p(px(16.0))
+            .rounded(theme.radius)
+            .bg(theme.popover.opacity(0.65))
+            .border_1()
+            .border_color(theme.border.opacity(0.65))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .size(px(DEVICE_ICON_BOX))
+                            .flex_none()
+                            .rounded(theme.radius)
+                            .bg(theme.secondary)
+                            .border_1()
+                            .border_color(theme.border.opacity(0.65))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                svg()
+                                    .path(icons::path(icon))
+                                    .size(px(16.0))
+                                    .text_color(theme.muted_foreground),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.0))
+                            .min_w_0()
+                            .child(Label::new(lib.name).font_weight(FontWeight::MEDIUM))
+                            .child(
+                                Label::new(type_label)
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            ),
+                    ),
+            )
+            .when_some(progress, |this, pct| {
+                return this.child(Self::progress_bar(pct, theme.progress_bar, theme));
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(match progress {
+                        Some(pct) => Label::new(t!(
+                            "account-libraries-scanning",
+                            pct = format!("{pct:.0}")
+                        ))
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.muted_foreground),
+                        None => Label::new(
+                            lib.refresh_status
+                                .clone()
+                                .unwrap_or_default(),
+                        )
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.muted_foreground),
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Button::new(format!("lib-scan-{}", lib.item_id))
+                                    .outline()
+                                    .small()
+                                    .label(t!("account-libraries-scan"))
+                                    .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                        this.refresh_library(
+                                            lib_id_scan.clone(),
+                                            lib_name_scan.clone(),
+                                            RefreshMode::Scan,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(refresh_btn),
+                    ),
+            );
+    }
+
+    fn libraries_tasks_section(
+        &mut self,
+        theme: &ui::Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let Some(snap) = self.dashboard.clone() else {
+            return div()
+                .w_full()
+                .p(px(20.0))
+                .rounded(theme.radius)
+                .bg(theme.popover.opacity(0.65))
+                .border_1()
+                .border_color(theme.border.opacity(0.65))
+                .child(
+                    Label::new(t!("account-devices-loading"))
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.muted_foreground),
+                )
+                .into_any_element();
+        };
+
+        let mut libs_grid = div().w_full().flex().flex_wrap().gap_4();
+        if snap.libraries.is_empty() {
+            libs_grid = libs_grid.child(
+                Label::new(t!("account-libraries-empty"))
+                    .text_size(theme.text(Text::Small))
+                    .text_color(theme.muted_foreground),
+            );
+        } else {
+            for lib in snap.libraries {
+                libs_grid = libs_grid.child(self.library_card(lib, theme, cx));
+            }
+        }
+
+        let mut tasks_card = div()
+            .w_full()
+            .rounded(theme.radius)
+            .bg(theme.popover.opacity(0.65))
+            .border_1()
+            .border_color(theme.border.opacity(0.65))
+            .overflow_hidden()
+            .flex()
+            .flex_col();
+        if snap.tasks.is_empty() {
+            tasks_card = tasks_card.child(
+                div().p(px(16.0)).child(
+                    Label::new(t!("account-tasks-empty"))
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.muted_foreground),
+                ),
+            );
+        } else {
+            let total = snap.tasks.len();
+            for (idx, task) in snap.tasks.into_iter().enumerate() {
+                let running = matches!(task.state, TaskState::Running | TaskState::Cancelling);
+                let status_badge = if running {
+                    Some((
+                        SharedString::from(format!("{:.0}%", task.progress_pct.unwrap_or(0.0))),
+                        theme.status_warning,
+                    ))
+                } else {
+                    match task.last_status.as_deref() {
+                        Some("Completed") => Some((t!("account-tasks-ok"), theme.status_success)),
+                        Some("Failed") | Some("Aborted") => {
+                            Some((t!("account-tasks-failed"), theme.danger))
+                        }
+                        _ => None,
+                    }
+                };
+                let subtitle_meta = if running {
+                    t!("account-tasks-running").to_string()
+                } else {
+                    let mut parts = Vec::new();
+                    if let Some(end) = &task.last_end_time {
+                        parts.push(format!("Last run {}", Self::format_relative_time(end)));
+                    }
+                    if let Some(dur) = task.last_duration_secs {
+                        parts.push(Self::format_duration_short(dur));
+                    }
+                    parts.join(" · ")
+                };
+                let task_id = task.id.clone();
+                let task_name = task.name.clone();
+
+                tasks_card = tasks_card.child(
+                    div()
+                        .w_full()
+                        .px(px(16.0))
+                        .py(px(12.0))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .when(idx + 1 < total, |this| {
+                            return this.border_b_1().border_color(theme.border.opacity(0.5));
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .min_w_0()
+                                .child(Label::new(task.name).font_weight(FontWeight::MEDIUM))
+                                .when(!task.description.is_empty(), |this| {
+                                    return this.child(
+                                        Label::new(task.description)
+                                            .text_size(theme.text(Text::Small))
+                                            .text_color(theme.muted_foreground),
+                                    );
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .flex_none()
+                                .when(!subtitle_meta.is_empty(), |this| {
+                                    return this.child(
+                                        Label::new(subtitle_meta)
+                                            .text_size(theme.text(Text::Small))
+                                            .text_color(theme.muted_foreground),
+                                    );
+                                })
+                                .when_some(status_badge, |this, (label, color)| {
+                                    return this.child(Self::pill_badge(label, color, theme));
+                                })
+                                .child(
+                                    Button::new(format!("task-run-{}", task.id))
+                                        .outline()
+                                        .small()
+                                        .disabled(running)
+                                        .leading(
+                                            svg()
+                                                .path(icons::path("icons/play-filled.svg"))
+                                                .size(px(11.0))
+                                                .text_color(theme.foreground),
+                                        )
+                                        .label(t!("account-tasks-run"))
+                                        .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                            this.run_task(
+                                                task_id.clone(),
+                                                task_name.clone(),
+                                                cx,
+                                            );
+                                        })),
+                                ),
+                        ),
+                );
+            }
+        }
+
+        return div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                Label::new(t!("account-libraries-heading"))
+                                    .text_size(theme.text(Text::Heading))
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(
+                                Button::new("libs-scan-all")
+                                    .primary()
+                                    .small()
+                                    .disabled(self.admin_busy)
+                                    .label(t!("account-dashboard-scan-all"))
+                                    .on_click(cx.listener(|this, _ev, _window, cx| {
+                                        this.scan_all_libraries(cx);
+                                    })),
+                            ),
+                    )
+                    .child(libs_grid),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        Label::new(t!("account-tasks-heading"))
+                            .text_size(theme.text(Text::Heading))
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(tasks_card),
+            )
+            .into_any_element();
+    }
+
     fn render_dialog(
         &self,
         entity: Entity<Self>,
@@ -2115,6 +3640,237 @@ impl AccountView {
                     theme,
                     cx,
                 ));
+            }
+            DialogState::ConfirmRestart => {
+                let entity_cancel = entity.clone();
+                let entity_confirm = entity;
+                return Some(dialog::confirm_dialog(
+                    ConfirmDialogSpec {
+                        id: SharedString::from("account-confirm-restart"),
+                        title: t!("account-dashboard-restart-title"),
+                        message: t!("account-dashboard-restart-message"),
+                        cancel_label: t!("account-cancel"),
+                        confirm_label: t!("account-dashboard-restart-confirm"),
+                        destructive: true,
+                        busy: self.admin_busy,
+                        on_cancel: Box::new(move |_ev, _window, cx| {
+                            entity_cancel.update(cx, |this, cx| {
+                                this.set_dialog(None, cx);
+                            });
+                        }),
+                        on_confirm: Box::new(move |_ev, _window, cx| {
+                            entity_confirm.update(cx, |this, cx| {
+                                this.restart_server(cx);
+                            });
+                        }),
+                    },
+                    theme,
+                    cx,
+                ));
+            }
+            DialogState::ConfirmShutdown => {
+                let entity_cancel = entity.clone();
+                let entity_confirm = entity;
+                return Some(dialog::confirm_dialog(
+                    ConfirmDialogSpec {
+                        id: SharedString::from("account-confirm-shutdown"),
+                        title: t!("account-dashboard-shutdown-title"),
+                        message: t!("account-dashboard-shutdown-message"),
+                        cancel_label: t!("account-cancel"),
+                        confirm_label: t!("account-dashboard-shutdown-confirm"),
+                        destructive: true,
+                        busy: self.admin_busy,
+                        on_cancel: Box::new(move |_ev, _window, cx| {
+                            entity_cancel.update(cx, |this, cx| {
+                                this.set_dialog(None, cx);
+                            });
+                        }),
+                        on_confirm: Box::new(move |_ev, _window, cx| {
+                            entity_confirm.update(cx, |this, cx| {
+                                this.shutdown_server(cx);
+                            });
+                        }),
+                    },
+                    theme,
+                    cx,
+                ));
+            }
+            DialogState::MessageStream(state) => {
+                let entity_dismiss = entity.clone();
+                let entity_cancel = entity.clone();
+                let entity_send = entity.clone();
+                let entity_duration = entity;
+                let subtitle = format!(
+                    "{} · {} on {}",
+                    state.stream.now_playing_title.as_deref().unwrap_or(""),
+                    state.stream.client,
+                    state.stream.device_name
+                );
+                let duration_label = match state.timeout_ms {
+                    5_000 => t!("account-message-5s"),
+                    30_000 => t!("account-message-30s"),
+                    60_000 => t!("account-message-60s"),
+                    _ => t!("account-message-10s"),
+                };
+                let bounds_cell = state.duration_bounds.clone();
+                let duration_btn = dropdown::track_trigger(
+                    &bounds_cell.clone(),
+                    Button::new("account-message-duration")
+                        .outline()
+                        .w_full()
+                        .justify_between()
+                        .trailing("icons/chevron-down.svg")
+                        .label(duration_label)
+                        .on_click(move |ev: &gpui::ClickEvent, _window, cx| {
+                            let at = dropdown::anchor_below(bounds_cell.get(), ev.position());
+                            let options = [
+                                (5_000u64, t!("account-message-5s")),
+                                (10_000u64, t!("account-message-10s")),
+                                (30_000u64, t!("account-message-30s")),
+                                (60_000u64, t!("account-message-60s")),
+                            ];
+                            let rows: Vec<DropdownRow> = options
+                                .into_iter()
+                                .map(|(ms, label)| {
+                                    let target = entity_duration.clone();
+                                    return DropdownRow::act(label, None, move |cx| {
+                                        target.update(cx, |this, cx| {
+                                            if let Some(DialogState::MessageStream(state)) =
+                                                &mut this.dialog
+                                            {
+                                                state.timeout_ms = ms;
+                                                cx.notify();
+                                            }
+                                        });
+                                    });
+                                })
+                                .collect();
+                            let menu = cx.new(|cx| return DropdownView::menu(at, rows, cx));
+                            entity_duration.update(cx, |_this, cx| {
+                                cx.emit(AccountEvent::Dropdown(menu));
+                            });
+                        }),
+                );
+
+                let body = div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                Label::new(t!(
+                                    "account-message-title",
+                                    user = &state.stream.user_name
+                                ))
+                                .text_size(theme.text(Text::Heading))
+                                .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(
+                                Label::new(subtitle)
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(
+                                Label::new(t!("account-message-header-label"))
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            )
+                            .child(state.header.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(
+                                Label::new(t!("account-message-body-label"))
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            )
+                            .child(state.body.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(
+                                Label::new(t!("account-message-duration"))
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            )
+                            .child(duration_btn)
+                            .child(
+                                Label::new(t!("account-message-note"))
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            ),
+                    )
+                    .when_some(state.error.clone(), |this, err| {
+                        return this.child(
+                            Label::new(err)
+                                .text_size(theme.text(Text::Small))
+                                .text_color(theme.danger),
+                        );
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap_2()
+                            .pt(px(4.0))
+                            .child(
+                                Button::new("account-message-cancel")
+                                    .outline()
+                                    .small()
+                                    .disabled(state.sending)
+                                    .label(t!("account-cancel"))
+                                    .on_click(move |_ev, _window, cx| {
+                                        entity_cancel.update(cx, |this, cx| {
+                                            this.set_dialog(None, cx);
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("account-message-send")
+                                    .primary()
+                                    .small()
+                                    .disabled(state.sending)
+                                    .label(t!("account-message-send"))
+                                    .on_click(move |_ev, _window, cx| {
+                                        entity_send.update(cx, |this, cx| {
+                                            this.send_message_dialog(cx);
+                                        });
+                                    }),
+                            ),
+                    );
+
+                return Some(
+                    dialog::dialog_shell(
+                        "account-message-dialog",
+                        DIALOG_WIDTH,
+                        theme,
+                        cx,
+                        move |_ev, _window, cx| {
+                            entity_dismiss.update(cx, |this, cx| {
+                                this.set_dialog(None, cx);
+                            });
+                        },
+                        body,
+                    )
+                    .into_any_element(),
+                );
             }
             DialogState::EditAccount(state) => {
                 let entity_dismiss = entity.clone();
@@ -2342,9 +4098,14 @@ impl Render for AccountView {
             true => NARROW_HEAD,
             false => PANEL_PAD,
         };
+        if !self.is_admin() && self.section.is_admin_only() {
+            self.section = Section::Profile;
+        }
         let section_body = match self.section {
             Section::Profile => self.profile_section(&theme, cx).into_any_element(),
             Section::Sessions => self.sessions_section(&theme, cx).into_any_element(),
+            Section::Dashboard => self.dashboard_section(&theme, cx).into_any_element(),
+            Section::LibrariesTasks => self.libraries_tasks_section(&theme, cx).into_any_element(),
         };
 
         let content = match mode {
