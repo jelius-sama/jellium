@@ -55,6 +55,177 @@ a wrapper.
 - Refinements throughout the app UI
 - Better support for smaller window sizes
 
+## Installation
+
+### Fedora 44 and 45 (`aarch64`)
+
+Prebuilt RPM packages are available from the `kazuma` repository:
+
+```sh
+sudo dnf install https://package.jelius.dev/setup-kazuma.rpm
+sudo dnf install jellium
+```
+
+### Fedora 44 and 45 (`amd64`) and other Linux distributions
+
+Prebuilt release tarballs are published on the
+[Releases](https://git.jelius.dev/jelius-sama/jellium/releases) page for
+`linux/amd64`, `linux/aarch64`, and `linux/ppc64le`.
+
+> Release tarballs are built on Fedora 43 against `glibc`, `libmpv.so.2`, and
+> `libsqlite3.so.0` (and load Vulkan/Wayland via `dlopen`). On `musl`-based
+> distributions (such as Alpine Linux), older `glibc` releases, or
+> distributions with different library SONAMEs, [build from source](#building)
+> instead.
+
+#### 1. Install runtime dependencies
+
+**Fedora (`amd64` / `ppc64le` tarball):**
+
+```sh
+sudo dnf install -y \
+  libxcb \
+  freetype \
+  fontconfig \
+  libxkbcommon \
+  libxkbcommon-x11 \
+  mpv-libs \
+  sqlite-libs \
+  vulkan-loader \
+  libwayland-client
+```
+
+**Ubuntu / Debian:**
+
+```sh
+sudo apt update && sudo apt install -y \
+  libxcb1 \
+  libfreetype6 \
+  libfontconfig1 \
+  libxkbcommon0 \
+  libxkbcommon-x11-0 \
+  libmpv2 \
+  libsqlite3-0 \
+  libvulkan1 \
+  libwayland-client0
+```
+
+**Arch Linux:**
+
+```sh
+sudo pacman -Syu --noconfirm \
+  libxcb \
+  freetype2 \
+  fontconfig \
+  libxkbcommon \
+  libxkbcommon-x11 \
+  mpv \
+  sqlite \
+  vulkan-icd-loader \
+  wayland
+```
+
+**openSUSE Tumbleweed:**
+
+```sh
+sudo zypper install -y \
+  libxcb1 \
+  libfreetype6 \
+  libfontconfig1 \
+  libxkbcommon0 \
+  libxkbcommon-x11-0 \
+  libmpv2 \
+  libsqlite3-0 \
+  libvulkan1 \
+  libwayland-client0
+```
+
+**Void Linux (glibc):**
+
+```sh
+sudo xbps-install -S \
+  libxcb \
+  freetype \
+  fontconfig \
+  libxkbcommon \
+  libxkbcommon-x11 \
+  mpv \
+  sqlite \
+  vulkan-loader \
+  wayland
+```
+
+**Gentoo:**
+
+```sh
+sudo emerge --ask \
+  x11-libs/libxcb \
+  media-libs/freetype \
+  media-libs/fontconfig \
+  x11-libs/libxkbcommon \
+  media-video/mpv \
+  dev-db/sqlite \
+  media-libs/vulkan-loader \
+  dev-libs/wayland
+```
+
+#### 2. Download and install the tarball
+
+Replace `VERSION` and `ARCH` (`amd64`, `aarch64`, or `ppc64le`) with the release
+you want:
+
+```sh
+VERSION="v0.1.0"
+ARCH="amd64"
+
+curl -fLO "https://git.jelius.dev/jelius-sama/jellium/releases/download/${VERSION}/jellium-${VERSION}-linux-${ARCH}.tar.gz"
+tar -xzf "jellium-${VERSION}-linux-${ARCH}.tar.gz"
+
+sudo install -Dm0755 "jellium-${VERSION}-linux-${ARCH}/jellium" /usr/local/bin/jellium
+sudo install -d /usr/local/share/icons/hicolor/scalable/apps /usr/local/share/applications
+sudo curl -fsSL \
+  "https://git.jelius.dev/jelius-sama/jellium/raw/branch/main/assets/branding/icon.svg" \
+  -o /usr/local/share/icons/hicolor/scalable/apps/jellium.svg
+```
+
+*(For a per-user install without `sudo`, use `~/.local/bin/jellium` and
+`~/.local/share/icons/hicolor/scalable/apps/jellium.svg` instead, making sure
+`~/.local/bin` is on your `PATH`.)*
+
+#### 3. Create the desktop entry
+
+```sh
+sudo tee /usr/local/share/applications/jellium.desktop > /dev/null << 'EOF'
+[Desktop Entry]
+Type=Application
+Name=Jellium
+GenericName=Jellyfin Media Client
+Comment=Native Jellyfin media client built with Rust and GPUI
+Exec=jellium
+Icon=jellium
+Terminal=false
+Categories=AudioVideo;Video;Player;
+Keywords=jellyfin;media;video;movies;shows;streaming;
+StartupNotify=true
+StartupWMClass=jellium
+EOF
+```
+
+*(For a per-user install, write to `~/.local/share/applications/jellium.desktop`.)*
+
+#### 4. Refresh the desktop database (if needed)
+
+Some environments (such as Hyprland with launchers that rescan automatically)
+pick up new entries immediately. If Jellium does not appear in your launcher,
+run:
+
+```sh
+sudo update-desktop-database /usr/local/share/applications
+sudo gtk-update-icon-cache -f /usr/local/share/icons/hicolor
+```
+
+*(For a per-user install, run `update-desktop-database ~/.local/share/applications`.)*
+
 ## Screenshots
 
 <figure align="center">
