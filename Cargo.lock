@@ -5137,6 +5137,7 @@ dependencies = [
  "ashpd 0.13.13",
  "gpui",
  "i18n",
+ "icons",
  "image",
  "jellyfin",
  "mpv",
