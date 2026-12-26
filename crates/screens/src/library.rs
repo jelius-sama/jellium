@@ -911,7 +911,7 @@ impl LibraryView {
                 },
             ));
         }
-        let dropdown = cx.new(|cx| return DropdownView::menu(position, rows, cx));
+        let dropdown = cx.new(|cx| return DropdownView::menu(position, rows, cx).align_right());
         cx.emit(LibraryEvent::Dropdown(dropdown));
     }
 
@@ -1015,7 +1015,7 @@ impl LibraryView {
                 });
             views::playback::launch(req, cx);
         });
-        let rows = if self.kind == LibraryKind::Playlists {
+        let (tiles, rows) = if self.kind == LibraryKind::Playlists {
             let open_dest = Destination::Playlist {
                 id: item.id.clone(),
                 name: item.name.clone(),
@@ -1026,7 +1026,7 @@ impl LibraryView {
             let weak_fav = cx.weak_entity();
             let delete_id = item.id.clone();
             let weak_del = cx.weak_entity();
-            cards::playlist_rows(
+            let rows = cards::playlist_rows(
                 item,
                 move |cx| {
                     router::navigate(open_dest.clone(), cx);
@@ -1081,8 +1081,10 @@ impl LibraryView {
                         this.delete_playlist_item(&delete_id, cx);
                     });
                 },
-            )
+            );
+            (Vec::new(), rows)
         } else {
+            let tiles = cards::item_tiles(item, on_act.clone());
             let mut rows = cards::rows_with_play(item, on_play, on_act);
             if self.kind == LibraryKind::PlaylistDetail {
                 let remove_id = item.id.clone();
@@ -1098,12 +1100,13 @@ impl LibraryView {
                     },
                 ));
             }
-            rows
+            (tiles, rows)
         };
         let session = self.session.clone();
         let item_id = item.id.clone();
         let dropdown = cx.new(|cx| {
-            let mut view = DropdownView::new(position, rows, session, item_id, cx);
+            let mut view =
+                DropdownView::new(position, rows, session, item_id, cx).with_tiles(tiles);
             if keyboard {
                 view.select_first();
             }
@@ -1429,7 +1432,7 @@ impl LibraryView {
                 })
                 .detach();
             }
-            Act::Refresh(id) => {
+            Act::Refresh(id, mode) => {
                 cx.spawn(async move |this, cx| {
                     let answer = cx
                         .background_executor()
@@ -1437,7 +1440,7 @@ impl LibraryView {
                             let session = session.clone();
                             let id = id.clone();
                             async move {
-                                return match jellyfin::refresh(&session, &id) {
+                                return match jellyfin::refresh(&session, &id, mode) {
                                     Ok(_) => jellyfin::item(&session, &id),
                                     Err(err) => Err(err),
                                 };
@@ -1678,16 +1681,25 @@ impl LibraryView {
                             });
                         },
                     ))
-                    .child(
-                        Button::new(self.kind.sort_id())
-                            .outline()
-                            .small()
-                            .label(t!("library-sort-button", field = &sort_label))
-                            .trailing("icons/chevron-down.svg")
-                            .on_click(cx.listener(|this, _event, window, cx| {
-                                this.open_sort_menu(window.mouse_position(), cx);
-                            })),
-                    ),
+                    .child({
+                        let trigger = Rc::new(Cell::new(None));
+                        let read = trigger.clone();
+                        views::dropdown::track_trigger(
+                            &trigger,
+                            Button::new(self.kind.sort_id())
+                                .outline()
+                                .small()
+                                .label(t!("library-sort-button", field = &sort_label))
+                                .trailing("icons/chevron-down.svg")
+                                .on_click(cx.listener(move |this, _event, window, cx| {
+                                    let at = views::dropdown::anchor_below_right(
+                                        read.get(),
+                                        window.mouse_position(),
+                                    );
+                                    this.open_sort_menu(at, cx);
+                                })),
+                        )
+                    }),
             );
     }
 

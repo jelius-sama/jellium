@@ -24,6 +24,8 @@ pub struct Playlist {
     pub name: String,
     /// How many items the collection holds, which the menu names beside it.
     pub items: u32,
+    /// Primary image tag for the playlist cover thumbnail, if the server has one.
+    pub cover: Option<String>,
 }
 
 /// What an act answered back: the user's state of the item afterwards, so the views can
@@ -44,7 +46,26 @@ fn playlist_of(item: Item) -> Option<Playlist> {
         id: item.id,
         name: item.name,
         items: item.children,
+        cover: item.cover,
     });
+}
+
+/// Builds the primary cover URL for a playlist thumbnail sized to `edge` pixels.
+pub fn playlist_cover(session: &Session, playlist: &Playlist, edge: u32) -> Option<String> {
+    let tag = match playlist.cover.as_ref() {
+        Some(tag) => tag,
+        None => return None,
+    };
+    let mut url = format!(
+        "{}/Items/{}/Images/Primary?tag={}",
+        session.server,
+        auth::escape(&playlist.id),
+        auth::escape(tag),
+    );
+    if edge > 0 {
+        url.push_str(&format!("&maxWidth={edge}&maxHeight={edge}"));
+    }
+    return Some(url);
 }
 
 /// Marks the item a favorite, or takes the mark away, by the method the server's favorite
@@ -113,9 +134,26 @@ pub fn item(session: &Session, item: &str) -> Result<Item, JellyfinError> {
     };
 }
 
-/// Asks the server to read the item's metadata from its providers again.
-pub fn refresh(session: &Session, item: &str) -> Result<(), JellyfinError> {
-    return match request(session, Method::POST, refresh_path(item), refresh_query()) {
+/// How aggressively Jellyfin refreshes an item's metadata and images.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RefreshMode {
+    /// Scan for new and updated files.
+    #[default]
+    Scan,
+    /// Search for missing metadata and images.
+    Missing,
+    /// Replace all metadata and images.
+    ReplaceAll,
+}
+
+/// Asks the server to refresh the item's metadata and images using `mode`.
+pub fn refresh(session: &Session, item: &str, mode: RefreshMode) -> Result<(), JellyfinError> {
+    return match request(
+        session,
+        Method::POST,
+        refresh_path(item),
+        refresh_query(mode),
+    ) {
         Ok(_) => Ok(()),
         Err(err) => Err(err),
     };
@@ -280,9 +318,28 @@ pub(crate) fn refresh_path(item: &str) -> String {
     return format!("/Items/{}/Refresh", auth::escape(item));
 }
 
-/// The refresh asks for the providers' metadata, the mode the menu's act means.
-pub(crate) fn refresh_query() -> &'static [(&'static str, &'static str)] {
-    return &[("metadataRefreshMode", "Default")];
+/// Query parameters matching Jellyfin's three refresh metadata modes.
+pub(crate) fn refresh_query(mode: RefreshMode) -> &'static [(&'static str, &'static str)] {
+    return match mode {
+        RefreshMode::Scan => &[
+            ("metadataRefreshMode", "Default"),
+            ("imageRefreshMode", "Default"),
+            ("replaceAllMetadata", "false"),
+            ("replaceAllImages", "false"),
+        ],
+        RefreshMode::Missing => &[
+            ("metadataRefreshMode", "FullRefresh"),
+            ("imageRefreshMode", "FullRefresh"),
+            ("replaceAllMetadata", "false"),
+            ("replaceAllImages", "false"),
+        ],
+        RefreshMode::ReplaceAll => &[
+            ("metadataRefreshMode", "FullRefresh"),
+            ("imageRefreshMode", "FullRefresh"),
+            ("replaceAllMetadata", "true"),
+            ("replaceAllImages", "true"),
+        ],
+    };
 }
 
 /// The route that adds items to one collection.
@@ -327,6 +384,37 @@ mod tests {
     #[test]
     fn the_new_collection_route_carries_nothing_but_its_place() {
         assert_eq!(create_path(), "/Playlists");
+    }
+
+    #[test]
+    fn refresh_query_matches_all_three_jellyfin_modes() {
+        assert_eq!(
+            refresh_query(RefreshMode::Scan),
+            &[
+                ("metadataRefreshMode", "Default"),
+                ("imageRefreshMode", "Default"),
+                ("replaceAllMetadata", "false"),
+                ("replaceAllImages", "false"),
+            ]
+        );
+        assert_eq!(
+            refresh_query(RefreshMode::Missing),
+            &[
+                ("metadataRefreshMode", "FullRefresh"),
+                ("imageRefreshMode", "FullRefresh"),
+                ("replaceAllMetadata", "false"),
+                ("replaceAllImages", "false"),
+            ]
+        );
+        assert_eq!(
+            refresh_query(RefreshMode::ReplaceAll),
+            &[
+                ("metadataRefreshMode", "FullRefresh"),
+                ("imageRefreshMode", "FullRefresh"),
+                ("replaceAllMetadata", "true"),
+                ("replaceAllImages", "true"),
+            ]
+        );
     }
 
     #[test]

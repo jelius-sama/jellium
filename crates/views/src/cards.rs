@@ -12,11 +12,11 @@ use gpui::{
 };
 
 use i18n::t;
-use jellyfin::{Item, Kind};
+use jellyfin::{Item, Kind, RefreshMode};
 use router::Destination;
 use ui::{ActiveTheme as _, Artwork, Button, Label, PRESS_SCALE_CARD, Pressing as _, Text};
 
-use crate::dropdown::Row;
+use crate::dropdown::{Row, Tile};
 use crate::image_quality;
 use crate::pick;
 use crate::playback::{self, PlayRequest};
@@ -89,7 +89,7 @@ impl EventEmitter<CardEvent> for CardView {}
 pub enum Act {
     Favorite(String),
     Watched(String),
-    Refresh(String),
+    Refresh(String, RefreshMode),
 }
 
 pub type OnAct = Rc<dyn Fn(Act, &mut App)>;
@@ -389,6 +389,37 @@ fn edge_of(wide: bool) -> u32 {
 /// Play from start (`from_start = true`) rows so each screen attaches its own queue context.
 pub type OnPlay = Rc<dyn Fn(bool, &mut App)>;
 
+/// Builds the quick-action icon tiles shown at the top of an item's context menu.
+pub fn item_tiles(item: &Item, on_act: OnAct) -> Vec<Tile> {
+    let favorite = item.id.clone();
+    let watched = item.id.clone();
+    let act_favorite = on_act.clone();
+    let act_watched = on_act;
+    let (fav_icon, fav_tip) = match item.favorite {
+        true => ("icons/heart-filled.svg", "action-remove-favorite"),
+        false => ("icons/heart.svg", "action-add-favorite"),
+    };
+    let watched_tip = match item.played {
+        true => "action-mark-unwatched",
+        false => "action-mark-watched",
+    };
+    return vec![
+        Tile::new("tile-favorite", fav_icon, fav_tip, move |cx: &mut App| {
+            (act_favorite)(Act::Favorite(favorite.clone()), cx);
+        })
+        .active(item.favorite),
+        Tile::new(
+            "tile-watched",
+            "icons/circle-check.svg",
+            watched_tip,
+            move |cx: &mut App| {
+                (act_watched)(Act::Watched(watched.clone()), cx);
+            },
+        )
+        .active(item.played),
+    ];
+}
+
 pub fn rows(item: &Item, to: Destination, on_act: OnAct) -> Vec<Row> {
     let walk = item.clone();
     let walk_to = to.clone();
@@ -412,24 +443,12 @@ pub fn rows_with_play(item: &Item, on_play: OnPlay, on_act: OnAct) -> Vec<Row> {
     let play_from_start = move |cx: &mut App| {
         (start_cb)(true, cx);
     };
-    let favorite = item.id.clone();
-    let watched = item.id.clone();
-    let refreshed = item.id.clone();
-    let act_favorite = on_act.clone();
-    let act_watched = on_act.clone();
-    let act_refresh = on_act.clone();
-    let watched_label = match item.played {
-        true => t!("action-mark-unwatched"),
-        false => t!("action-mark-watched"),
-    };
-    let favorite_label = match item.favorite {
-        true => t!("action-remove-favorite"),
-        false => t!("action-add-favorite"),
-    };
-    let favorite_icon = match item.favorite {
-        true => "icons/heart-filled.svg",
-        false => "icons/heart.svg",
-    };
+    let scan_id = item.id.clone();
+    let missing_id = item.id.clone();
+    let replace_id = item.id.clone();
+    let act_scan = on_act.clone();
+    let act_missing = on_act.clone();
+    let act_replace = on_act;
     return vec![
         Row::act(t!("action-play"), Some("icons/play.svg"), playback),
         Row::act(
@@ -438,25 +457,32 @@ pub fn rows_with_play(item: &Item, on_play: OnPlay, on_act: OnAct) -> Vec<Row> {
             play_from_start,
         ),
         Row::rule(),
-        Row::act(favorite_label, Some(favorite_icon), move |cx: &mut App| {
-            (act_favorite)(Act::Favorite(favorite.clone()), cx);
-        }),
-        Row::act(
-            watched_label,
-            Some("icons/circle-check.svg"),
-            move |cx: &mut App| {
-                (act_watched)(Act::Watched(watched.clone()), cx);
-            },
-        ),
+        Row::Collection,
         Row::rule(),
         Row::act(
-            t!("action-refresh-metadata"),
+            t!("action-refresh-scan"),
             Some("icons/refresh-cw.svg"),
             move |cx: &mut App| {
-                (act_refresh)(Act::Refresh(refreshed.clone()), cx);
+                (act_scan)(Act::Refresh(scan_id.clone(), RefreshMode::Scan), cx);
             },
         ),
-        Row::Collection,
+        Row::act(
+            t!("action-refresh-missing"),
+            Some("icons/search.svg"),
+            move |cx: &mut App| {
+                (act_missing)(Act::Refresh(missing_id.clone(), RefreshMode::Missing), cx);
+            },
+        ),
+        Row::act(
+            t!("action-refresh-replace-all"),
+            Some("icons/download.svg"),
+            move |cx: &mut App| {
+                (act_replace)(
+                    Act::Refresh(replace_id.clone(), RefreshMode::ReplaceAll),
+                    cx,
+                );
+            },
+        ),
     ];
 }
 

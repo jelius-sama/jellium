@@ -371,11 +371,13 @@ impl HomeView {
                 });
             views::playback::launch(req, cx);
         });
+        let tiles = cards::item_tiles(item, on_act.clone());
         let rows = cards::rows_with_play(item, on_play, on_act);
         let session = self.session.clone();
         let item_id = item.id.clone();
         let dropdown = cx.new(|cx| {
-            let mut view = DropdownView::new(position, rows, session, item_id, cx);
+            let mut view =
+                DropdownView::new(position, rows, session, item_id, cx).with_tiles(tiles);
             if keyboard {
                 view.select_first();
             }
@@ -675,7 +677,7 @@ impl HomeView {
                 })
                 .detach();
             }
-            Act::Refresh(id) => {
+            Act::Refresh(id, mode) => {
                 cx.spawn(async move |this, cx| {
                     let answer = cx
                         .background_executor()
@@ -683,7 +685,7 @@ impl HomeView {
                             let session = session.clone();
                             let id = id.clone();
                             async move {
-                                return match jellyfin::refresh(&session, &id) {
+                                return match jellyfin::refresh(&session, &id, mode) {
                                     Ok(_) => jellyfin::item(&session, &id),
                                     Err(err) => Err(err),
                                 };
@@ -889,10 +891,21 @@ impl HomeView {
                             }
                         })),
                     )
-                    .child(
-                        Self::round("home-hero-menu", "icons/ellipsis.svg", t!("home-more-actions"))
-                            .on_click(cx.listener(|this, _event, window, cx| {
-                                let at = window.mouse_position();
+                    .child({
+                        let trigger = Rc::new(Cell::new(None));
+                        let read = trigger.clone();
+                        views::dropdown::track_trigger(
+                            &trigger,
+                            Self::round(
+                                "home-hero-menu",
+                                "icons/ellipsis.svg",
+                                t!("home-more-actions"),
+                            )
+                            .on_click(cx.listener(move |this, _event, window, cx| {
+                                let at = views::dropdown::anchor_below(
+                                    read.get(),
+                                    window.mouse_position(),
+                                );
                                 let item = match &this.load {
                                     Load::Ready { resume, .. } => resume.first(),
                                     _ => None,
@@ -903,7 +916,8 @@ impl HomeView {
                                 let item = item.clone();
                                 this.open_dropdown_for(&item, Destination::Watch, at, false, cx);
                             })),
-                    ),
+                        )
+                    }),
             );
     }
 

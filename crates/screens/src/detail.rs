@@ -3,11 +3,13 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    IntoElement, Pixels, Point, Render, ScrollHandle, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    Hsla, IntoElement, Pixels, Point, Render, ScrollHandle, SharedString, Window, div, prelude::*,
+    px,
 };
 
 use i18n::t;
@@ -21,7 +23,7 @@ use ui::{
 
 use views::cards::{self, Act};
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
-use views::dropdown::{DropdownView, Row};
+use views::dropdown::{self, DropdownView, Row};
 use views::media_row::MediaRow;
 
 const PANEL_PAD: f32 = 32.0;
@@ -333,10 +335,13 @@ impl DetailView {
                 });
             views::playback::launch(req, cx);
         });
+        let tiles = cards::item_tiles(item, on_act.clone());
         let rows = cards::rows_with_play(item, on_play, on_act);
         let session = self.session.clone();
         let item_id = item.id.clone();
-        let dropdown = cx.new(|cx| return DropdownView::new(position, rows, session, item_id, cx));
+        let dropdown = cx.new(|cx| {
+            return DropdownView::new(position, rows, session, item_id, cx).with_tiles(tiles);
+        });
         cx.emit(DetailEvent::Dropdown(dropdown));
     }
 
@@ -533,7 +538,7 @@ impl DetailView {
                 })
                 .detach();
             }
-            Act::Refresh(id) => {
+            Act::Refresh(id, mode) => {
                 let is_root = id == self.item_id;
                 cx.spawn(async move |this, cx| {
                     let answer = cx
@@ -542,7 +547,7 @@ impl DetailView {
                             let session = session.clone();
                             let id = id.clone();
                             async move {
-                                return match jellyfin::refresh(&session, &id) {
+                                return match jellyfin::refresh(&session, &id, mode) {
                                     Ok(_) => jellyfin::item(&session, &id),
                                     Err(err) => Err(err),
                                 };
@@ -805,23 +810,33 @@ impl DetailView {
                                     this.act(Act::Watched(watched_id.clone()), cx);
                                 })),
                             )
-                            .child(
-                                Self::round(
-                                    "detail-menu",
-                                    "icons/ellipsis.svg",
-                                    t!("home-more-actions"),
-                                    false,
-                                    theme,
+                            .child({
+                                let trigger: Rc<Cell<Option<Bounds<Pixels>>>> =
+                                    Rc::new(Cell::new(None));
+                                let read = trigger.clone();
+                                dropdown::track_trigger(
+                                    &trigger,
+                                    Self::round(
+                                        "detail-menu",
+                                        "icons/ellipsis.svg",
+                                        t!("home-more-actions"),
+                                        false,
+                                        theme,
+                                    )
+                                    .on_click(cx.listener(move |this, _event, window, cx| {
+                                        let at = dropdown::anchor_below(
+                                            read.get(),
+                                            window.mouse_position(),
+                                        );
+                                        this.open_dropdown_for(
+                                            &menu_item,
+                                            menu_to.clone(),
+                                            at,
+                                            cx,
+                                        );
+                                    })),
                                 )
-                                .on_click(cx.listener(move |this, _event, window, cx| {
-                                    this.open_dropdown_for(
-                                        &menu_item,
-                                        menu_to.clone(),
-                                        window.mouse_position(),
-                                        cx,
-                                    );
-                                })),
-                            ),
+                            }),
                     ),
             );
     }
@@ -875,15 +890,27 @@ impl DetailView {
                                             .text_size(theme.text(Text::Label))
                                             .text_color(theme.muted_foreground),
                                     )
-                                    .child(
-                                        Button::new("detail-audio")
-                                            .outline()
-                                            .label(audio_label)
-                                            .trailing("icons/chevron-down.svg")
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.open_audio_menu(window.mouse_position(), cx);
-                                            })),
-                                    ),
+                                    .child({
+                                        let trigger: Rc<Cell<Option<Bounds<Pixels>>>> =
+                                            Rc::new(Cell::new(None));
+                                        let read = trigger.clone();
+                                        dropdown::track_trigger(
+                                            &trigger,
+                                            Button::new("detail-audio")
+                                                .outline()
+                                                .label(audio_label)
+                                                .trailing("icons/chevron-down.svg")
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        let at = dropdown::anchor_below(
+                                                            read.get(),
+                                                            window.mouse_position(),
+                                                        );
+                                                        this.open_audio_menu(at, cx);
+                                                    },
+                                                )),
+                                        )
+                                    }),
                             );
                         })
                         .when(!detail.subtitle_tracks.is_empty(), |this| {
@@ -897,18 +924,27 @@ impl DetailView {
                                             .text_size(theme.text(Text::Label))
                                             .text_color(theme.muted_foreground),
                                     )
-                                    .child(
-                                        Button::new("detail-subtitles")
-                                            .outline()
-                                            .label(subtitle_label)
-                                            .trailing("icons/chevron-down.svg")
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.open_subtitle_menu(
-                                                    window.mouse_position(),
-                                                    cx,
-                                                );
-                                            })),
-                                    ),
+                                    .child({
+                                        let trigger: Rc<Cell<Option<Bounds<Pixels>>>> =
+                                            Rc::new(Cell::new(None));
+                                        let read = trigger.clone();
+                                        dropdown::track_trigger(
+                                            &trigger,
+                                            Button::new("detail-subtitles")
+                                                .outline()
+                                                .label(subtitle_label)
+                                                .trailing("icons/chevron-down.svg")
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        let at = dropdown::anchor_below(
+                                                            read.get(),
+                                                            window.mouse_position(),
+                                                        );
+                                                        this.open_subtitle_menu(at, cx);
+                                                    },
+                                                )),
+                                        )
+                                    }),
                             );
                         }),
                 );

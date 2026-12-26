@@ -21,8 +21,8 @@ mod wire;
 use std::fmt;
 
 pub use acts::{
-    ItemState, Playlist, add_to_playlist, create_playlist, delete_playlist, favorite, item, played,
-    playlist_entries, playlists, refresh, remove_from_playlist,
+    ItemState, Playlist, RefreshMode, add_to_playlist, create_playlist, delete_playlist, favorite,
+    item, played, playlist_cover, playlist_entries, playlists, refresh, remove_from_playlist,
 };
 pub use auth::device_name;
 pub use client::{NetworkConfig, Session, build_client, configure_network, retry_count, sign_in, sign_out, verify_session};

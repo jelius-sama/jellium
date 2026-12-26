@@ -3,13 +3,15 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
+use std::cell::Cell;
 use std::process::Command;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Context, ElementId, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, Hsla, IntoElement, Point, Pixels, Render, ScrollHandle,
-    SharedString, Window, div, ease_out_quint, point, prelude::*, px, svg,
+    Animation, AnimationExt as _, AnyElement, App, Bounds, Context, ElementId, Entity,
+    EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, IntoElement, Pixels, Point, Render,
+    ScrollHandle, SharedString, Window, div, ease_out_quint, point, prelude::*, px, svg,
 };
 
 use i18n::t;
@@ -26,7 +28,7 @@ use ui::{
 };
 
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
-use views::dropdown::{DropdownView, Row};
+use views::dropdown::{self, DropdownView, Row};
 use views::image_quality::{self, ArtQuality};
 use views::nav_keys::{self, NavMode};
 
@@ -322,7 +324,7 @@ impl SettingsView {
     }
 
     fn open_menu(&self, position: Point<Pixels>, rows: Vec<Row>, cx: &mut Context<Self>) {
-        let dropdown = cx.new(|cx| return DropdownView::menu(position, rows, cx));
+        let dropdown = cx.new(|cx| return DropdownView::menu(position, rows, cx).align_right());
         cx.emit(SettingsEvent::Dropdown(dropdown));
     }
 
@@ -493,17 +495,23 @@ impl SettingsView {
     fn picker_button(
         id: &'static str,
         label: SharedString,
-        on_click: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> Button {
-        return Button::new(id)
-            .outline()
-            .small()
-            .min_w(px(160.0))
-            .label(label)
-            .trailing("icons/chevron-down.svg")
-            .on_click(move |_, window, cx| {
-                on_click(window, cx);
-            });
+        on_click: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> gpui::Div {
+        let trigger: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
+        let read = trigger.clone();
+        return dropdown::track_trigger(
+            &trigger,
+            Button::new(id)
+                .outline()
+                .small()
+                .min_w(px(160.0))
+                .label(label)
+                .trailing("icons/chevron-down.svg")
+                .on_click(move |_, window, cx| {
+                    let at = dropdown::anchor_below_right(read.get(), window.mouse_position());
+                    on_click(at, window, cx);
+                }),
+        );
     }
 
     fn nav_list(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -668,9 +676,9 @@ impl SettingsView {
         format: fn(u32) -> String,
         apply: fn(&mut Settings, u32),
         cx: &mut Context<Self>,
-    ) -> Button {
+    ) -> gpui::Div {
         let weak = cx.weak_entity();
-        return Self::picker_button(id, SharedString::from(format(current)), move |window, cx| {
+        return Self::picker_button(id, SharedString::from(format(current)), move |pos, _window, cx| {
             let mut rows = Vec::new();
             for &value in options {
                 let weak_item = weak.clone();
@@ -686,7 +694,6 @@ impl SettingsView {
                     });
                 }));
             }
-            let pos = window.mouse_position();
             let _ = weak.update(cx, |this, cx| {
                 this.open_menu(pos, rows, cx);
             });
@@ -701,7 +708,7 @@ impl SettingsView {
         options: &'static [ChoiceOption],
         apply: fn(&mut Settings, String),
         cx: &mut Context<Self>,
-    ) -> Button {
+    ) -> gpui::Div {
         let label = options
             .iter()
             .find(|(k, _)| return *k == current)
@@ -709,7 +716,7 @@ impl SettingsView {
             .unwrap_or_else(|| return SharedString::from(current.to_owned()));
         let current = current.to_owned();
         let weak = cx.weak_entity();
-        return Self::picker_button(id, label, move |window, cx| {
+        return Self::picker_button(id, label, move |pos, _window, cx| {
             let mut rows = Vec::new();
             for &(opt_key, label_fn) in options {
                 let weak_item = weak.clone();
@@ -725,7 +732,6 @@ impl SettingsView {
                     });
                 }));
             }
-            let pos = window.mouse_position();
             let _ = weak.update(cx, |this, cx| {
                 this.open_menu(pos, rows, cx);
             });
@@ -783,7 +789,7 @@ impl SettingsView {
     fn playback_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> AnyElement {
         let weak_hw = cx.weak_entity();
         let cur_hw = self.settings.hwdec;
-        let hw_btn = Self::picker_button("settings-hwdec", Self::hwdec_label(cur_hw), move |window, cx| {
+        let hw_btn = Self::picker_button("settings-hwdec", Self::hwdec_label(cur_hw), move |pos, _window, cx| {
             let mut rows = Vec::new();
             for val in HwDec::ALL {
                 let weak_item = weak_hw.clone();
@@ -799,7 +805,6 @@ impl SettingsView {
                     });
                 }));
             }
-            let pos = window.mouse_position();
             let _ = weak_hw.update(cx, |this, cx| {
                 this.open_menu(pos, rows, cx);
             });
@@ -807,7 +812,7 @@ impl SettingsView {
 
         let weak_q = cx.weak_entity();
         let cur_q = self.settings.max_quality;
-        let q_btn = Self::picker_button("settings-max-quality", Self::quality_label(cur_q), move |window, cx| {
+        let q_btn = Self::picker_button("settings-max-quality", Self::quality_label(cur_q), move |pos, _window, cx| {
             let mut rows = Vec::new();
             for val in MaxQuality::ALL {
                 let weak_item = weak_q.clone();
@@ -823,7 +828,6 @@ impl SettingsView {
                     });
                 }));
             }
-            let pos = window.mouse_position();
             let _ = weak_q.update(cx, |this, cx| {
                 this.open_menu(pos, rows, cx);
             });
@@ -974,7 +978,7 @@ impl SettingsView {
     fn audio_subtitles_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> AnyElement {
         let weak_mode = cx.weak_entity();
         let cur_mode = self.settings.subtitle_mode;
-        let mode_btn = Self::picker_button("settings-sub-mode", Self::subtitle_mode_label(cur_mode), move |window, cx| {
+        let mode_btn = Self::picker_button("settings-sub-mode", Self::subtitle_mode_label(cur_mode), move |pos, _window, cx| {
             let mut rows = Vec::new();
             for val in SubtitleMode::ALL {
                 let weak_item = weak_mode.clone();
@@ -990,7 +994,6 @@ impl SettingsView {
                     });
                 }));
             }
-            let pos = window.mouse_position();
             let _ = weak_mode.update(cx, |this, cx| {
                 this.open_menu(pos, rows, cx);
             });
@@ -998,7 +1001,7 @@ impl SettingsView {
 
         let weak_color = cx.weak_entity();
         let cur_color = self.settings.subtitle_color;
-        let color_btn = Self::picker_button("settings-sub-color", Self::subtitle_color_label(cur_color), move |window, cx| {
+        let color_btn = Self::picker_button("settings-sub-color", Self::subtitle_color_label(cur_color), move |pos, _window, cx| {
             let mut rows = Vec::new();
             for val in SubtitleColor::ALL {
                 let weak_item = weak_color.clone();
@@ -1014,7 +1017,6 @@ impl SettingsView {
                     });
                 }));
             }
-            let pos = window.mouse_position();
             let _ = weak_color.update(cx, |this, cx| {
                 this.open_menu(pos, rows, cx);
             });
@@ -1022,7 +1024,7 @@ impl SettingsView {
 
         let weak_edge = cx.weak_entity();
         let cur_edge = self.settings.subtitle_edge;
-        let edge_btn = Self::picker_button("settings-sub-edge", Self::subtitle_edge_label(cur_edge), move |window, cx| {
+        let edge_btn = Self::picker_button("settings-sub-edge", Self::subtitle_edge_label(cur_edge), move |pos, _window, cx| {
             let mut rows = Vec::new();
             for val in SubtitleEdge::ALL {
                 let weak_item = weak_edge.clone();
@@ -1038,7 +1040,6 @@ impl SettingsView {
                     });
                 }));
             }
-            let pos = window.mouse_position();
             let _ = weak_edge.update(cx, |this, cx| {
                 this.open_menu(pos, rows, cx);
             });
@@ -1227,7 +1228,7 @@ impl SettingsView {
 
         let weak_img = cx.weak_entity();
         let cur_img = self.settings.image_quality;
-        let img_btn = Self::picker_button("settings-image-quality", Self::image_quality_label(cur_img), move |window, cx| {
+        let img_btn = Self::picker_button("settings-image-quality", Self::image_quality_label(cur_img), move |pos, _window, cx| {
             let mut rows = Vec::new();
             for val in ImageQuality::ALL {
                 let weak_item = weak_img.clone();
@@ -1244,7 +1245,6 @@ impl SettingsView {
                     });
                 }));
             }
-            let pos = window.mouse_position();
             let _ = weak_img.update(cx, |this, cx| {
                 this.open_menu(pos, rows, cx);
             });
@@ -1536,7 +1536,7 @@ impl SettingsView {
     fn system_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> AnyElement {
         let weak_log = cx.weak_entity();
         let cur_log = self.settings.log_level;
-        let log_btn = Self::picker_button("settings-log-level", Self::log_level_label(cur_log), move |window, cx| {
+        let log_btn = Self::picker_button("settings-log-level", Self::log_level_label(cur_log), move |pos, _window, cx| {
             let mut rows = Vec::new();
             for val in LogLevel::ALL {
                 let weak_item = weak_log.clone();
@@ -1553,7 +1553,6 @@ impl SettingsView {
                     });
                 }));
             }
-            let pos = window.mouse_position();
             let _ = weak_log.update(cx, |this, cx| {
                 this.open_menu(pos, rows, cx);
             });
@@ -1564,7 +1563,7 @@ impl SettingsView {
         let retention_btn = Self::picker_button(
             "settings-log-retention",
             Self::log_retention_label(cur_ret),
-            move |window, cx| {
+            move |pos, _window, cx| {
                 let mut rows = Vec::new();
                 for val in LogRetention::ALL {
                     let weak_item = weak_ret.clone();
@@ -1585,7 +1584,6 @@ impl SettingsView {
                         },
                     ));
                 }
-                let pos = window.mouse_position();
                 let _ = weak_ret.update(cx, |this, cx| {
                     this.open_menu(pos, rows, cx);
                 });
