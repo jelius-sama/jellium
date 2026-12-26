@@ -224,6 +224,10 @@ impl Render for CardView {
         let caption = self.caption();
         let width = self.width();
         let height = self.height();
+        let sample_width = match self.wide {
+            true => WIDE_WIDTH,
+            false => POSTER_WIDTH,
+        };
         let outer_width = width + CARD_FOCUS_INSET * 2.0;
         let ring_color = match self.focused {
             true => theme.primary,
@@ -251,6 +255,7 @@ impl Render for CardView {
                         Artwork::new(self.cover.clone())
                             .size(px(width))
                             .wide(px(height))
+                            .sampled_at(px(sample_width))
                             .corner_radius(px(ART_RADIUS)),
                     )
                     .when(self.wide, |this| {
