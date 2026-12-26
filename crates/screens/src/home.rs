@@ -371,11 +371,13 @@ impl HomeView {
                 });
             views::playback::launch(req, cx);
         });
-        let rows = cards::rows_with_play(item, on_play, on_act);
+        let tiles = cards::item_tiles(item, on_act);
+        let rows = cards::rows_with_play(item, on_play);
         let session = self.session.clone();
         let item_id = item.id.clone();
         let dropdown = cx.new(|cx| {
-            let mut view = DropdownView::new(position, rows, session, item_id, cx);
+            let mut view =
+                DropdownView::new(position, rows, session, item_id, cx).with_tiles(tiles);
             if keyboard {
                 view.select_first();
             }

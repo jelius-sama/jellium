@@ -24,6 +24,8 @@ pub struct Playlist {
     pub name: String,
     /// How many items the collection holds, which the menu names beside it.
     pub items: u32,
+    /// Primary image tag for the playlist cover thumbnail, if the server has one.
+    pub cover: Option<String>,
 }
 
 /// What an act answered back: the user's state of the item afterwards, so the views can
@@ -44,7 +46,26 @@ fn playlist_of(item: Item) -> Option<Playlist> {
         id: item.id,
         name: item.name,
         items: item.children,
+        cover: item.cover,
     });
+}
+
+/// Builds the primary cover URL for a playlist thumbnail sized to `edge` pixels.
+pub fn playlist_cover(session: &Session, playlist: &Playlist, edge: u32) -> Option<String> {
+    let tag = match playlist.cover.as_ref() {
+        Some(tag) => tag,
+        None => return None,
+    };
+    let mut url = format!(
+        "{}/Items/{}/Images/Primary?tag={}",
+        session.server,
+        auth::escape(&playlist.id),
+        auth::escape(tag),
+    );
+    if edge > 0 {
+        url.push_str(&format!("&maxWidth={edge}&maxHeight={edge}"));
+    }
+    return Some(url);
 }
 
 /// Marks the item a favorite, or takes the mark away, by the method the server's favorite

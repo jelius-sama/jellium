@@ -8,24 +8,45 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    IntoElement, KeyDownEvent, Pixels, Point, Render, SharedString, Window, div, point, prelude::*,
-    px,
+    App, Bounds, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    KeyDownEvent, MouseButton, Pixels, Point, Render, ScrollHandle, SharedString, Window, div,
+    phi, point, prelude::*, px, svg,
 };
 
 use i18n::t;
 use jellyfin::Session;
 use state::toast::{Kind, Toasts};
-use ui::{ActiveTheme as _, Button, Glass as _, Input, Linger, Rising as _};
+use ui::{
+    ActiveTheme as _, Artwork, Button, Glass as _, Glow, Input, Linger, PRESS_SCALE, Pressing as _,
+    Rising as _, Scrollbar, Separator, Text, blurring, glow_fill, popover_fill,
+};
 
 use crate::nav_keys::{self, NavDirection};
 
 const SUBMENU_CLOSE_DELAY: Duration = Duration::from_millis(160);
+const ITEM_MENU_MIN_WIDTH: f32 = 196.0;
 const SUBMENU_WIDTH: f32 = 220.0;
+const SUBMENU_MAX_HEIGHT: f32 = 360.0;
 const SUBMENU_GAP: f32 = 4.0;
+const SUBMENU_TOP: f32 = -14.0;
 const SUBMENU_PAD_OUTER: f32 = 8.0;
 const SUBMENU_PAD_Y: f32 = 8.0;
 const WINDOW_MARGIN: f32 = 8.0;
+const PLAYLIST_ART_SIZE: f32 = 20.0;
+const PLAYLIST_ART_RADIUS: f32 = 4.0;
+const PLAYLIST_ART_EDGE: u32 = 80;
+const ROW_ICON_SIZE: f32 = 14.0;
+const ROW_HEIGHT_EST: f32 = 30.0;
+const RULE_HEIGHT_EST: f32 = 9.0;
+
+struct MenuRowSpec {
+    id: ElementId,
+    label: SharedString,
+    icon: Option<&'static str>,
+    leading: Option<gpui::AnyElement>,
+    trailing: Option<gpui::AnyElement>,
+    selected: bool,
+}
 
 #[derive(Clone, Copy)]
 enum HoverPart {
@@ -40,6 +61,37 @@ enum SubmenuChoice {
         playlist: jellyfin::Playlist,
         held: bool,
     },
+}
+
+/// Quick-action icon tile rendered in a horizontal strip at the top of an item context menu.
+pub struct Tile {
+    pub id: &'static str,
+    pub icon: &'static str,
+    pub tooltip: &'static str,
+    pub active: bool,
+    pub run: Rc<dyn Fn(&mut App)>,
+}
+
+impl Tile {
+    pub fn new(
+        id: &'static str,
+        icon: &'static str,
+        tooltip: &'static str,
+        run: impl Fn(&mut App) + 'static,
+    ) -> Self {
+        return Self {
+            id,
+            icon,
+            tooltip,
+            active: false,
+            run: Rc::new(run),
+        };
+    }
+
+    pub fn active(mut self, active: bool) -> Self {
+        self.active = active;
+        return self;
+    }
 }
 
 pub enum Row {
@@ -78,10 +130,12 @@ impl EventEmitter<DropdownEvent> for DropdownView {}
 
 pub struct DropdownView {
     at: Point<Pixels>,
+    tiles: Vec<Tile>,
     rows: Vec<Row>,
     session: Option<Session>,
     item: String,
     filter: Entity<Input>,
+    submenu_scroll: Entity<Scrollbar>,
     focus_handle: FocusHandle,
     needs_focus: bool,
     selected: Option<usize>,
@@ -90,6 +144,7 @@ pub struct DropdownView {
     hover_item: bool,
     hover_panel: bool,
     hover_gen: u64,
+    collection_row_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     submenu_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     members: Vec<(jellyfin::Playlist, bool)>,
     fetched: bool,
@@ -109,18 +164,30 @@ impl DropdownView {
         item: String,
         cx: &mut Context<Self>,
     ) -> Self {
-        let filter = cx.new(|cx| return Input::new(t!("collection-filter-placeholder"), cx));
+        let filter = cx.new(|cx| {
+            return Input::new(t!("collection-filter-placeholder"), cx)
+                .compact()
+                .tucked();
+        });
         cx.observe(&filter, |this, _input, cx| {
             this.submenu_selected = Some(0);
+            this.submenu_scroll
+                .read(cx)
+                .scroll()
+                .set_offset(point(px(0.), px(0.)));
             cx.notify();
         })
         .detach();
+        let me = cx.entity_id();
+        let submenu_scroll = cx.new(move |_| Scrollbar::new(ScrollHandle::new()).watching(me));
         return Self {
             at,
+            tiles: Vec::new(),
             rows,
             session: Some(session),
             item,
             filter,
+            submenu_scroll,
             focus_handle: cx.focus_handle(),
             needs_focus: true,
             selected: None,
@@ -129,6 +196,7 @@ impl DropdownView {
             hover_item: false,
             hover_panel: false,
             hover_gen: 0,
+            collection_row_bounds: Rc::new(Cell::new(None)),
             submenu_bounds: Rc::new(Cell::new(None)),
             members: Vec::new(),
             fetched: false,
@@ -137,13 +205,21 @@ impl DropdownView {
 
     /// Creates a plain dropdown menu without a collections submenu or playlist fetch.
     pub fn menu(at: Point<Pixels>, rows: Vec<Row>, cx: &mut Context<Self>) -> Self {
-        let filter = cx.new(|cx| return Input::new(t!("collection-filter-placeholder"), cx));
+        let filter = cx.new(|cx| {
+            return Input::new(t!("collection-filter-placeholder"), cx)
+                .compact()
+                .tucked();
+        });
+        let me = cx.entity_id();
+        let submenu_scroll = cx.new(move |_| Scrollbar::new(ScrollHandle::new()).watching(me));
         return Self {
             at,
+            tiles: Vec::new(),
             rows,
             session: None,
             item: String::new(),
             filter,
+            submenu_scroll,
             focus_handle: cx.focus_handle(),
             needs_focus: true,
             selected: None,
@@ -152,10 +228,17 @@ impl DropdownView {
             hover_item: false,
             hover_panel: false,
             hover_gen: 0,
+            collection_row_bounds: Rc::new(Cell::new(None)),
             submenu_bounds: Rc::new(Cell::new(None)),
             members: Vec::new(),
             fetched: true,
         };
+    }
+
+    /// Attaches quick-action icon tiles across the top of the menu panel.
+    pub fn with_tiles(mut self, tiles: Vec<Tile>) -> Self {
+        self.tiles = tiles;
+        return self;
     }
 
     /// Highlights the first interactive row when the menu is opened from the keyboard.
@@ -298,8 +381,6 @@ impl DropdownView {
                     return;
                 }
                 "left" => {
-                    // Only step back to the main menu if the filter field is empty; otherwise let
-                    // Left move the text cursor inside the input.
                     if self.filter.read(cx).text().is_empty() {
                         self.open = false;
                         self.submenu_selected = None;
@@ -438,7 +519,7 @@ impl DropdownView {
         panel_top: f32,
         panel_w: f32,
         window: &Window,
-    ) -> (Point<Pixels>, bool) {
+    ) -> (Point<Pixels>, bool, f32) {
         let size = window.bounds().size;
         let width: f32 = f32::from(size.width);
         let height: f32 = f32::from(size.height);
@@ -453,11 +534,14 @@ impl DropdownView {
                 (width - SUBMENU_WIDTH - WINDOW_MARGIN).max(WINDOW_MARGIN),
             ),
         };
-        let top = panel_top.clamp(
-            WINDOW_MARGIN,
-            (height - 200.0 - WINDOW_MARGIN).max(WINDOW_MARGIN),
-        );
-        return (point(px(left), px(top)), flip_left);
+        let row_top = match self.collection_row_bounds.get() {
+            Some(bounds) => f32::from(bounds.origin.y) + SUBMENU_TOP,
+            None => panel_top,
+        };
+        let max_h = SUBMENU_MAX_HEIGHT.min((height - WINDOW_MARGIN * 2.0).max(120.0));
+        let top = row_top.clamp(WINDOW_MARGIN, (height - max_h.min(220.0) - WINDOW_MARGIN).max(WINDOW_MARGIN));
+        let clamped_max_h = max_h.min((height - top - WINDOW_MARGIN).max(120.0));
+        return (point(px(left), px(top)), flip_left, clamped_max_h);
     }
 
     fn toggle(&mut self, playlist: &jellyfin::Playlist, held: bool, cx: &mut Context<Self>) {
@@ -553,6 +637,71 @@ impl DropdownView {
         })
         .detach();
     }
+
+    fn menu_row(
+        spec: MenuRowSpec,
+        theme: ui::Theme,
+        tucked: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui::Stateful<gpui::Div>, Entity<Glow>) {
+        let glow = Glow::keyed(&spec.id, window, cx);
+        let level = glow.update(cx, |glow, cx| return glow.level(false, window, cx));
+        let rest = spec.selected.then_some(theme.secondary_active);
+        let fill = glow_fill(rest, theme.secondary_hover, level);
+
+        let row = div()
+            .id(spec.id)
+            .relative()
+            .flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .px_3()
+            .py_1()
+            .rounded(tucked)
+            .cursor_pointer()
+            .when(spec.selected, |this| {
+                return this.bg(theme.secondary_active);
+            })
+            .when_some(fill, |this, fill| return this.bg(fill))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .when_some(spec.leading, |this, leading| {
+                        return this.child(leading);
+                    })
+                    .when_some(spec.icon, |this, icon| {
+                        return this.child(
+                            svg()
+                                .path(icons::path(icon))
+                                .size(px(ROW_ICON_SIZE))
+                                .flex_none()
+                                .text_color(theme.popover_foreground),
+                        );
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(spec.label),
+                    ),
+            )
+            .when_some(spec.trailing, |this, trailing| {
+                return this.child(trailing);
+            });
+        return (row, glow);
+    }
 }
 
 impl Render for DropdownView {
@@ -566,6 +715,10 @@ impl Render for DropdownView {
         }
 
         let theme = *cx.theme();
+        let frosting = blurring(cx);
+        let fill = popover_fill(cx);
+        let tucked = ui::tucked(theme.radius, window);
+
         if !self.fetched {
             self.fetched = true;
             if let Some(session) = self.session.clone() {
@@ -623,11 +776,16 @@ impl Render for DropdownView {
             .filter(|row| return matches!(row, Row::Rule))
             .count();
         let acts = self.rows.len() - rules;
-        let panel_w: f32 = f32::max(230.0, widest + 56.0);
-        let panel_h: f32 = 12.0
-            + acts as f32 * (f32::from(theme.metrics.control) + 2.0)
-            + rules as f32 * 9.0
-            + (acts.saturating_sub(1) as f32) * 2.0;
+        let has_tiles = !self.tiles.is_empty();
+        let tiles_h = match has_tiles {
+            true => f32::from(theme.metrics.control) + 12.0,
+            false => 0.0,
+        };
+        let panel_w: f32 = f32::max(ITEM_MENU_MIN_WIDTH, widest + 72.0);
+        let panel_h: f32 = 10.0
+            + tiles_h
+            + acts as f32 * (ROW_HEIGHT_EST + 2.0)
+            + rules as f32 * RULE_HEIGHT_EST;
         let size = window.bounds().size;
         let width: f32 = f32::from(size.width);
         let height: f32 = f32::from(size.height);
@@ -640,87 +798,160 @@ impl Render for DropdownView {
             (height - panel_h - WINDOW_MARGIN).max(WINDOW_MARGIN),
         );
 
-        let rows: Vec<gpui::AnyElement> = self
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(idx, row)| {
-                let is_selected = self.selected == Some(idx);
-                return match row {
-                    Row::Rule => div()
-                        .h(px(1.))
-                        .mx(px(6.))
-                        .my(px(4.))
-                        .bg(Hsla::white().opacity(0.1))
-                        .into_any_element(),
-                    Row::Collection => {
-                        let button = Button::new("dropdown-collections")
-                            .ghost()
-                            .justify_start()
-                            .label(t!("collection-add"))
-                            .icon("icons/list-plus.svg")
-                            .font_weight(FontWeight::NORMAL)
-                            .when(is_selected, |button| {
-                                return button.fill(theme.secondary_active, theme.secondary_hover);
-                            })
-                            .on_click(cx.listener(|this, _event, window, cx| {
-                                this.open_submenu_keyboard(window, cx);
-                            }));
-                        div()
-                            .id("dropdown-collections-hover")
-                            .flex()
-                            .flex_col()
-                            .on_hover(cx.listener(|this, hovered, window, cx| {
-                                this.set_hover(HoverPart::Item, *hovered, window, cx);
-                            }))
-                            .child(button)
-                            .into_any_element()
-                    }
-                    Row::Act { label, icon, run } => {
-                        let run = run.clone();
-                        let mut button = Button::new(format!("dropdown-{}", label))
-                            .ghost()
-                            .justify_start()
-                            .label(label.clone())
-                            .font_weight(FontWeight::NORMAL)
-                            .when(is_selected, |button| {
-                                return button.fill(theme.secondary_active, theme.secondary_hover);
+        let tile_strip = has_tiles.then(|| {
+            let buttons: Vec<gpui::AnyElement> = self
+                .tiles
+                .iter()
+                .map(|tile| {
+                    let run = tile.run.clone();
+                    let active = tile.active;
+                    return Button::new(tile.id)
+                        .ghost()
+                        .flex_1()
+                        .min_w_0()
+                        .rounded(tucked)
+                        .tooltip_above(tile.tooltip)
+                        .toggled(active)
+                        .when(active, |button| {
+                            return button.fill(theme.secondary_active, theme.secondary_hover);
+                        })
+                        .tint(match active {
+                            true => theme.primary,
+                            false => theme.popover_foreground,
+                        })
+                        .icon(tile.icon)
+                        .on_click(cx.listener(move |_this, _event, _window, cx| {
+                            (run)(cx);
+                            cx.emit(DropdownEvent::Close);
+                        }))
+                        .into_any_element();
+                })
+                .collect();
+            return div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().flex().flex_row().w_full().gap_1().children(buttons))
+                .when(!self.rows.is_empty(), |this| {
+                    return this.child(Separator::horizontal().mx_2().my_1());
+                });
+        });
+
+        let mut rows: Vec<gpui::AnyElement> = Vec::with_capacity(self.rows.len());
+        for (idx, row) in self.rows.iter().enumerate() {
+            let is_selected = self.selected == Some(idx);
+            let row_id = ElementId::Name(SharedString::from(format!("dropdown-row-{idx}")));
+            match row {
+                Row::Rule => {
+                    rows.push(Separator::horizontal().mx_2().my_1().into_any_element());
+                }
+                Row::Collection => {
+                    let chevron = svg()
+                        .path(icons::path("icons/chevron-right.svg"))
+                        .size(px(ROW_ICON_SIZE))
+                        .flex_none()
+                        .text_color(theme.muted_foreground)
+                        .into_any_element();
+                    let (item, glow) = Self::menu_row(
+                        MenuRowSpec {
+                            id: row_id.clone(),
+                            label: t!("collection-add"),
+                            icon: Some("icons/list-plus.svg"),
+                            leading: None,
+                            trailing: Some(chevron),
+                            selected: is_selected || self.open,
+                        },
+                        theme,
+                        tucked,
+                        window,
+                        cx,
+                    );
+                    let item = item
+                        .on_hover(cx.listener(move |this, hovered, window, cx| {
+                            glow.update(cx, |glow, cx| {
+                                glow.hover(*hovered);
+                                cx.notify();
                             });
-                        if let Some(icon) = *icon {
-                            button = button.icon(icon);
-                        }
-                        button
-                            .on_click(cx.listener(move |_this, _event, _window, cx| {
-                                (run)(cx);
-                                cx.emit(DropdownEvent::Close);
-                            }))
-                            .into_any_element()
-                    }
-                };
-            })
-            .collect();
+                            this.set_hover(HoverPart::Item, *hovered, window, cx);
+                        }))
+                        .on_click(cx.listener(|this, _event, window, cx| {
+                            this.open_submenu_keyboard(window, cx);
+                        }))
+                        .pressing(&row_id, PRESS_SCALE, window, cx);
+                    let row_bounds = self.collection_row_bounds.clone();
+                    rows.push(
+                        div()
+                            .on_children_prepainted(move |bounds, _window, _cx| {
+                                row_bounds.set(bounds.into_iter().next());
+                            })
+                            .child(item)
+                            .into_any_element(),
+                    );
+                }
+                Row::Act { label, icon, run } => {
+                    let run = run.clone();
+                    let (item, glow) = Self::menu_row(
+                        MenuRowSpec {
+                            id: row_id.clone(),
+                            label: label.clone(),
+                            icon: *icon,
+                            leading: None,
+                            trailing: None,
+                            selected: is_selected,
+                        },
+                        theme,
+                        tucked,
+                        window,
+                        cx,
+                    );
+                    let item = item
+                        .on_hover(move |hovered, _window, cx| {
+                            glow.update(cx, |glow, cx| {
+                                glow.hover(*hovered);
+                                cx.notify();
+                            });
+                        })
+                        .on_click(cx.listener(move |_this, _event, _window, cx| {
+                            (run)(cx);
+                            cx.emit(DropdownEvent::Close);
+                        }))
+                        .pressing(&row_id, PRESS_SCALE, window, cx);
+                    rows.push(item.into_any_element());
+                }
+            }
+        }
+
+        let panel_looks = div()
+            .flex()
+            .flex_col()
+            .text_size(theme.text(Text::Body))
+            .line_height(phi())
+            .gap(px(2.))
+            .p_1()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.border)
+            .bg(fill)
+            .shadow_md()
+            .text_color(theme.popover_foreground)
+            .children(tile_strip)
+            .children(rows)
+            .occlude()
+            .rising("dropdown-rise");
 
         let panel = div()
             .absolute()
             .left(px(left))
             .top(px(top))
             .w(px(panel_w))
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .p(px(6.))
-            .rounded(theme.radius)
-            .border_1()
-            .border_color(Hsla::white().opacity(0.1))
-            .shadow_lg()
-            .children(rows)
-            .popover_surface(cx)
-            .occlude()
-            .rising("dropdown-rise");
+            .when(frosting, |this| {
+                return this.frost_under(theme.radius, "dropdown-frost");
+            })
+            .child(panel_looks);
 
         let turn = u64::from(f32::from(self.at.x).to_bits()) << 32
             | u64::from(f32::from(self.at.y).to_bits());
-        let panel = Linger::new("dropdown-linger", div().relative().child(panel)).turn(turn);
+        let panel = Linger::new("dropdown-linger", panel).turn(turn);
 
         let collections = self.open.then(|| {
             let (trimmed, filtered, choices) = self.submenu_choices(cx);
@@ -735,7 +966,7 @@ impl Render for DropdownView {
                 false => 1,
             };
 
-            let (at, flip_left) = self.collections_at(left, top, panel_w, window);
+            let (at, flip_left, max_h) = self.collections_at(left, top, panel_w, window);
             let pad_left = match flip_left {
                 true => SUBMENU_PAD_OUTER,
                 false => SUBMENU_GAP,
@@ -745,81 +976,167 @@ impl Render for DropdownView {
                 false => SUBMENU_PAD_OUTER,
             };
 
-            let submenu_panel = div()
+            let create_id = ElementId::Name(SharedString::from("dropdown-new-collection"));
+            let (create_row, create_glow) = Self::menu_row(
+                MenuRowSpec {
+                    id: create_id.clone(),
+                    label: match trimmed.is_empty() {
+                        true => t!("collection-new"),
+                        false => t!("collection-new-named", name = trimmed.as_str()),
+                    },
+                    icon: Some("icons/plus.svg"),
+                    leading: None,
+                    trailing: None,
+                    selected: create_selected,
+                },
+                theme,
+                tucked,
+                window,
+                cx,
+            );
+            let create_row = create_row
+                .on_hover(move |hovered, _window, cx| {
+                    create_glow.update(cx, |glow, cx| {
+                        glow.hover(*hovered);
+                        cx.notify();
+                    });
+                })
+                .on_click(cx.listener(|this, _event, window, cx| {
+                    let raw = this.filter.read(cx).text();
+                    let trimmed = raw.trim();
+                    if trimmed.is_empty() {
+                        let input_focus = this.filter.read(cx).focus_handle(cx);
+                        window.focus(&input_focus, cx);
+                        return;
+                    }
+                    let name = SharedString::from(trimmed.to_owned());
+                    this.create(name, cx);
+                }))
+                .pressing(&create_id, PRESS_SCALE, window, cx);
+
+            let mut playlist_rows: Vec<gpui::AnyElement> = Vec::with_capacity(filtered.len());
+            for (i, (playlist, held)) in filtered.into_iter().enumerate() {
+                let row_selected = active_choice == Some(list_offset + i);
+                let row_id = ElementId::Name(SharedString::from(format!(
+                    "dropdown-playlist-{}",
+                    playlist.id
+                )));
+                let cover = self
+                    .session
+                    .as_ref()
+                    .and_then(|session| {
+                        return jellyfin::playlist_cover(session, &playlist, PLAYLIST_ART_EDGE);
+                    });
+                let leading = Artwork::new(cover)
+                    .size(px(PLAYLIST_ART_SIZE))
+                    .corner_radius(px(PLAYLIST_ART_RADIUS))
+                    .fallback("icons/list-music.svg")
+                    .flex_none()
+                    .into_any_element();
+                let trailing = held.then(|| {
+                    return svg()
+                        .path(icons::path("icons/check.svg"))
+                        .size(px(ROW_ICON_SIZE))
+                        .flex_none()
+                        .text_color(theme.primary)
+                        .into_any_element();
+                });
+                let (item, glow) = Self::menu_row(
+                    MenuRowSpec {
+                        id: row_id.clone(),
+                        label: SharedString::from(playlist.name.clone()),
+                        icon: None,
+                        leading: Some(leading),
+                        trailing,
+                        selected: row_selected,
+                    },
+                    theme,
+                    tucked,
+                    window,
+                    cx,
+                );
+                let item = item
+                    .on_hover(move |hovered, _window, cx| {
+                        glow.update(cx, |glow, cx| {
+                            glow.hover(*hovered);
+                            cx.notify();
+                        });
+                    })
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.toggle(&playlist, held, cx);
+                    }))
+                    .pressing(&row_id, PRESS_SCALE, window, cx);
+                playlist_rows.push(item.into_any_element());
+            }
+
+            let list_body = if no_matches {
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_size(theme.text(Text::Label))
+                    .text_color(theme.muted_foreground)
+                    .child(t!("collection-no-matches"))
+                    .into_any_element()
+            } else {
+                self.submenu_scroll.read(cx).sync();
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .w_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .id("dropdown-playlists-scroll")
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .w_full()
+                            .min_w_0()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(self.submenu_scroll.read(cx).scroll())
+                            .children(playlist_rows),
+                    )
+                    .child(self.submenu_scroll.clone())
+                    .into_any_element()
+            };
+
+            let submenu_looks = div()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
-                .min_w(px(SUBMENU_WIDTH))
-                .p(px(6.))
+                .text_size(theme.text(Text::Body))
+                .line_height(phi())
+                .gap_1()
+                .w(px(SUBMENU_WIDTH))
+                .max_h(px(max_h))
+                .p_1()
                 .rounded(theme.radius)
                 .border_1()
-                .border_color(Hsla::white().opacity(0.1))
-                .shadow_lg()
-                .child(div().p(px(4.)).child(self.filter.clone()))
-                .child(
-                    Button::new("dropdown-new-collection")
-                        .ghost()
-                        .justify_start()
-                        .label(match trimmed.is_empty() {
-                            true => t!("collection-new"),
-                            false => t!("collection-new-named", name = trimmed.as_str()),
-                        })
-                        .icon("icons/list-plus.svg")
-                        .disabled(trimmed.is_empty())
-                        .when(create_selected, |button| {
-                            return button.fill(theme.secondary_active, theme.secondary_hover);
-                        })
-                        .on_click(cx.listener(|this, _event, _window, cx| {
-                            let raw = this.filter.read(cx).text();
-                            let trimmed = raw.trim();
-                            if trimmed.is_empty() {
-                                return;
-                            }
-                            let name = SharedString::from(trimmed.to_owned());
-                            this.create(name, cx);
-                        })),
-                )
-                .when(no_matches, |this| {
-                    return this.child(
-                        div()
-                            .px(px(10.))
-                            .py(px(6.))
-                            .text_sm()
-                            .text_color(theme.muted_foreground)
-                            .child(t!("collection-no-matches")),
-                    );
-                })
-                .children(
-                    filtered
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, (playlist, held))| {
-                            let row_selected = active_choice == Some(list_offset + i);
-                            return Button::new(format!("dropdown-playlist-{}", playlist.id))
-                                .ghost()
-                                .justify_start()
-                                .label(match held {
-                                    true => t!("collection-remove-from", name = &playlist.name),
-                                    false => t!("collection-add-to", name = &playlist.name),
-                                })
-                                .icon(match held {
-                                    true => "icons/x.svg",
-                                    false => "icons/list-plus.svg",
-                                })
-                                .when(row_selected, |button| {
-                                    return button
-                                        .fill(theme.secondary_active, theme.secondary_hover);
-                                })
-                                .on_click(cx.listener(move |this, _event, _window, cx| {
-                                    this.toggle(&playlist, held, cx);
-                                }));
-                        }),
-                )
-                .popover_surface(cx)
+                .border_color(theme.border)
+                .bg(fill)
+                .shadow_md()
+                .text_color(theme.popover_foreground)
+                .child(div().w_full().child(self.filter.clone()))
+                .child(create_row)
+                .child(Separator::horizontal().mx_2().my_1())
+                .child(list_body)
                 .occlude()
                 .rising("collections-rise");
 
-            let safe_area = div()
+            let submenu_box = div()
+                .relative()
+                .w(px(SUBMENU_WIDTH))
+                .when(frosting, |this| {
+                    return this.frost_under(theme.radius, "collections-frost");
+                })
+                .child(submenu_looks);
+
+            let bounds_cell = self.submenu_bounds.clone();
+            return div()
                 .id("dropdown-collections-safe-area")
                 .absolute()
                 .left(at.x - px(pad_left))
@@ -831,22 +1148,16 @@ impl Render for DropdownView {
                 .on_hover(cx.listener(|this, hovered, window, cx| {
                     this.set_hover(HoverPart::Panel, *hovered, window, cx);
                 }))
-                .child(submenu_panel);
-
-            let bounds_cell = self.submenu_bounds.clone();
-            return Linger::new(
-                "collections-linger",
-                div()
-                    .relative()
-                    .on_children_prepainted(move |bounds, _window, _cx| {
-                        let combined = bounds
-                            .into_iter()
-                            .reduce(|one, other| return one.union(&other));
-                        bounds_cell.set(combined);
-                    })
-                    .child(safe_area),
-            )
-            .turn(turn);
+                .child(
+                    div()
+                        .on_children_prepainted(move |bounds, _window, _cx| {
+                            let combined = bounds
+                                .into_iter()
+                                .reduce(|one, other| return one.union(&other));
+                            bounds_cell.set(combined);
+                        })
+                        .child(Linger::new("collections-linger", submenu_box).turn(turn)),
+                );
         });
 
         return div()

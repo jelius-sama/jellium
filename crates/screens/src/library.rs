@@ -1015,7 +1015,7 @@ impl LibraryView {
                 });
             views::playback::launch(req, cx);
         });
-        let rows = if self.kind == LibraryKind::Playlists {
+        let (tiles, rows) = if self.kind == LibraryKind::Playlists {
             let open_dest = Destination::Playlist {
                 id: item.id.clone(),
                 name: item.name.clone(),
@@ -1026,7 +1026,7 @@ impl LibraryView {
             let weak_fav = cx.weak_entity();
             let delete_id = item.id.clone();
             let weak_del = cx.weak_entity();
-            cards::playlist_rows(
+            let rows = cards::playlist_rows(
                 item,
                 move |cx| {
                     router::navigate(open_dest.clone(), cx);
@@ -1081,9 +1081,11 @@ impl LibraryView {
                         this.delete_playlist_item(&delete_id, cx);
                     });
                 },
-            )
+            );
+            (Vec::new(), rows)
         } else {
-            let mut rows = cards::rows_with_play(item, on_play, on_act);
+            let tiles = cards::item_tiles(item, on_act);
+            let mut rows = cards::rows_with_play(item, on_play);
             if self.kind == LibraryKind::PlaylistDetail {
                 let remove_id = item.id.clone();
                 let weak_rm = cx.weak_entity();
@@ -1098,12 +1100,13 @@ impl LibraryView {
                     },
                 ));
             }
-            rows
+            (tiles, rows)
         };
         let session = self.session.clone();
         let item_id = item.id.clone();
         let dropdown = cx.new(|cx| {
-            let mut view = DropdownView::new(position, rows, session, item_id, cx);
+            let mut view =
+                DropdownView::new(position, rows, session, item_id, cx).with_tiles(tiles);
             if keyboard {
                 view.select_first();
             }

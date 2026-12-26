@@ -333,10 +333,13 @@ impl DetailView {
                 });
             views::playback::launch(req, cx);
         });
-        let rows = cards::rows_with_play(item, on_play, on_act);
+        let tiles = cards::item_tiles(item, on_act);
+        let rows = cards::rows_with_play(item, on_play);
         let session = self.session.clone();
         let item_id = item.id.clone();
-        let dropdown = cx.new(|cx| return DropdownView::new(position, rows, session, item_id, cx));
+        let dropdown = cx.new(|cx| {
+            return DropdownView::new(position, rows, session, item_id, cx).with_tiles(tiles);
+        });
         cx.emit(DetailEvent::Dropdown(dropdown));
     }
 

@@ -16,7 +16,7 @@ use jellyfin::{Item, Kind};
 use router::Destination;
 use ui::{ActiveTheme as _, Artwork, Button, Label, PRESS_SCALE_CARD, Pressing as _, Text};
 
-use crate::dropdown::Row;
+use crate::dropdown::{Row, Tile};
 use crate::image_quality;
 use crate::pick;
 use crate::playback::{self, PlayRequest};
@@ -389,7 +389,48 @@ fn edge_of(wide: bool) -> u32 {
 /// Play from start (`from_start = true`) rows so each screen attaches its own queue context.
 pub type OnPlay = Rc<dyn Fn(bool, &mut App)>;
 
-pub fn rows(item: &Item, to: Destination, on_act: OnAct) -> Vec<Row> {
+/// Builds the quick-action icon tiles shown at the top of an item's context menu.
+pub fn item_tiles(item: &Item, on_act: OnAct) -> Vec<Tile> {
+    let favorite = item.id.clone();
+    let watched = item.id.clone();
+    let refreshed = item.id.clone();
+    let act_favorite = on_act.clone();
+    let act_watched = on_act.clone();
+    let act_refresh = on_act;
+    let (fav_icon, fav_tip) = match item.favorite {
+        true => ("icons/heart-filled.svg", "action-remove-favorite"),
+        false => ("icons/heart.svg", "action-add-favorite"),
+    };
+    let watched_tip = match item.played {
+        true => "action-mark-unwatched",
+        false => "action-mark-watched",
+    };
+    return vec![
+        Tile::new("tile-favorite", fav_icon, fav_tip, move |cx: &mut App| {
+            (act_favorite)(Act::Favorite(favorite.clone()), cx);
+        })
+        .active(item.favorite),
+        Tile::new(
+            "tile-watched",
+            "icons/circle-check.svg",
+            watched_tip,
+            move |cx: &mut App| {
+                (act_watched)(Act::Watched(watched.clone()), cx);
+            },
+        )
+        .active(item.played),
+        Tile::new(
+            "tile-refresh",
+            "icons/refresh-cw.svg",
+            "action-refresh-metadata",
+            move |cx: &mut App| {
+                (act_refresh)(Act::Refresh(refreshed.clone()), cx);
+            },
+        ),
+    ];
+}
+
+pub fn rows(item: &Item, to: Destination) -> Vec<Row> {
     let walk = item.clone();
     let walk_to = to.clone();
     let on_play: OnPlay = Rc::new(move |from_start, cx| {
@@ -400,10 +441,10 @@ pub fn rows(item: &Item, to: Destination, on_act: OnAct) -> Vec<Row> {
             router::navigate(walk_to.clone(), cx);
         }
     });
-    return rows_with_play(item, on_play, on_act);
+    return rows_with_play(item, on_play);
 }
 
-pub fn rows_with_play(item: &Item, on_play: OnPlay, on_act: OnAct) -> Vec<Row> {
+pub fn rows_with_play(_item: &Item, on_play: OnPlay) -> Vec<Row> {
     let play_cb = on_play.clone();
     let playback = move |cx: &mut App| {
         (play_cb)(false, cx);
@@ -411,24 +452,6 @@ pub fn rows_with_play(item: &Item, on_play: OnPlay, on_act: OnAct) -> Vec<Row> {
     let start_cb = on_play;
     let play_from_start = move |cx: &mut App| {
         (start_cb)(true, cx);
-    };
-    let favorite = item.id.clone();
-    let watched = item.id.clone();
-    let refreshed = item.id.clone();
-    let act_favorite = on_act.clone();
-    let act_watched = on_act.clone();
-    let act_refresh = on_act.clone();
-    let watched_label = match item.played {
-        true => t!("action-mark-unwatched"),
-        false => t!("action-mark-watched"),
-    };
-    let favorite_label = match item.favorite {
-        true => t!("action-remove-favorite"),
-        false => t!("action-add-favorite"),
-    };
-    let favorite_icon = match item.favorite {
-        true => "icons/heart-filled.svg",
-        false => "icons/heart.svg",
     };
     return vec![
         Row::act(t!("action-play"), Some("icons/play.svg"), playback),
@@ -438,24 +461,6 @@ pub fn rows_with_play(item: &Item, on_play: OnPlay, on_act: OnAct) -> Vec<Row> {
             play_from_start,
         ),
         Row::rule(),
-        Row::act(favorite_label, Some(favorite_icon), move |cx: &mut App| {
-            (act_favorite)(Act::Favorite(favorite.clone()), cx);
-        }),
-        Row::act(
-            watched_label,
-            Some("icons/circle-check.svg"),
-            move |cx: &mut App| {
-                (act_watched)(Act::Watched(watched.clone()), cx);
-            },
-        ),
-        Row::rule(),
-        Row::act(
-            t!("action-refresh-metadata"),
-            Some("icons/refresh-cw.svg"),
-            move |cx: &mut App| {
-                (act_refresh)(Act::Refresh(refreshed.clone()), cx);
-            },
-        ),
         Row::Collection,
     ];
 }
