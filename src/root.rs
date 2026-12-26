@@ -13,7 +13,7 @@ use gpui::{
 use router::Direction;
 use state::{SystemEvent, SystemState};
 use state::toast::{Kind, Toast, Toasts};
-use ui::{Springs, Sprung, css_ease};
+use ui::{Glass as _, Springs, Sprung, css_ease};
 use views::sidebar::SIDEBAR_WIDTH;
 
 use crate::config::TARGET_OPACITY;
@@ -1411,7 +1411,7 @@ impl Render for RootView {
                 // sidebar cuts between the modes. The narrow window shows no pill at all,
                 // so its bar floats over the walk everywhere and the distinction between
                 // the modes belongs to the wide window alone.
-                let floating = !self.narrow && search_scope(&destination).is_none();
+                let floating = self.narrow || search_scope(&destination).is_none();
                 let target = f32::from(floating);
                 let shell = if self.narrow || cx.reduce_motion() {
                     self.shell.jump(target);
@@ -1488,9 +1488,9 @@ impl Render for RootView {
                             ),
                     )
                     // The bar rides the window's top in both modes, so it never jumps
-                    // between them; in narrow mode it sits on a solid chrome surface with
-                    // occlusion so scrolled content stays beneath it and cannot receive
-                    // clicks through disabled buttons.
+                    // between them; in narrow mode it uses a frosted glass surface with
+                    // occlusion so scrolled content blurs cleanly behind it without
+                    // receiving clicks through disabled buttons.
                     .child(
                         div()
                             .absolute()
@@ -1498,11 +1498,15 @@ impl Render for RootView {
                             .left_0()
                             .right_0()
                             .when(self.narrow, |this| {
-                                return this
-                                    .bg(theme.sidebar)
+                                let bar = this
+                                    .h(px(BAR_HEIGHT))
                                     .border_b_1()
-                                    .border_color(theme.border.opacity(0.5))
+                                    .border_color(theme.border.opacity(0.4))
                                     .occlude();
+                                return match ui::blurring(cx) {
+                                    true => bar.bar_surface(cx),
+                                    false => bar.bg(theme.sidebar),
+                                };
                             })
                             .child(self.top_bar.clone()),
                     )

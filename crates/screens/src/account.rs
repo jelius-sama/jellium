@@ -10,11 +10,13 @@ use gpui::{
 
 use i18n::t;
 use jellyfin::{JellyfinError, RemoteDevice, Session};
+use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
 use state::toast::{Kind, Toasts};
 use storage::StoredSession;
 use ui::{ActiveTheme as _, Button, Label, Scrollbar, Scroller, Text, Wash};
 
 const PANEL_PAD: f32 = 32.0;
+const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
 const CONTENT_MAX_WIDTH: f32 = 760.0;
 const WASH_HEIGHT: f32 = 280.0;
 const WASH_ALPHA: f32 = 0.35;
@@ -776,8 +778,13 @@ impl AccountView {
 }
 
 impl Render for AccountView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
+        let narrow = f32::from(window.bounds().size.width) < NARROW_WIDTH;
+        let top_pad = match narrow {
+            true => NARROW_HEAD,
+            false => PANEL_PAD,
+        };
         return div()
             .relative()
             .size_full()
@@ -790,7 +797,7 @@ impl Render for AccountView {
                         div()
                             .w_full()
                             .max_w(px(CONTENT_MAX_WIDTH))
-                            .pt(px(PANEL_PAD))
+                            .pt(px(top_pad))
                             .px(px(PANEL_PAD))
                             .pb(px(PANEL_PAD * 1.5))
                             .flex()

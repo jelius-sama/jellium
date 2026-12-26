@@ -21,7 +21,7 @@ use state::toast::{Kind, Toasts};
 use ui::{ActiveTheme as _, Button, CoverPalette, Label, Scrollbar, Scroller, Skeleton, Text};
 
 use views::cards::{self, Act};
-use views::chrome::top_bar::NARROW_WIDTH;
+use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
 use views::dropdown::DropdownView;
 use views::media_row::MediaRow;
 use views::pick;
@@ -33,6 +33,7 @@ const WASH_HEIGHT: f32 = 300.0;
 const WASH_ALPHA: f32 = 0.5;
 const PALETTE_EDGE: u32 = 300;
 const THUMB_EDGE: u32 = 400;
+const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
 const PAGE_SIZE: usize = 25;
 const RESUME_FETCH: usize = 50;
 const LOAD_MORE_MARGIN: f32 = 400.0;
@@ -751,6 +752,10 @@ impl Render for RecentsView {
 
         let theme = *cx.theme();
         let narrow = f32::from(window.bounds().size.width) < NARROW_WIDTH;
+        let head = match narrow {
+            true => NARROW_HEAD,
+            false => PANEL_PAD,
+        };
         let wash_radius = match narrow {
             true => px(0.),
             false => theme.radius,
@@ -800,7 +805,7 @@ impl Render for RecentsView {
                         Scroller::new("recents-scroll", &self.scrollbar)
                             .size_full()
                             .px(px(PANEL_PAD))
-                            .pt(px(PANEL_PAD))
+                            .pt(px(head))
                             .pb(px(PANEL_PAD))
                             .child(
                                 div()

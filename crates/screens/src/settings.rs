@@ -27,11 +27,13 @@ use ui::{
     ActiveTheme as _, Button, Input, Label, Scrollbar, Scroller, Switch, TabBar, Text, Wash,
 };
 
+use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
 use views::dropdown::{self, DropdownView, Row};
 use views::image_quality::{self, ArtQuality};
 use views::nav_keys::{self, NavMode};
 
 const PANEL_PAD: f32 = 32.0;
+const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
 const NAV_WIDTH: f32 = 192.0;
 const NAV_GAP: f32 = 28.0;
 const CONTENT_MAX_WIDTH: f32 = 740.0;
@@ -1742,6 +1744,11 @@ impl Render for SettingsView {
             });
         }
         let theme = *cx.theme();
+        let narrow = f32::from(window.bounds().size.width) < NARROW_WIDTH;
+        let head = match narrow {
+            true => NARROW_HEAD,
+            false => PANEL_PAD,
+        };
         let section_body = match self.section {
             Section::Appearance => self.appearance_section(&theme, cx),
             Section::Playback => self.playback_section(&theme, cx),
@@ -1828,7 +1835,7 @@ impl Render for SettingsView {
                     .flex_col()
                     .gap(px(22.0))
                     .px(px(PANEL_PAD))
-                    .pt(px(PANEL_PAD))
+                    .pt(px(head))
                     .child(
                         Label::new(t!("settings-title"))
                             .heading("settings-title", 1)

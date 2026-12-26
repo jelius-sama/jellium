@@ -22,7 +22,7 @@ use views::cards::{
     self, Act, CARD_FOCUS_INSET, CardEvent, CardView, POSTER_HEIGHT, POSTER_WIDTH, WIDE_HEIGHT,
     WIDE_WIDTH,
 };
-use views::chrome::top_bar::NARROW_WIDTH;
+use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
 use views::dropdown::DropdownView;
 use views::nav_keys::{self, NavDirection};
 use views::pick;
@@ -38,6 +38,7 @@ const ROW_SCROLL_PAD: f32 = 2.0;
 const SECTION_REVEAL_PAD: f32 = 48.0;
 const WASH_HEIGHT: f32 = 360.0;
 const WASH_ALPHA: f32 = 0.5;
+const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
 const ROUND_BUTTON: f32 = 40.0;
 const BUTTON_GAP: f32 = 10.0;
 const RESUME_LIMIT: usize = 12;
@@ -1094,6 +1095,10 @@ impl Render for HomeView {
         }
 
         let narrow = f32::from(window.bounds().size.width) < NARROW_WIDTH;
+        let head = match narrow {
+            true => NARROW_HEAD,
+            false => PANEL_PAD,
+        };
         let wash_radius = match narrow {
             true => px(0.),
             false => cx.theme().radius,
@@ -1134,7 +1139,7 @@ impl Render for HomeView {
                         Scroller::new("home-scroll", &self.scrollbar)
                             .size_full()
                             .px(px(PANEL_PAD))
-                            .pt(px(PANEL_PAD))
+                            .pt(px(head))
                             .pb(px(PANEL_PAD))
                             .child(body),
                     ),

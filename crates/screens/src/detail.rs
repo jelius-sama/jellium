@@ -22,7 +22,7 @@ use ui::{
 };
 
 use views::cards::{self, Act};
-use views::chrome::top_bar::NARROW_WIDTH;
+use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
 use views::dropdown::{self, DropdownView, Row};
 use views::media_row::MediaRow;
 
@@ -39,6 +39,7 @@ const AVATAR_SIZE: f32 = 76.0;
 const ROUND_BUTTON: f32 = 40.0;
 const WASH_HEIGHT: f32 = 360.0;
 const WASH_ALPHA: f32 = 0.5;
+const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
 const PALETTE_EDGE: u32 = 300;
 
 pub enum DetailEvent {
@@ -1244,6 +1245,10 @@ impl Render for DetailView {
         }
         let theme = *cx.theme();
         let narrow = f32::from(window.bounds().size.width) < NARROW_WIDTH;
+        let head = match narrow {
+            true => NARROW_HEAD,
+            false => PANEL_PAD,
+        };
         let wash_radius = match narrow {
             true => px(0.),
             false => theme.radius,
@@ -1279,7 +1284,7 @@ impl Render for DetailView {
                         Scroller::new("detail-scroll", &self.scrollbar)
                             .size_full()
                             .px(px(PANEL_PAD))
-                            .pt(px(PANEL_PAD))
+                            .pt(px(head))
                             .pb(px(PANEL_PAD))
                             .child(body),
                     ),

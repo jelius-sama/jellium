@@ -21,6 +21,7 @@ use ui::{
     TabBar, Text, Wash,
 };
 use views::cards::{self, CARD_FOCUS_INSET, CardEvent, CardView, GridLayout};
+use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
 use views::image_quality;
 use views::pick;
 use views::playback::{self, PlayRequest};
@@ -32,6 +33,7 @@ const PALETTE_LIMIT: usize = 20;
 const PAGE_LIMIT: usize = 60;
 const HISTORY_LIMIT: usize = 10;
 const PANEL_PAD: f32 = 32.0;
+const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
 const GRID_GAP: f32 = 16.0;
 const WASH_HEIGHT: f32 = 300.0;
 const PERSON_SIZE: f32 = 88.0;
@@ -1666,6 +1668,11 @@ impl Render for SearchView {
         }
         let theme = *cx.theme();
         let window_width = f32::from(window.bounds().size.width);
+        let narrow = window_width < NARROW_WIDTH;
+        let head = match narrow {
+            true => NARROW_HEAD,
+            false => PANEL_PAD,
+        };
         let available_width = match self.scroller_bounds.get() {
             Some(bounds) if f32::from(bounds.size.width) > 0.0 => f32::from(bounds.size.width),
             _ => (window_width - PANEL_PAD * 2.0).max(0.0),
@@ -1706,7 +1713,7 @@ impl Render for SearchView {
                     .flex_1()
                     .min_h_0()
                     .px(px(PANEL_PAD))
-                    .pt(px(PANEL_PAD))
+                    .pt(px(head))
                     .flex()
                     .flex_col()
                     .gap_6()
