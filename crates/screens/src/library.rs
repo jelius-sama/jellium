@@ -26,7 +26,7 @@ use ui::{
 };
 
 use views::cards::{self, Act, CARD_FOCUS_INSET, CardEvent, CardView, GridLayout};
-use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
+use views::chrome::top_bar::NARROW_WIDTH;
 use views::nav_keys::{self, NavDirection};
 use views::dropdown::{DropdownView, Row};
 use views::pick;
@@ -39,7 +39,6 @@ const ROW_PAD: f32 = 2.0;
 const WASH_HEIGHT: f32 = 300.0;
 const WASH_ALPHA: f32 = 0.5;
 const PALETTE_EDGE: u32 = 300;
-const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
 const PAGE_SIZE: usize = 35;
 const LOAD_MORE_MARGIN: f32 = 450.0;
 
@@ -1854,9 +1853,9 @@ impl Render for LibraryView {
         let theme = *cx.theme();
         let window_width = f32::from(window.bounds().size.width);
         let narrow = window_width < NARROW_WIDTH;
-        let head = match narrow {
-            true => NARROW_HEAD,
-            false => PANEL_PAD,
+        let wash_radius = match narrow {
+            true => px(0.),
+            false => theme.radius,
         };
         let panel_width = match self.scroller_bounds.get() {
             Some(bounds) if f32::from(bounds.size.width) > 0.0 => f32::from(bounds.size.width),
@@ -1909,7 +1908,7 @@ impl Render for LibraryView {
             .relative()
             .flex()
             .flex_col()
-            .children(self.wash(theme.radius))
+            .children(self.wash(wash_radius))
             .child(
                 div()
                     .size_full()
@@ -1922,7 +1921,7 @@ impl Render for LibraryView {
                         Scroller::new(self.kind.scroll_id(), &self.scrollbar)
                             .size_full()
                             .px(px(PANEL_PAD))
-                            .pt(px(head))
+                            .pt(px(PANEL_PAD))
                             .pb(px(PANEL_PAD))
                             .child(
                                 div()

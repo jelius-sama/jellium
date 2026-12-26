@@ -1354,9 +1354,9 @@ impl Render for RootView {
         let panel_width = if full {
             width
         } else if self.narrow {
-            // The narrow window has no sidebar column and no gutter beside it, so its
-            // panel wears all but the right margin, and the slide travels that.
-            width - PANEL_MARGIN
+            // The narrow window runs the page edge-to-edge with no outer gutter, so the
+            // slide travels the full window width.
+            width
         } else {
             width - PANEL_MARGIN - fold_width - PANEL_MARGIN * (1. - fold_width / SIDEBAR_WIDTH)
         };
@@ -1411,9 +1411,9 @@ impl Render for RootView {
                 // sidebar cuts between the modes. The narrow window shows no pill at all,
                 // so its bar floats over the walk everywhere and the distinction between
                 // the modes belongs to the wide window alone.
-                let floating = self.narrow || search_scope(&destination).is_none();
+                let floating = !self.narrow && search_scope(&destination).is_none();
                 let target = f32::from(floating);
-                let shell = if cx.reduce_motion() {
+                let shell = if self.narrow || cx.reduce_motion() {
                     self.shell.jump(target);
                     target
                 } else {
@@ -1433,7 +1433,7 @@ impl Render for RootView {
                     .bg(theme.sidebar)
                     .text_color(theme.foreground)
                     .font_family("Inter")
-                    // The room the column leaves for the bar while the body runs under it.
+                    // The room the column leaves for the bar while the body sits below it.
                     .child(div().h(px(BAR_HEIGHT * (1. - shell))))
                     .child(
                         div()
@@ -1457,28 +1457,53 @@ impl Render for RootView {
                             .child(
                                 div()
                                     .flex_1()
-                                    .mt(px(PANEL_MARGIN * shell))
+                                    .mt(if self.narrow {
+                                        px(0.)
+                                    } else {
+                                        px(PANEL_MARGIN * shell)
+                                    })
                                     .ml(if self.narrow {
                                         px(0.)
                                     } else {
                                         px(PANEL_MARGIN * (1. - fold_width / SIDEBAR_WIDTH))
                                     })
-                                    .mr(px(PANEL_MARGIN))
-                                    .mb(px(PANEL_MARGIN))
-                                    .rounded(theme.radius)
+                                    .mr(if self.narrow {
+                                        px(0.)
+                                    } else {
+                                        px(PANEL_MARGIN)
+                                    })
+                                    .mb(if self.narrow {
+                                        px(0.)
+                                    } else {
+                                        px(PANEL_MARGIN)
+                                    })
+                                    .rounded(if self.narrow {
+                                        px(0.)
+                                    } else {
+                                        theme.radius
+                                    })
                                     .bg(theme.background)
                                     .overflow_hidden()
                                     .child(page),
                             ),
                     )
                     // The bar rides the window's top in both modes, so it never jumps
-                    // between them; the pill it carries fades on the walk.
+                    // between them; in narrow mode it sits on a solid chrome surface with
+                    // occlusion so scrolled content stays beneath it and cannot receive
+                    // clicks through disabled buttons.
                     .child(
                         div()
                             .absolute()
                             .top_0()
                             .left_0()
                             .right_0()
+                            .when(self.narrow, |this| {
+                                return this
+                                    .bg(theme.sidebar)
+                                    .border_b_1()
+                                    .border_color(theme.border.opacity(0.5))
+                                    .occlude();
+                            })
                             .child(self.top_bar.clone()),
                     )
                     // The sheet stands over the walk on the narrow window: its scrim

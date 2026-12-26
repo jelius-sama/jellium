@@ -13,13 +13,11 @@ use jellyfin::{JellyfinError, RemoteDevice, Session};
 use state::toast::{Kind, Toasts};
 use storage::StoredSession;
 use ui::{ActiveTheme as _, Button, Label, Scrollbar, Scroller, Text, Wash};
-use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
 
 const PANEL_PAD: f32 = 32.0;
 const CONTENT_MAX_WIDTH: f32 = 760.0;
 const WASH_HEIGHT: f32 = 280.0;
 const WASH_ALPHA: f32 = 0.35;
-const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
 const AVATAR_SIZE: f32 = 54.0;
 const SMALL_AVATAR_SIZE: f32 = 36.0;
 const DEVICE_ICON_BOX: f32 = 36.0;
@@ -778,13 +776,8 @@ impl AccountView {
 }
 
 impl Render for AccountView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
-        let narrow = f32::from(window.bounds().size.width) < NARROW_WIDTH;
-        let top_pad = match narrow {
-            true => NARROW_HEAD,
-            false => PANEL_PAD,
-        };
         return div()
             .relative()
             .size_full()
@@ -797,7 +790,7 @@ impl Render for AccountView {
                         div()
                             .w_full()
                             .max_w(px(CONTENT_MAX_WIDTH))
-                            .pt(px(top_pad))
+                            .pt(px(PANEL_PAD))
                             .px(px(PANEL_PAD))
                             .pb(px(PANEL_PAD * 1.5))
                             .flex()
