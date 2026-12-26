@@ -623,8 +623,9 @@ impl SettingsView {
                             .justify_center()
                             .child(
                                 svg()
-                                    .path(section.icon())
+                                    .path(icons::path(section.icon()))
                                     .size(px(ENTRY_ICON))
+                                    .flex_none()
                                     .text_color(theme.primary),
                             ),
                     )
@@ -645,7 +646,7 @@ impl SettingsView {
                     )
                     .child(
                         svg()
-                            .path("icons/chevron-right.svg")
+                            .path(icons::path("icons/chevron-right.svg"))
                             .size(px(14.0))
                             .flex_none()
                             .text_color(theme.muted_foreground),
@@ -739,7 +740,7 @@ impl SettingsView {
                     })
                     .leading(
                         svg()
-                            .path(section.icon())
+                            .path(icons::path(section.icon()))
                             .size(px(ENTRY_ICON))
                             .flex_none()
                             .text_color(match active {
@@ -2024,7 +2025,7 @@ impl Render for SettingsView {
                                         }))
                                         .child(
                                             svg()
-                                                .path("icons/chevron-left.svg")
+                                                .path(icons::path("icons/chevron-left.svg"))
                                                 .size(px(14.0))
                                                 .flex_none(),
                                         )
