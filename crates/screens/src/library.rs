@@ -911,7 +911,7 @@ impl LibraryView {
                 },
             ));
         }
-        let dropdown = cx.new(|cx| return DropdownView::menu(position, rows, cx));
+        let dropdown = cx.new(|cx| return DropdownView::menu(position, rows, cx).align_right());
         cx.emit(LibraryEvent::Dropdown(dropdown));
     }
 
@@ -1681,16 +1681,25 @@ impl LibraryView {
                             });
                         },
                     ))
-                    .child(
-                        Button::new(self.kind.sort_id())
-                            .outline()
-                            .small()
-                            .label(t!("library-sort-button", field = &sort_label))
-                            .trailing("icons/chevron-down.svg")
-                            .on_click(cx.listener(|this, _event, window, cx| {
-                                this.open_sort_menu(window.mouse_position(), cx);
-                            })),
-                    ),
+                    .child({
+                        let trigger = Rc::new(Cell::new(None));
+                        let read = trigger.clone();
+                        views::dropdown::track_trigger(
+                            &trigger,
+                            Button::new(self.kind.sort_id())
+                                .outline()
+                                .small()
+                                .label(t!("library-sort-button", field = &sort_label))
+                                .trailing("icons/chevron-down.svg")
+                                .on_click(cx.listener(move |this, _event, window, cx| {
+                                    let at = views::dropdown::anchor_below_right(
+                                        read.get(),
+                                        window.mouse_position(),
+                                    );
+                                    this.open_sort_menu(at, cx);
+                                })),
+                        )
+                    }),
             );
     }
 

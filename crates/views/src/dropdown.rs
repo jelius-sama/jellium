@@ -32,6 +32,41 @@ const SUBMENU_TOP: f32 = -14.0;
 const SUBMENU_PAD_OUTER: f32 = 8.0;
 const SUBMENU_PAD_Y: f32 = 8.0;
 const WINDOW_MARGIN: f32 = 8.0;
+/// Vertical gap between a dedicated dropdown button and the menu anchored below it.
+pub const TRIGGER_GAP: f32 = 4.0;
+
+/// Anchors a dropdown below the bottom-left corner of a trigger button.
+pub fn anchor_below(bounds: Option<Bounds<Pixels>>, fallback: Point<Pixels>) -> Point<Pixels> {
+    return match bounds {
+        Some(rect) => point(rect.origin.x, rect.bottom() + px(TRIGGER_GAP)),
+        None => fallback,
+    };
+}
+
+/// Anchors a dropdown below the bottom-right corner of a trigger button.
+/// Pair with [`DropdownView::align_right`].
+pub fn anchor_below_right(
+    bounds: Option<Bounds<Pixels>>,
+    fallback: Point<Pixels>,
+) -> Point<Pixels> {
+    return match bounds {
+        Some(rect) => point(rect.right(), rect.bottom() + px(TRIGGER_GAP)),
+        None => fallback,
+    };
+}
+
+/// Wraps a dropdown trigger button so its painted bounds are recorded in `slot`.
+pub fn track_trigger(
+    slot: &Rc<Cell<Option<Bounds<Pixels>>>>,
+    child: impl IntoElement,
+) -> gpui::Div {
+    let cell = slot.clone();
+    return div()
+        .on_children_prepainted(move |bounds, _window, _cx| {
+            cell.set(bounds.into_iter().next());
+        })
+        .child(child);
+}
 const PLAYLIST_ART_SIZE: f32 = 20.0;
 const PLAYLIST_ART_RADIUS: f32 = 4.0;
 const PLAYLIST_ART_EDGE: u32 = 80;
@@ -130,6 +165,7 @@ impl EventEmitter<DropdownEvent> for DropdownView {}
 
 pub struct DropdownView {
     at: Point<Pixels>,
+    align_right: bool,
     tiles: Vec<Tile>,
     rows: Vec<Row>,
     session: Option<Session>,
@@ -182,6 +218,7 @@ impl DropdownView {
         let submenu_scroll = cx.new(move |_| Scrollbar::new(ScrollHandle::new()).watching(me));
         return Self {
             at,
+            align_right: false,
             tiles: Vec::new(),
             rows,
             session: Some(session),
@@ -214,6 +251,7 @@ impl DropdownView {
         let submenu_scroll = cx.new(move |_| Scrollbar::new(ScrollHandle::new()).watching(me));
         return Self {
             at,
+            align_right: false,
             tiles: Vec::new(),
             rows,
             session: None,
@@ -238,6 +276,12 @@ impl DropdownView {
     /// Attaches quick-action icon tiles across the top of the menu panel.
     pub fn with_tiles(mut self, tiles: Vec<Tile>) -> Self {
         self.tiles = tiles;
+        return self;
+    }
+
+    /// Aligns the menu's right edge with `at.x` instead of its left edge.
+    pub fn align_right(mut self) -> Self {
+        self.align_right = true;
         return self;
     }
 
@@ -789,7 +833,11 @@ impl Render for DropdownView {
         let size = window.bounds().size;
         let width: f32 = f32::from(size.width);
         let height: f32 = f32::from(size.height);
-        let left = f32::from(self.at.x).clamp(
+        let raw_left = match self.align_right {
+            true => f32::from(self.at.x) - panel_w,
+            false => f32::from(self.at.x),
+        };
+        let left = raw_left.clamp(
             WINDOW_MARGIN,
             (width - panel_w - WINDOW_MARGIN).max(WINDOW_MARGIN),
         );
@@ -1191,5 +1239,29 @@ impl Render for DropdownView {
             )
             .child(panel)
             .children(collections);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::size;
+
+    use super::*;
+
+    #[test]
+    fn anchor_helpers_place_menu_below_button_edges() {
+        let bounds = Bounds::new(point(px(120.0), px(40.0)), size(px(80.0), px(30.0)));
+        let fallback = point(px(155.0), px(52.0));
+
+        assert_eq!(
+            anchor_below(Some(bounds), fallback),
+            point(px(120.0), px(74.0))
+        );
+        assert_eq!(
+            anchor_below_right(Some(bounds), fallback),
+            point(px(200.0), px(74.0))
+        );
+        assert_eq!(anchor_below(None, fallback), fallback);
+        assert_eq!(anchor_below_right(None, fallback), fallback);
     }
 }

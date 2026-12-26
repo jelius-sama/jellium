@@ -891,10 +891,21 @@ impl HomeView {
                             }
                         })),
                     )
-                    .child(
-                        Self::round("home-hero-menu", "icons/ellipsis.svg", t!("home-more-actions"))
-                            .on_click(cx.listener(|this, _event, window, cx| {
-                                let at = window.mouse_position();
+                    .child({
+                        let trigger = Rc::new(Cell::new(None));
+                        let read = trigger.clone();
+                        views::dropdown::track_trigger(
+                            &trigger,
+                            Self::round(
+                                "home-hero-menu",
+                                "icons/ellipsis.svg",
+                                t!("home-more-actions"),
+                            )
+                            .on_click(cx.listener(move |this, _event, window, cx| {
+                                let at = views::dropdown::anchor_below(
+                                    read.get(),
+                                    window.mouse_position(),
+                                );
                                 let item = match &this.load {
                                     Load::Ready { resume, .. } => resume.first(),
                                     _ => None,
@@ -905,7 +916,8 @@ impl HomeView {
                                 let item = item.clone();
                                 this.open_dropdown_for(&item, Destination::Watch, at, false, cx);
                             })),
-                    ),
+                        )
+                    }),
             );
     }
 
