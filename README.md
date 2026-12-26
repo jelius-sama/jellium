@@ -11,14 +11,37 @@ a wrapper.
 
 ## Features
 
-- **Multi-session accounts:** sign in to one or more Jellyfin servers with
-  username and password, switch between saved sessions, update or delete
-  saved sessions, and persist the active session across restarts
+- **Accounts, profile, and admin tools:** sign in to one or more Jellyfin
+  servers with username and password, label and edit saved sessions (with
+  connection test and an "Open this account on launch" toggle), switch or
+  remove saved accounts with glass confirmation dialogs, update your profile
+  photo and password, inspect library access, and manage signed-in devices
+  with filters and bulk sign-out. Server administrators (gated on the
+  server's `Policy.IsAdministrator` flag) also get a `Server` section with
+  Dashboard (status cards, active streams with Message and Stop, running
+  tasks, recent activity, Scan all / Restart / Shut down), Users (search,
+  policy editor, rename, add user, reset password, delete), Libraries & tasks
+  (per-library scan and metadata refresh with live progress, scheduled tasks),
+  Activity log (search and severity filters), and API keys (create, one-time
+  copy, revoke). The sidebar footer shows your profile photo and an `Admin`
+  badge when applicable.
 - **Library browsing:** Home (Continue Watching hero and carousels), Movies,
   Shows, Favorites, Recents (played history), scoped server Media libraries
   (Movies, Shows, Music videos, Playlists), individual Playlist detail pages,
-  and Movie/Series detail screens with infinite scroll pagination and
-  persistent sort, order, and filter preferences
+  and Movie/Series detail screens with infinite scroll pagination, fluid card
+  grids that scale smoothly to fill row width without reload flashes on
+  resize, themed poster watch progress bars, press feedback on media rows,
+  and persistent sort, order, and filter preferences
+- **Frosted popup menus and dialogs:** button-anchored dropdowns and
+  right-click context menus with frosted blur, smooth entrance/exit motion,
+  playlist cover thumbnails and search, and all three metadata refresh modes
+  (`Scan for updates`, `Refresh missing`, `Replace metadata`). Modal and
+  confirmation dialogs render as full-window glass overlays with `Escape`
+  handling and `Tab` / `Shift+Tab` focus looping inside forms
+- **Responsive small-window support:** edge-to-edge narrow panel with a
+  frosted glass top bar, search pill that shrinks cleanly to avoid overlap,
+  and responsive Settings and Account layouts (`Wide` sidebar navigation,
+  `Medium` pill tabs, and `Narrow` index/detail views with breadcrumbs)
 - **Search palette and global Search:** open a context-scoped search palette
   from the top-bar pill, `/`, or `Ctrl+K` (strictly scoped to the active
   library, with per-context SQLite search history and a scope chip to widen to
@@ -47,13 +70,12 @@ a wrapper.
   cache management, and HTTP proxy configuration
 - **Zero telemetry:** no accounts outside your server, no cloud, no analytics
 
-## Roadmap (post-v0.1.0)
+## Roadmap (post-v0.2.0)
 
-- User profile editing and server administration tools for admin accounts
 - Material-style scale-up transition for top-level page navigation
 - Additional translations beyond English (`en-US`)
-- Refinements throughout the app UI
-- Better support for smaller window sizes
+- Further UI refinements and polish
+- Offline mode / downloads
 
 ## Installation
 
@@ -175,7 +197,7 @@ Replace `VERSION` and `ARCH` (`amd64`, `aarch64`, or `ppc64le`) with the release
 you want:
 
 ```sh
-VERSION="v0.1.0"
+VERSION="v0.2.0"
 ARCH="amd64"
 
 curl -fLO "https://git.jelius.dev/jelius-sama/jellium/releases/download/${VERSION}/jellium-${VERSION}-linux-${ARCH}.tar.gz"
