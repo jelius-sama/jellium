@@ -10,7 +10,7 @@ use gpui::{
     RenderOnce, SharedString, Window, div, prelude::*, px,
 };
 
-use ui::{ActiveTheme as _, Artwork, Button, Label, Text};
+use ui::{ActiveTheme as _, Artwork, Button, Label, PRESS_SCALE_CARD, Pressing as _, Text};
 
 const THUMB_WIDTH: f32 = 136.0;
 const THUMB_HEIGHT: f32 = 77.0;
@@ -112,7 +112,7 @@ impl MediaRow {
 }
 
 impl RenderOnce for MediaRow {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = *cx.theme();
         let row_bg = match self.highlighted {
             true => theme.secondary.opacity(0.65),
@@ -122,6 +122,8 @@ impl RenderOnce for MediaRow {
             true => theme.border,
             false => Hsla::transparent_black(),
         };
+        let press_id = self.id.clone();
+        let has_click = self.on_click.is_some();
         let play_id = ElementId::Name(SharedString::from(format!("{:?}-play", self.id)));
         let mut row = div()
             .id(self.id)
@@ -264,6 +266,11 @@ impl RenderOnce for MediaRow {
                 on_click(window, cx);
             });
         }
-        return row;
+        return match has_click {
+            true => row
+                .pressing(&press_id, PRESS_SCALE_CARD, window, cx)
+                .into_any_element(),
+            false => row.into_any_element(),
+        };
     }
 }
