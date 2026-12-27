@@ -10,7 +10,9 @@
 # Built:
 #   - linux/amd64   (x86_64-unknown-linux-gnu)      Tier 1, native host build
 #   - linux/aarch64 (aarch64-unknown-linux-gnu)     Tier 1, Fedora sysroot
-#   - linux/ppc64le (powerpc64le-unknown-linux-gnu) Tier 2, Fedora sysroot
+#   - linux/ppc64le (powerpc64le-unknown-linux-gnu) Tier 2, Fedora secondary sysroot
+#   - linux/riscv64 (riscv64gc-unknown-linux-gnu)   Tier 2, Fedora RISC-V SIG
+#                                                   Koji dist sysroot (f43)
 #
 # Excluded (Linux):
 #   - linux/386 (i686-unknown-linux-gnu): pinned sonorahq/gpui fails to
@@ -18,12 +20,20 @@
 #     casts x_window to u64 and passes it to ashpd::WindowIdentifier::from_xid,
 #     which expects c_ulong / u32 on ILP32); 32-bit is untested in GPUI.
 #   - linux/aarch (arm/armv7): Fedora retired armhfp in Fedora 37; no official
-#     Fedora sysroot packages (including mpv-devel) are published.
-#   - linux/loong64: not shipped in official Fedora or fedora-secondary repos.
-#   - linux/riscv64: not shipped in official Fedora or fedora-secondary repos
-#     (secondary community Koji only).
-#   - linux/s390x: big-endian mainframe arch without desktop GPU/Wayland/Vulkan
-#     hardware; GPUI/wgpu/image pipelines are untested on big-endian.
+#     Fedora sysroot packages (including mpv-devel) are published, and ILP32
+#     hits the same sonorahq/gpui from_xid mismatch.
+#   - linux/loong64 (loongarch64-unknown-linux-gnu): Rust Tier 2 target and
+#     binutils-loongarch64-linux-gnu exist, but official Fedora and
+#     fedora-secondary do not ship loongarch64. Third-party Fedora Remix
+#     (mirrors.wsyu.edu.cn, unsigned) timed out during checks; OpenAnolis 23
+#     lacks mpv-devel/mpv-libs; openEuler 24.03-LTS lacks loongarch64; Debian
+#     sid loong64 and Arch Linux for LoongArch (loongarchlinux.lcpu.dev) use
+#     apt/pacman rather than RPM/dnf.
+#   - linux/s390x (s390x-unknown-linux-gnu): Rust Tier 2 target,
+#     binutils-s390x-linux-gnu, and fedora-secondary packages (including
+#     mpv-devel) exist, but big-endian mainframe hardware has no desktop
+#     GPU/Wayland/Vulkan and GPUI/wgpu/image pipelines are untested on
+#     big-endian.
 #   - linux/mips, linux/mips64, linux/mips64le, linux/mipsle: Rust Tier 3 (no
 #     prebuilt std via rustup) and no Fedora repositories.
 #
@@ -73,6 +83,7 @@ jobs:
             binutils \
             binutils-aarch64-linux-gnu \
             binutils-powerpc64le-linux-gnu \
+            binutils-riscv64-linux-gnu \
             glibc-devel.x86_64 \
             libgcc.x86_64 \
             mpv-devel.x86_64 \
@@ -103,7 +114,8 @@ jobs:
           rustup target add \
             x86_64-unknown-linux-gnu \
             aarch64-unknown-linux-gnu \
-            powerpc64le-unknown-linux-gnu
+            powerpc64le-unknown-linux-gnu \
+            riscv64gc-unknown-linux-gnu
 
       - name: Build release artifacts
         run: |
@@ -143,7 +155,19 @@ jobs:
             local triple="$3"
             local env_triple="$4"
             local binutils_prefix="$5"
+            local custom_repo_id="${6:-}"
+            local custom_repo_url="${7:-}"
             local sysroot="/opt/${fedora_arch}-sysroot"
+            local dnf_repo_args=()
+
+            if [ -n "${custom_repo_id}" ]; then
+              dnf_repo_args=(
+                --repofrompath="${custom_repo_id},${custom_repo_url}"
+                --repo="${custom_repo_id}"
+                --setopt="${custom_repo_id}.gpgcheck=0"
+                --no-gpgchecks
+              )
+            fi
 
             echo "=== Building linux/${out_arch} (${triple}) ==="
             mkdir -p "${sysroot}"
@@ -152,11 +176,13 @@ jobs:
               --releasever="${FEDORA_VER}" \
               --forcearch="${fedora_arch}" \
               --use-host-config \
+              ${dnf_repo_args[@]+"${dnf_repo_args[@]}"} \
               --setopt=install_weak_deps=False \
               -y \
               system-release \
               glibc-devel \
               gcc \
+              libatomic \
               mpv-devel \
               freetype-devel \
               fontconfig-devel \
@@ -215,6 +241,16 @@ jobs:
             powerpc64le-unknown-linux-gnu \
             POWERPC64LE_UNKNOWN_LINUX_GNU \
             powerpc64le-linux-gnu
+
+          # linux/riscv64 (Fedora RISC-V SIG Koji dist repo, unsigned over HTTPS)
+          build_sysroot_target \
+            riscv64 \
+            riscv64 \
+            riscv64gc-unknown-linux-gnu \
+            RISCV64GC_UNKNOWN_LINUX_GNU \
+            riscv64-linux-gnu \
+            fedora-riscv \
+            "https://riscv-koji.fedoraproject.org/repos-dist/f${FEDORA_VER}/latest/riscv64/"
 
           (cd release && sha256sum *.tar.gz > SHA256SUMS.txt)
           ls -la release
