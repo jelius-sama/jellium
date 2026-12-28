@@ -93,7 +93,7 @@ sudo dnf install jellium
 
 Prebuilt release tarballs are published on the
 [Releases](https://git.jelius.dev/jelius-sama/jellium/releases) page for
-`linux/amd64`, `linux/aarch64`, and `linux/ppc64le`.
+`linux/amd64`, `linux/aarch64`, `linux/ppc64le`, and `linux/riscv64`.
 
 > Release tarballs are built on Fedora 43 against `glibc`, `libmpv.so.2`, and
 > `libsqlite3.so.0` (and load Vulkan/Wayland via `dlopen`). On `musl`-based
@@ -103,7 +103,7 @@ Prebuilt release tarballs are published on the
 
 #### 1. Install runtime dependencies
 
-**Fedora (`amd64` / `ppc64le` tarball):**
+**Fedora (`amd64` / `ppc64le` / `riscv64` tarball):**
 
 ```sh
 sudo dnf install -y \
@@ -194,7 +194,7 @@ sudo emerge --ask \
 
 #### 2. Download and install the tarball
 
-Replace `VERSION` and `ARCH` (`amd64`, `aarch64`, or `ppc64le`) with the release
+Replace `VERSION` and `ARCH` (`amd64`, `aarch64`, `ppc64le`, or `riscv64`) with the release
 you want:
 
 ```sh
