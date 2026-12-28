@@ -72,15 +72,15 @@ const VELOCITY_WINDOW: Duration = Duration::from_millis(110);
 const STALE_SAMPLE_AGE: Duration = Duration::from_millis(90);
 const MIN_FLING_SPEED: f32 = 90.0;
 const MAX_FLING_VELOCITY: f32 = 6000.0;
-const FLING_FRICTION_Y: f32 = 3.2;
-const FLING_FRICTION_X: f32 = 2.6;
+const FLING_FRICTION_Y: f32 = 2.2;
+const FLING_FRICTION_X: f32 = 1.9;
 const FLING_BOOST_Y: f32 = 1.15;
 const FLING_BOOST_X: f32 = 1.35;
 
 // Classic rubber-band overscroll constants.
 const MAX_OVERSCROLL_Y: f32 = 64.0;
 const MAX_OVERSCROLL_X: f32 = 56.0;
-const OVERSCROLL_RETURN_RATE: f32 = 12.0;
+const OVERSCROLL_RETURN_RATE: f32 = 22.0;
 const OVERSCROLL_REST: f32 = 0.4;
 const EDGE_FLING_OVERSCROLL: f32 = 0.035;
 const EDGE_WHEEL_OVERSCROLL: f32 = 0.35;
