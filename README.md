@@ -45,34 +45,47 @@ a wrapper.
 - **Search palette and global Search:** open a context-scoped search palette
   from the top-bar pill, `/`, or `Ctrl+K` (strictly scoped to the active
   library, with per-context SQLite search history and a scope chip to widen to
-  all libraries). Press `Tab` to animate closed and forward the query to the
-  dedicated global Search page with aggregated history across all contexts,
-  genre browsing, counted filter tabs, top result card, and people avatars
+  all libraries), with animated keyboard auto-scroll. Press `Tab` to animate
+  closed and forward the query to the dedicated global Search page with
+  aggregated history across all contexts, genre browsing, counted filter tabs,
+  top result card, and people avatars
 - **Full-window video player (`libmpv`):** software-rendered on a dedicated
   render thread with zero-copy mailbox presentation, context-aware lazy queues
   (Home, Movies, Shows, Series across seasons, Music videos, Playlists,
   single-item Recents), resume rewind buffer and Play from start, intro/outro
-  segment skipping (Off / Ask / Automatic with undo toast), Up Next countdown
-  card, trickplay hover preview, audio/subtitle track switching and external
-  subtitles, speed/aspect/quality controls, stats overlay, and playback
-  progress / watched-threshold reporting
+  segment skipping (Off / Ask / Automatic with undo toast, falling back to
+  `mpv`'s `chapter-list` on direct play when the server provides no segment
+  data), side-matched seek OSD indicators, Up Next countdown card, trickplay
+  hover preview, audio/subtitle track switching and external subtitles,
+  speed/aspect/quality controls, stats overlay, and playback progress /
+  watched-threshold reporting
+- **About screen and credits:** hero card with rounded logo and links opened
+  via `xdg-open`, Build info card with JSON copy (compile-time version, commit,
+  and build date plus runtime `libmpv` API version, display server, Vulkan
+  renderer, and Jellyfin server version), Made by and clickable Contributors
+  grid generated from the root `CREDITS` file and `git` history, Built with
+  tiles, `.rodata`-embedded `View license` glass modals, searchable and
+  license-filtered Third-party libraries dialog with JSON copy, and reset
+  confirmation
 - **Desktop integrations:** MPRIS2 media controls
   (`org.mpris.MediaPlayer2.jellium`), Discord Rich Presence over Unix IPC
   sockets, desktop notifications for newly added series episodes, and sharded
   timestamped logging with configurable retention (12 hours to 1 year) and
   binary-search background cleanup
 - **Appearance and keyboard:** Catppuccin Mocha (Dark), Latte (Light), and
-  live XDG Desktop Portal `System` theme switching, Reduce motion toggle,
-  configurable image quality (`Original` / `High` / `Medium` / `Low`), and
-  optional Vim-style `h/j/k/l` navigation replacing arrow keys
+  live XDG Desktop Portal `System` theme switching, Reduce motion toggle
+  (including scrolling), configurable image quality (`Original` / `High` /
+  `Medium` / `Low`), streak-scaled mouse-wheel momentum, horizontal wheel
+  gliding, and optional Vim-style `h/j/k/l` navigation replacing arrow keys
 - **Network settings:** server address connection test, timeout and retry
   controls, self-signed certificate toggle, custom CA certificate path, local
   cache management, and HTTP proxy configuration
 - **Zero telemetry:** no accounts outside your server, no cloud, no analytics
 
-## Roadmap (post-v0.2.0)
+## Roadmap (post-v0.2.1)
 
 - Better, universal keyboard-only navigation across all screens and scroll areas (movies, shows, libraries, scrollbars, and dialogs)
+- Fork or patch `sonorahq/gpui` for native trackpad kinetic fling, rubber-band overscroll, and scroll gesture ownership (low priority, post-1.0)
 - Material-style scale-up transition for top-level page navigation
 - Additional translations beyond English (`en-US`)
 - Further UI refinements and polish
@@ -198,7 +211,7 @@ Replace `VERSION` and `ARCH` (`amd64`, `aarch64`, `ppc64le`, or `riscv64`) with 
 you want:
 
 ```sh
-VERSION="v0.2.0"
+VERSION="v0.2.1"
 ARCH="amd64"
 
 curl -fLO "https://git.jelius.dev/jelius-sama/jellium/releases/download/${VERSION}/jellium-${VERSION}-linux-${ARCH}.tar.gz"
@@ -348,12 +361,16 @@ terms of the GNU General Public License as published by the Free Software
 Foundation, either version 3 of the License, or (at your option) any later
 version — the full text is in [LICENSE](LICENSE).
 
-The icons in `assets/icons` come from the
-[Solar icon set](https://github.com/480-Design/Solar-Icon-Set) by
-480 Design (CC BY 4.0).
+The icons in `assets/icons` bundle the
+[Solar icon set](https://github.com/480-Design/Solar-Icon-Set) (CC BY 4.0),
+Lucide (ISC), Iconoir (MIT), and Remix Icon (Apache-2.0); each pack keeps its
+license beside its files.
 
 The Inter faces in `assets/fonts` are bundled under the
 [SIL Open Font License](https://scripts.sil.org/OFL); their license travels
 beside them.
+
+The Catppuccin Mocha and Latte palettes in `assets/themes` are bundled under
+the MIT License (`assets/themes/LICENSE`).
 
 Project logos and names are trademarks of Jelius Basumatary <personal@jelius.dev>; see [`TRADEMARKS.md`](./TRADEMARKS.md) for usage rules in forks and derivative works.
