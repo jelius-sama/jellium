@@ -33,6 +33,13 @@ pub struct TrackInfo {
     pub external: bool,
 }
 
+/// One chapter marker reported by mpv's `chapter-list` property.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChapterInfo {
+    pub title: String,
+    pub start_secs: f64,
+}
+
 /// One rendered BGRA video frame ready to hand straight to GPUI without copying.
 pub struct RenderedFrame {
     pub width: u32,
@@ -61,6 +68,7 @@ pub struct PlayerSnapshot {
     pub audio_channels: i64,
     pub dropped_frames: i64,
     pub tracks: Vec<TrackInfo>,
+    pub chapters: Vec<ChapterInfo>,
 }
 
 /// Errors produced when initializing or commanding `libmpv`.
@@ -117,8 +125,8 @@ mod backend {
 
     use crate::ffi;
     use crate::{
-        MpvError, PlayerSnapshot, RenderedFrame, SubtitleOptions, TrackInfo, TrackKind,
-        fit_frame_size,
+        ChapterInfo, MpvError, PlayerSnapshot, RenderedFrame, SubtitleOptions, TrackInfo,
+        TrackKind, fit_frame_size,
     };
 
     const OBS_TIME_POS: u64 = 1;
@@ -441,6 +449,7 @@ mod backend {
             self.snapshot.video_width = 0;
             self.snapshot.video_height = 0;
             self.snapshot.tracks.clear();
+            self.snapshot.chapters.clear();
             if let Ok(mut state) = self.shared.wake.lock() {
                 state.video_w = 0;
                 state.video_h = 0;
@@ -468,6 +477,7 @@ mod backend {
             self.snapshot.duration = 0.0;
             self.snapshot.cache_time = 0.0;
             self.snapshot.tracks.clear();
+            self.snapshot.chapters.clear();
         }
 
         fn drain_events(&self) {
@@ -608,6 +618,7 @@ mod backend {
                         self.loaded_gen = self.load_gen;
                         self.snapshot.file_loaded = true;
                         self.snapshot.eof_reached = false;
+                        self.snapshot.chapters = self.read_chapters();
                         tracks_dirty = true;
                         let vw = self.get_i64_prop("width").unwrap_or(0).max(0) as u32;
                         let vh = self.get_i64_prop("height").unwrap_or(0).max(0) as u32;
@@ -826,6 +837,48 @@ mod backend {
                 )
             };
             return if status >= 0 { Some(val) } else { None };
+        }
+
+        fn get_f64_prop(&self, name: &str) -> Option<f64> {
+            let c_name = match CString::new(name) {
+                Ok(c_name) => c_name,
+                Err(_) => return None,
+            };
+            let mut val: f64 = 0.0;
+            let status = unsafe {
+                ffi::mpv_get_property(
+                    self.handle,
+                    c_name.as_ptr(),
+                    ffi::MPV_FORMAT_DOUBLE,
+                    (&mut val) as *mut f64 as *mut c_void,
+                )
+            };
+            return if status >= 0 && val.is_finite() {
+                Some(val)
+            } else {
+                None
+            };
+        }
+
+        fn read_chapters(&self) -> Vec<ChapterInfo> {
+            let count = self.get_i64_prop("chapter-list/count").unwrap_or(0);
+            let mut out = Vec::new();
+            for idx in 0..count {
+                let prefix = format!("chapter-list/{idx}");
+                let Some(start_secs) = self.get_f64_prop(&format!("{prefix}/time")) else {
+                    continue;
+                };
+                if start_secs < 0.0 {
+                    continue;
+                }
+                let title = self
+                    .get_string_prop(&format!("{prefix}/title"))
+                    .map(|t| return t.trim().to_owned())
+                    .unwrap_or_default();
+                out.push(ChapterInfo { title, start_secs });
+            }
+            out.sort_by(|a, b| return a.start_secs.total_cmp(&b.start_secs));
+            return out;
         }
 
         fn read_tracks(&self) -> Vec<TrackInfo> {

@@ -18,9 +18,10 @@ use image::{Frame, RgbaImage, imageops};
 
 use i18n::t;
 use jellyfin::{
-    Item, Kind as ItemKind, MediaSegment, PlaybackInfo, SegmentKind, Session, TrickplayInfo,
+    Chapter, Item, Kind as ItemKind, MediaSegment, PlaybackInfo, SegmentKind, Session,
+    TrickplayInfo,
 };
-use mpv::{MpvPlayer, SubtitleOptions, TrackInfo, TrackKind};
+use mpv::{ChapterInfo, MpvPlayer, SubtitleOptions, TrackInfo, TrackKind};
 use state::{MediaCommand, NowPlaying, SystemState};
 use state::toast::{Kind as ToastKind, Toasts};
 use storage::{HwDec, MaxQuality, Settings, SkipMode, SubtitleColor, SubtitleEdge, SubtitleMode};
@@ -229,6 +230,8 @@ pub struct PlayerView {
     queue_scrollbar: gpui::Entity<Scrollbar>,
     /// Tracks already-skipped segment IDs so Auto skip never loops on the same segment.
     skipped_segments: Vec<String>,
+    /// Ensures direct-play `mpv` chapter fallback runs once per loaded item.
+    checked_mpv_chapters: bool,
     auto_skip_undo: Option<UndoSkip>,
     /// Remaining seconds while the Up Next countdown card is active (freezes while paused).
     up_next_remaining: Option<f64>,
@@ -318,6 +321,7 @@ impl PlayerView {
             info: None,
             active_item_id: None,
             segments: Vec::new(),
+            checked_mpv_chapters: false,
             loading_item: true,
             position: 0.0,
             duration: 0.0,
@@ -476,6 +480,7 @@ impl PlayerView {
         self.active_item_id = None;
         self.segments.clear();
         self.skipped_segments.clear();
+        self.checked_mpv_chapters = false;
         self.auto_skip_undo = None;
         self.up_next_remaining = None;
         self.up_next_cancelled = false;
@@ -870,6 +875,45 @@ impl PlayerView {
                     self.tracks = snap.tracks.clone();
                     need_track_prefs = true;
                     dirty = true;
+                }
+                if !self.checked_mpv_chapters && !snap.chapters.is_empty() {
+                    let info_rt = self.info.as_ref().and_then(|i| return i.run_time);
+                    let run_time = info_rt.or_else(|| {
+                        return if self.duration > 0.0 {
+                            Some(Duration::from_secs_f64(self.duration))
+                        } else {
+                            None
+                        };
+                    });
+                    if run_time.is_some() {
+                        self.checked_mpv_chapters = true;
+                        let is_direct = self
+                            .info
+                            .as_ref()
+                            .is_some_and(|i| return i.is_direct_play);
+                        if is_direct {
+                            let mpv_chapters = convert_mpv_chapters(&snap.chapters);
+                            if self.segments.is_empty() {
+                                let fallback = fallback_segments_from_mpv(
+                                    true,
+                                    &self.segments,
+                                    &snap.chapters,
+                                    run_time,
+                                );
+                                if !fallback.is_empty() {
+                                    self.segments = fallback;
+                                    dirty = true;
+                                }
+                            }
+                            if let Some(info) = &mut self.info
+                                && info.chapters.is_empty()
+                                && !mpv_chapters.is_empty()
+                            {
+                                info.chapters = mpv_chapters;
+                                dirty = true;
+                            }
+                        }
+                    }
                 }
                 if !self.reported_start {
                     self.reported_start = true;
@@ -3835,6 +3879,34 @@ fn should_show_overview(text: &str) -> bool {
         && trimmed.lines().count() <= MAX_OVERVIEW_LINES;
 }
 
+fn convert_mpv_chapters(chapters: &[ChapterInfo]) -> Vec<Chapter> {
+    let mut out = Vec::new();
+    for ch in chapters {
+        let name = ch.title.trim();
+        if name.is_empty() || ch.start_secs < 0.0 || !ch.start_secs.is_finite() {
+            continue;
+        }
+        out.push(Chapter {
+            name: name.to_owned(),
+            start: Duration::from_secs_f64(ch.start_secs),
+        });
+    }
+    return out;
+}
+
+fn fallback_segments_from_mpv(
+    is_direct_play: bool,
+    existing_segments: &[MediaSegment],
+    mpv_chapters: &[ChapterInfo],
+    run_time: Option<Duration>,
+) -> Vec<MediaSegment> {
+    if !is_direct_play || !existing_segments.is_empty() || mpv_chapters.is_empty() {
+        return Vec::new();
+    }
+    let converted = convert_mpv_chapters(mpv_chapters);
+    return jellyfin::segments_from_chapters(&converted, run_time);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3854,5 +3926,40 @@ mod tests {
         assert_eq!(format_seek_osd(5.0), ("+5 s".to_owned(), true));
         assert_eq!(format_seek_osd(-30.0), ("−30 s".to_owned(), false));
         assert_eq!(format_seek_osd(15.0), ("+15 s".to_owned(), true));
+    }
+
+    #[test]
+    fn mpv_chapter_fallback_only_runs_for_direct_play_without_segments() {
+        let chapters = vec![
+            ChapterInfo {
+                title: "Prologue".to_owned(),
+                start_secs: 0.0,
+            },
+            ChapterInfo {
+                title: "Opening".to_owned(),
+                start_secs: 60.0,
+            },
+            ChapterInfo {
+                title: "Episode".to_owned(),
+                start_secs: 150.0,
+            },
+            ChapterInfo {
+                title: "Ending".to_owned(),
+                start_secs: 1320.0,
+            },
+        ];
+        let rt = Some(Duration::from_secs(1410));
+
+        // Direct play with no server segments populates Intro & Outro.
+        let found = fallback_segments_from_mpv(true, &[], &chapters, rt);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].kind, SegmentKind::Intro);
+        assert_eq!(found[1].kind, SegmentKind::Outro);
+
+        // Transcoded stream is skipped.
+        assert!(fallback_segments_from_mpv(false, &[], &chapters, rt).is_empty());
+
+        // Existing Jellyfin segments are never overridden.
+        assert!(fallback_segments_from_mpv(true, &found, &chapters, rt).is_empty());
     }
 }
