@@ -32,7 +32,8 @@ crates/
                 playback, sidebar, nav_keys, image_quality
   screens/      top-level pages: splash, login, home, library (movies/shows/favorites/
                 music videos/playlists/playlist detail), recents, detail, search (+ palette),
-                player, settings, account, placeholder
+                player, settings, about (build.rs embeds CREDITS + Cargo.lock licenses),
+                account, placeholder
 ```
 
 Dependency direction is one-way:
@@ -76,8 +77,8 @@ Before non-trivial architectural, UI, or API work:
 - One-shot fades and entrances use `AnimationExt::with_animation` with easings from `ui::motion` (`css_ease`, etc.) and duration constants in the owning view.
 
 ### Branding & Fonts
-- `branding::install(cx)` runs once at startup, rasterizing SVGs from `assets/branding` via `usvg` with system fonts plus bundled Inter faces (`assets/fonts`).
-- `RenderImage` requires BGRA pixels, not RGBA: pass rasterized output through `gpui::swap_rgba_pa_to_bgra` before rendering with `img`.
+- `branding::install(cx)` runs once at startup, rasterizing SVGs from `assets/branding` (`icon.svg`, `brand.svg`, and `logo.svg`) via `usvg` with system fonts plus bundled Inter faces (`assets/fonts`).
+- `RenderImage` requires BGRA pixels, not RGBA: pass rasterized output through `gpui::swap_rgba_pa_to_bgra` before rendering with `img`. Apply `.rounded(...)` directly on `img(...)` when rounding rasterized logos or artwork.
 
 ### Floating Menus & Dialogs
 - Context menus use `views::dropdown`, not `ui::Menu` or `ui::Popup`. On the pinned `gpui` rev, `ui::Menu`'s anchored overlays and deferred panels failed to render inside page panels, and this cannot be diagnosed without a display.
@@ -94,7 +95,7 @@ Before non-trivial architectural, UI, or API work:
 - **Fluid card artwork caching:** `ui::Artwork` derives its cache key from drawn width; when card widths change dynamically on resize (`GridLayout`), pin `.sampled_at(...)` to the base width so images do not flash back to skeletons.
 - **`Pixels` arithmetic:** `window.bounds()` returns `Pixels`; convert via `f32::from(...)` before float arithmetic.
 - **Persistent toasts:** Post in-flight operations as persistent; `Toasts::post` returns the toast ID so the task can dismiss it on completion. Standard toasts auto-expire.
-- **Horizontal row scrolling:** Keep `restrict_scroll_to_axis` on horizontal carousels so vertical gestures pass through to the page and horizontal gestures stay in the row. Do not re-add wheel-gliding rails/glides without a display to test on (previously broke trackpad axes; scroll sensitivity is tracked at the GPUI level).
+- **Horizontal row scrolling:** Keep `restrict_scroll_to_axis` on horizontal carousels so vertical gestures pass through to the page and horizontal gestures stay in the row. Use `Glide::nudge_axis` (which checks `reduce_motion`) for discrete wheel gliding only; do not add app-side trackpad kinetic fling or rubber-band overscroll heuristics because `sonorahq/gpui`'s Wayland `ScrollEvent` drops `AxisSource`/momentum flags and lacks gesture-ownership latching.
 - **Icon registry sort order:** `crates/icons/build.rs` must sort pack entries by **file stem**, not full path/filename. In ASCII, `-` sorts before `.`, so sorting by filename places `play-filled.svg` before `play.svg` and breaks binary search on stems.
 - **Lazy GPUI globals:** `cx.global::<T>()` panics if `T` has never been installed. Globals created lazily on first use—such as `views::pick::Pick`, installed on first navigation—must be read with `cx.try_global::<T>()`.
 
