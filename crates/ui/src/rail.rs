@@ -87,41 +87,28 @@ impl RailScroll {
     }
 
     /// Configures `base` as a sideways scroller tracked by this rail, with side fades of `fade`
-    /// and smooth wheel gliding that yields to touchpads with kinetic fling and rubber-band
-    /// overscroll while holding page-turn swipes.
+    /// and smooth wheel gliding that yields to touchpads and holds page-turn swipes.
     pub fn surface(&self, base: Div, id: impl Into<ElementId>, fade: Pixels) -> Stateful<Div> {
         let (scroll, glide) = (self.scroll.clone(), self.glide.clone());
-        let overscroll_x = glide.overscroll().x;
         base.id(id)
             .overflow_x_scroll()
             .restrict_scroll_to_axis()
             .track_scroll(&self.scroll)
             .fade_sides(fade, fade)
-            .layer_translate(point(overscroll_x, Pixels::ZERO))
             .on_scroll(move |event: &ScrollEvent, window, cx| {
                 crate::Swipe::hold(event, &scroll, cx);
+                if event.delta.pixel_delta(LINE).x == Pixels::ZERO {
+                    return;
+                }
                 let reduce_motion = cx.reduce_motion();
-                let line_height = window.line_height();
                 match event.delta.precise() {
-                    true => glide.handle_precise(
+                    true => glide.jump(&scroll, scroll.offset()),
+                    false => glide.nudge_axis(
                         &scroll,
-                        event,
-                        gpui::Axis::Horizontal,
-                        line_height,
+                        Some(gpui::Axis::Horizontal),
                         reduce_motion,
                         window,
                     ),
-                    false => {
-                        if event.delta.pixel_delta(LINE).x == Pixels::ZERO {
-                            return;
-                        }
-                        glide.nudge_axis(
-                            &scroll,
-                            Some(gpui::Axis::Horizontal),
-                            reduce_motion,
-                            window,
-                        );
-                    }
                 }
             })
     }

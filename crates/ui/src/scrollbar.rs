@@ -502,70 +502,51 @@ impl Scrollbar {
     }
 
     /// Takes a wheel or touchpad scroll the region has already moved by: a wheel's step glides
-    /// with streak-scaled momentum, and a touchpad drags 1:1 with rubber-band overscroll and
-    /// kinetic fling on lift. When `reduce_motion` is enabled, scrolling jumps directly without
-    /// gliding, fling, or overscroll. When a scroll would land inside the snap band, the region
-    /// glides on to the band's end in the scroll's direction instead.
+    /// with streak-scaled momentum, and a touchpad's lands as it is. When `reduce_motion` is
+    /// enabled, scrolling jumps directly without gliding. When it would land inside the snap
+    /// band, the region glides on to the band's end in the scroll's direction instead.
     pub fn heard(&mut self, event: &ScrollEvent, window: &mut Window, cx: &App) {
         let reduce_motion = cx.reduce_motion();
         self.glide.set_reduce_motion(reduce_motion);
-        let line_height = window.line_height();
-        let delta = event.delta.pixel_delta(line_height).y;
+        let delta = event.delta.pixel_delta(window.line_height()).y;
         let carried = event.delta.precise() && self.snapping && self.glide.gliding();
-        if event.delta.precise() {
-            if !carried {
+        let landing = match event.delta.precise() {
+            true => {
+                if !carried {
+                    self.stirred();
+                }
+                self.offset()
+            }
+            false => {
+                if delta == Pixels::ZERO {
+                    return;
+                }
                 self.taken_over();
                 self.following = false;
-                if delta != Pixels::ZERO {
-                    self.nudges = self.nudges.wrapping_add(1);
-                }
+                self.nudges = self.nudges.wrapping_add(1);
                 match &self.list {
-                    Some(list) => self.glide.handle_precise(
+                    Some(list) => self.glide.nudge_axis(
                         list,
-                        event,
-                        gpui::Axis::Vertical,
-                        line_height,
+                        Some(gpui::Axis::Vertical),
                         reduce_motion,
                         window,
                     ),
-                    None => self.glide.handle_precise(
+                    None => self.glide.nudge_axis(
                         &self.scroll,
-                        event,
-                        gpui::Axis::Vertical,
-                        line_height,
+                        Some(gpui::Axis::Vertical),
                         reduce_motion,
                         window,
                     ),
                 }
+                -self.goal()
             }
-            if delta == Pixels::ZERO {
-                return;
-            }
-            let landing = self.offset();
-            if !self.snap_through(landing, delta < Pixels::ZERO, window) && carried {
-                self.stirred();
-            }
-        } else {
-            if delta == Pixels::ZERO {
-                return;
-            }
-            self.taken_over();
-            self.following = false;
-            self.nudges = self.nudges.wrapping_add(1);
-            match &self.list {
-                Some(list) => {
-                    self.glide
-                        .nudge_axis(list, Some(gpui::Axis::Vertical), reduce_motion, window)
-                }
-                None => self.glide.nudge_axis(
-                    &self.scroll,
-                    Some(gpui::Axis::Vertical),
-                    reduce_motion,
-                    window,
-                ),
-            }
-            let landing = -self.goal();
-            let _ = self.snap_through(landing, delta < Pixels::ZERO, window);
+        };
+        if delta == Pixels::ZERO {
+            return;
+        }
+        // Fingers that leave the band take the scroll back from the glide.
+        if !self.snap_through(landing, delta < Pixels::ZERO, window) && carried {
+            self.stirred();
         }
     }
 

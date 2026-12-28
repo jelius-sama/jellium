@@ -1003,11 +1003,9 @@ impl HomeView {
         glide.set_reduce_motion(reduce_motion);
         glide.sync(scroll);
         glide.revive(scroll, window);
-        let overscroll_x = glide.overscroll().x;
         let scroll_cb = scroll.clone();
         let glide_cb = glide.clone();
         return div()
-            .overflow_hidden()
             .on_children_prepainted(move |bounds, _window, _cx| {
                 row_bounds.set(bounds.into_iter().next());
             })
@@ -1020,30 +1018,20 @@ impl HomeView {
                     .overflow_x_scroll()
                     .restrict_scroll_to_axis()
                     .track_scroll(scroll)
-                    .layer_translate(point(overscroll_x, px(0.0)))
                     .on_scroll(move |event: &gpui::ScrollEvent, window, cx| {
                         let reduce_motion = cx.reduce_motion();
                         let line_height = window.line_height();
+                        if event.delta.pixel_delta(line_height).x == px(0.0) {
+                            return;
+                        }
                         match event.delta.precise() {
-                            true => glide_cb.handle_precise(
+                            true => glide_cb.jump(&scroll_cb, scroll_cb.offset()),
+                            false => glide_cb.nudge_axis(
                                 &scroll_cb,
-                                event,
-                                gpui::Axis::Horizontal,
-                                line_height,
+                                Some(gpui::Axis::Horizontal),
                                 reduce_motion,
                                 window,
                             ),
-                            false => {
-                                if event.delta.pixel_delta(line_height).x == px(0.0) {
-                                    return;
-                                }
-                                glide_cb.nudge_axis(
-                                    &scroll_cb,
-                                    Some(gpui::Axis::Horizontal),
-                                    reduce_motion,
-                                    window,
-                                );
-                            }
                         }
                     })
                     .p(px(ROW_SCROLL_PAD))

@@ -364,7 +364,6 @@ impl RenderOnce for Scroller {
             .child(
                 div()
                     .size_full()
-                    .overflow_hidden()
                     .when(fade_top > Pixels::ZERO && effects(), |this| {
                         this.fade_edges(fade_top, Pixels::ZERO)
                     })

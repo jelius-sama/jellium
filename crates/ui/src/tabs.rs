@@ -311,16 +311,8 @@ impl RenderOnce for TabBar {
                             return;
                         }
                         let reduce_motion = cx.reduce_motion();
-                        let line_height = window.line_height();
                         match event.delta.precise() {
-                            true => rails.glide.handle_precise(
-                                &rails.scroll,
-                                event,
-                                gpui::Axis::Horizontal,
-                                line_height,
-                                reduce_motion,
-                                window,
-                            ),
+                            true => rails.glide.sync(&rails.scroll),
                             false => rails.glide.nudge_axis(
                                 &rails.scroll,
                                 Some(gpui::Axis::Horizontal),

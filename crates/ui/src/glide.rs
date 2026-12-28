@@ -1,12 +1,11 @@
 use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::mem;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Axis, EntityId, Global, ListState, Pixels, Point, ScrollEvent, ScrollHandle,
-    SpringConfig, SpringState, TouchPhase, Window, point, px,
+    App, Axis, EntityId, Global, ListState, Pixels, Point, ScrollHandle, SpringConfig, SpringState,
+    Window, point, px,
 };
 
 use crate::snapped;
@@ -67,54 +66,6 @@ const WHEEL_STREAK_STEP: f32 = 0.35;
 const WHEEL_MAX_STREAK: u32 = 5;
 const HORIZONTAL_WHEEL_GAIN: f32 = 1.15;
 
-// Trackpad kinetic fling constants (analytical exponential friction, frame-rate independent).
-const VELOCITY_WINDOW: Duration = Duration::from_millis(110);
-const STALE_SAMPLE_AGE: Duration = Duration::from_millis(90);
-const MIN_FLING_SPEED: f32 = 90.0;
-const MAX_FLING_VELOCITY: f32 = 6000.0;
-const FLING_FRICTION_Y: f32 = 2.2;
-const FLING_FRICTION_X: f32 = 1.9;
-const FLING_BOOST_Y: f32 = 1.15;
-const FLING_BOOST_X: f32 = 1.35;
-
-// Classic rubber-band overscroll constants.
-const MAX_OVERSCROLL_Y: f32 = 64.0;
-const MAX_OVERSCROLL_X: f32 = 56.0;
-const OVERSCROLL_RETURN_RATE: f32 = 20.0;
-const OVERSCROLL_REST: f32 = 0.4;
-const TOUCH_IDLE_TIMEOUT: Duration = Duration::from_millis(65);
-const EDGE_TAIL_RATIO: f32 = 0.55;
-const EDGE_TAIL_MIN_VISUAL: f32 = 10.0;
-const EDGE_TAIL_MIN_PEAK: f32 = 6.0;
-const EDGE_FLING_OVERSCROLL: f32 = 0.025;
-const EDGE_WHEEL_OVERSCROLL: f32 = 0.25;
-
-/// Pure helper that decides whether an outward overscroll delta is part of a decaying
-/// compositor momentum tail rather than a steady or accelerating manual pull.
-fn is_decaying_edge_tail(abs_delta: f32, edge_peak: f32, visual_overscroll: f32) -> bool {
-    visual_overscroll.abs() >= EDGE_TAIL_MIN_VISUAL
-        && edge_peak > EDGE_TAIL_MIN_PEAK
-        && abs_delta < edge_peak * EDGE_TAIL_RATIO
-}
-
-/// Classic asymptotic rubber-band curve: slope 1.0 near zero, saturating smoothly at `±max_pull`.
-pub fn rubber_band(raw: f32, max_pull: f32) -> f32 {
-    if raw == 0.0 || max_pull <= 0.0 {
-        return 0.0;
-    }
-    let abs = raw.abs();
-    raw.signum() * (max_pull * abs) / (max_pull + abs)
-}
-
-/// Inverse of [`rubber_band`] so catching an overscroll return mid-flight resumes seamlessly.
-pub fn invert_rubber_band(visual: f32, max_pull: f32) -> f32 {
-    if visual == 0.0 || max_pull <= 0.0 {
-        return 0.0;
-    }
-    let abs = visual.abs().min(max_pull * 0.98);
-    visual.signum() * (max_pull * abs) / (max_pull - abs)
-}
-
 /// Computes the total pixel step for a discrete mouse-wheel notch given the platform's base
 /// step (e.g. `3 * line_height`), consecutive same-direction tick streak (1-based), and axis.
 pub fn wheel_momentum_step(base_step: f32, streak: u32, is_horizontal: bool) -> f32 {
@@ -130,82 +81,6 @@ pub fn wheel_momentum_step(base_step: f32, streak: u32, is_horizontal: bool) -> 
     base_step * (1.0 + bonus_factor * axis_gain)
 }
 
-/// Analytically integrates exponential fling deceleration over `dt_secs`, returning
-/// `(distance_delta, next_velocity)`. Frame-rate independent.
-pub fn fling_decay(velocity: f32, friction: f32, dt_secs: f32) -> (f32, f32) {
-    if velocity == 0.0 || friction <= 0.0 || dt_secs <= 0.0 {
-        return (0.0, velocity);
-    }
-    let factor = (-friction * dt_secs).exp();
-    let next_v = velocity * factor;
-    let dist = (velocity - next_v) / friction;
-    (dist, next_v)
-}
-
-#[derive(Default)]
-struct VelocityTracker {
-    samples: VecDeque<(Instant, Point<f32>)>,
-}
-
-impl VelocityTracker {
-    fn clear(&mut self) {
-        self.samples.clear();
-    }
-
-    fn push(&mut self, now: Instant, delta: Point<Pixels>) {
-        self.samples.push_back((now, point(delta.x.as_f32(), delta.y.as_f32())));
-        while let Some((time, _)) = self.samples.front() {
-            if now.duration_since(*time) > VELOCITY_WINDOW {
-                self.samples.pop_front();
-            } else {
-                break;
-            }
-        }
-    }
-
-    fn velocity(&self, now: Instant) -> Point<f32> {
-        let Some((last_time, _)) = self.samples.back() else {
-            return Point::default();
-        };
-        if now.duration_since(*last_time) > STALE_SAMPLE_AGE {
-            return Point::default();
-        }
-        let Some((first_time, _)) = self.samples.front() else {
-            return Point::default();
-        };
-        let span = last_time.duration_since(*first_time).as_secs_f32();
-        if span < 0.004 && self.samples.len() < 2 {
-            // Single fast flick frame: assume one 120Hz frame fallback capped safely.
-            let sample = self.samples.back().map(|(_, d)| *d).unwrap_or_default();
-            return point(
-                (sample.x * 60.0).clamp(-MAX_FLING_VELOCITY, MAX_FLING_VELOCITY),
-                (sample.y * 60.0).clamp(-MAX_FLING_VELOCITY, MAX_FLING_VELOCITY),
-            );
-        }
-        let dt = span.max(1.0 / 120.0);
-        // Weight newer samples more heavily than older ones so deceleration before lift feels natural.
-        let mut sum_x = 0.0;
-        let mut sum_y = 0.0;
-        let mut weight_sum = 0.0;
-        let len = self.samples.len().max(1) as f32;
-        for (idx, (_, delta)) in self.samples.iter().enumerate() {
-            let weight = (idx + 1) as f32 / len;
-            sum_x += delta.x * weight;
-            sum_y += delta.y * weight;
-            weight_sum += weight;
-        }
-        let scale = if weight_sum > 0.0 {
-            (len / weight_sum) / dt
-        } else {
-            1.0 / dt
-        };
-        point(
-            (sum_x * scale).clamp(-MAX_FLING_VELOCITY, MAX_FLING_VELOCITY),
-            (sum_y * scale).clamp(-MAX_FLING_VELOCITY, MAX_FLING_VELOCITY),
-        )
-    }
-}
-
 #[derive(Default)]
 struct Drift {
     shown: Point<Pixels>,
@@ -213,17 +88,6 @@ struct Drift {
     velocity: Point<f32>,
     gliding: bool,
     springing: bool,
-    flinging: bool,
-    fling_velocity: Point<f32>,
-    overscroll_raw: Point<f32>,
-    overscroll_px: Point<f32>,
-    overscrolling: bool,
-    edge_peak: Point<f32>,
-    edge_returning: Point<bool>,
-    touch_active: bool,
-    last_touch_at: Option<Instant>,
-    last_raw_event_at: Option<Instant>,
-    tracker: VelocityTracker,
     last_wheel_at: Option<Instant>,
     wheel_dir: Point<i8>,
     wheel_streak: u32,
@@ -238,62 +102,6 @@ struct Drift {
     /// somewhere else carries the glide along by as much, so a hold that kept content in place
     /// mid-glide is not undone.
     placed: Option<Point<Pixels>>,
-}
-
-impl Drift {
-    fn overscroll_pixels(&self) -> Point<Pixels> {
-        if self.reduce_motion {
-            return Point::default();
-        }
-        point(px(self.overscroll_px.x), px(self.overscroll_px.y))
-    }
-
-    fn sync_overscroll_from_raw(&mut self) {
-        self.overscroll_px = point(
-            rubber_band(self.overscroll_raw.x, MAX_OVERSCROLL_X),
-            rubber_band(self.overscroll_raw.y, MAX_OVERSCROLL_Y),
-        );
-        self.overscrolling =
-            self.overscroll_px.x.abs() >= OVERSCROLL_REST
-                || self.overscroll_px.y.abs() >= OVERSCROLL_REST;
-    }
-
-    fn add_edge_bounce(&mut self, dx: f32, dy: f32) {
-        if dx.abs() > 0.1 {
-            self.overscroll_px.x =
-                (self.overscroll_px.x + dx).clamp(-MAX_OVERSCROLL_X * 0.85, MAX_OVERSCROLL_X * 0.85);
-            self.overscroll_raw.x = invert_rubber_band(self.overscroll_px.x, MAX_OVERSCROLL_X);
-            self.overscrolling = true;
-        }
-        if dy.abs() > 0.1 {
-            self.overscroll_px.y =
-                (self.overscroll_px.y + dy).clamp(-MAX_OVERSCROLL_Y * 0.85, MAX_OVERSCROLL_Y * 0.85);
-            self.overscroll_raw.y = invert_rubber_band(self.overscroll_px.y, MAX_OVERSCROLL_Y);
-            self.overscrolling = true;
-        }
-    }
-
-    fn is_animating(&self) -> bool {
-        self.gliding || self.flinging || self.overscrolling
-    }
-
-    fn stop_motion(&mut self) {
-        self.gliding = false;
-        self.springing = false;
-        self.flinging = false;
-        self.fling_velocity = Point::default();
-        self.velocity = Point::default();
-        self.beat = None;
-        self.eased = None;
-    }
-
-    fn clear_overscroll(&mut self) {
-        self.overscroll_raw = Point::default();
-        self.overscroll_px = Point::default();
-        self.edge_peak = Point::default();
-        self.edge_returning = Point::default();
-        self.overscrolling = false;
-    }
 }
 
 #[derive(Clone)]
@@ -334,7 +142,7 @@ impl Glide {
 
     pub fn sync(&self, scroll: &impl ScrollPosition) {
         let mut drift = self.drift.borrow_mut();
-        if !drift.gliding && !drift.flinging {
+        if !drift.gliding {
             drift.shown = scroll.offset();
             drift.velocity = Point::default();
         }
@@ -346,26 +154,24 @@ impl Glide {
         let mut drift = self.drift.borrow_mut();
         drift.reduce_motion = reduce_motion;
         if reduce_motion {
-            drift.stop_motion();
-            drift.clear_overscroll();
+            drift.gliding = false;
+            drift.springing = false;
+            drift.velocity = Point::default();
+            drift.beat = None;
+            drift.eased = None;
         }
-    }
-
-    /// Current visual rubber-band overscroll offset to apply via `layer_translate`.
-    pub fn overscroll(&self) -> Point<Pixels> {
-        self.drift.borrow().overscroll_pixels()
     }
 
     /// Asks again for a frame a glide under way has waited on for longer than `LOST`. A render
     /// calls it, so a glide whose frame went missing carries on without new input.
     pub fn revive(&self, scroll: &impl ScrollPosition, window: &mut Window) {
-        if self.drift.borrow().is_animating() {
+        if self.drift.borrow().gliding {
             self.schedule_frame(scroll, window);
         }
     }
 
     /// Handles a discrete mouse-wheel step along `axis` (or both axes when `None`), adding
-    /// streak-scaled momentum and rubber-band bounce at edges unless `reduce_motion` is active.
+    /// streak-scaled momentum unless `reduce_motion` is active.
     pub fn nudge_axis(
         &self,
         scroll: &impl ScrollPosition,
@@ -376,10 +182,6 @@ impl Glide {
         let needs_frame = {
             let mut drift = self.drift.borrow_mut();
             drift.reduce_motion = reduce_motion;
-            drift.flinging = false;
-            drift.fling_velocity = Point::default();
-            drift.touch_active = false;
-            drift.tracker.clear();
 
             let now = Instant::now();
             let landed = scroll.offset();
@@ -416,7 +218,7 @@ impl Glide {
             let within_burst = drift
                 .last_wheel_at
                 .is_some_and(|last| now.duration_since(last) <= WHEEL_BURST_WINDOW);
-            if within_burst && dir == drift.wheel_dir && (dir_x != 0 || dir_y != 0) {
+            if within_burst && dir == drift.wheel_dir {
                 drift.wheel_streak = (drift.wheel_streak + 1).min(WHEEL_MAX_STREAK);
             } else {
                 drift.wheel_streak = 1;
@@ -432,31 +234,20 @@ impl Glide {
                 true => drift.target,
                 false => drift.shown,
             };
-            let wanted = from + boosted_step;
-            let clamped = held(wanted, scroll);
+            let clamped = held(from + boosted_step, scroll);
 
             if reduce_motion {
-                drift.stop_motion();
-                drift.clear_overscroll();
+                drift.gliding = false;
+                drift.springing = false;
+                drift.velocity = Point::default();
+                drift.beat = None;
+                drift.eased = None;
                 drift.shown = clamped;
                 drift.target = clamped;
                 drift.placed = Some(clamped);
                 scroll.set_offset(clamped);
                 false
             } else {
-                let overflow_x = (wanted.x - clamped.x).as_f32();
-                let overflow_y = (wanted.y - clamped.y).as_f32();
-                let bounce_x = if axis != Some(Axis::Vertical) && overflow_x.abs() > 0.5 {
-                    overflow_x * EDGE_WHEEL_OVERSCROLL
-                } else {
-                    0.0
-                };
-                let bounce_y = if axis != Some(Axis::Horizontal) && overflow_y.abs() > 0.5 {
-                    overflow_y * EDGE_WHEEL_OVERSCROLL
-                } else {
-                    0.0
-                };
-                drift.add_edge_bounce(bounce_x, bounce_y);
                 drift.target = clamped;
                 drift.gliding = (clamped - drift.shown).x.abs() >= REST
                     || (clamped - drift.shown).y.abs() >= REST;
@@ -465,260 +256,12 @@ impl Glide {
                 drift.eased = Some(self.pace);
                 drift.placed = Some(drift.shown);
                 scroll.set_offset(drift.shown);
-                drift.is_animating()
+                drift.gliding
             }
         };
         if needs_frame {
             self.schedule_frame(scroll, window);
         }
-    }
-
-    /// Handles a continuous trackpad scroll event along `axis`, providing 1:1 dragging,
-    /// classic rubber-band overscroll past either edge, and analytical kinetic fling on lift.
-    pub fn handle_precise(
-        &self,
-        scroll: &impl ScrollPosition,
-        event: &ScrollEvent,
-        axis: Axis,
-        line_height: Pixels,
-        reduce_motion: bool,
-        window: &mut Window,
-    ) {
-        let delta = event.delta.pixel_delta(line_height);
-        let axis_delta = match axis {
-            Axis::Horizontal => delta.x,
-            Axis::Vertical => delta.y,
-        };
-        if axis_delta == Pixels::ZERO
-            && !matches!(event.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled)
-        {
-            return;
-        }
-        let now = Instant::now();
-        let needs_frame = {
-            let mut drift = self.drift.borrow_mut();
-            drift.reduce_motion = reduce_motion;
-            if reduce_motion {
-                drift.stop_motion();
-                drift.clear_overscroll();
-                let clamped = held(scroll.offset(), scroll);
-                drift.shown = clamped;
-                drift.target = clamped;
-                drift.placed = Some(clamped);
-                scroll.set_offset(clamped);
-                false
-            } else {
-                match event.touch_phase {
-                    TouchPhase::Started => {
-                        drift.stop_motion();
-                        drift.touch_active = true;
-                        drift.last_touch_at = Some(now);
-                        drift.last_raw_event_at = Some(now);
-                        drift.edge_peak = Point::default();
-                        drift.edge_returning = Point::default();
-                        drift.tracker.clear();
-                        drift.tracker.push(now, delta);
-                        Self::absorb_overscroll(&mut drift, scroll, delta, axis);
-                        drift.overscrolling
-                    }
-                    TouchPhase::Moved => {
-                        // Track event spacing independently of `last_touch_at` so entering
-                        // `edge_returning` cannot make the next tail event look like a new burst.
-                        let new_burst = drift
-                            .last_raw_event_at
-                            .is_none_or(|t| now.duration_since(t) > Duration::from_millis(120));
-                        drift.last_raw_event_at = Some(now);
-                        if new_burst {
-                            drift.edge_peak = Point::default();
-                            drift.edge_returning = Point::default();
-                        }
-                        // Fingers touching back down cancel any ongoing fling immediately.
-                        if drift.flinging || drift.gliding {
-                            drift.stop_motion();
-                        }
-                        let returning = match axis {
-                            Axis::Vertical => drift.edge_returning.y,
-                            Axis::Horizontal => drift.edge_returning.x,
-                        };
-                        if !returning {
-                            drift.touch_active = true;
-                            drift.last_touch_at = Some(now);
-                            if delta.x != Pixels::ZERO || delta.y != Pixels::ZERO {
-                                drift.tracker.push(now, delta);
-                            }
-                        }
-                        Self::absorb_overscroll(&mut drift, scroll, delta, axis);
-                        drift.overscrolling
-                    }
-                    TouchPhase::Ended | TouchPhase::Cancelled => {
-                        drift.touch_active = false;
-                        drift.last_touch_at = None;
-                        drift.last_raw_event_at = None;
-                        drift.edge_peak = Point::default();
-                        drift.edge_returning = Point::default();
-                        let release_v = drift.tracker.velocity(now);
-                        drift.tracker.clear();
-                        let clamped = held(scroll.offset(), scroll);
-                        drift.shown = clamped;
-                        drift.target = clamped;
-                        drift.placed = Some(clamped);
-                        scroll.set_offset(clamped);
-
-                        let has_overscroll = drift.overscroll_px.x.abs() >= OVERSCROLL_REST
-                            || drift.overscroll_px.y.abs() >= OVERSCROLL_REST;
-                        if has_overscroll {
-                            drift.overscroll_raw = Point::default();
-                            drift.overscrolling = true;
-                            drift.beat = Some(now);
-                        } else {
-                            let (vx, vy) = match axis {
-                                Axis::Horizontal => (release_v.x * FLING_BOOST_X, 0.0),
-                                Axis::Vertical => (0.0, release_v.y * FLING_BOOST_Y),
-                            };
-                            let speed = match axis {
-                                Axis::Horizontal => vx.abs(),
-                                Axis::Vertical => vy.abs(),
-                            };
-                            if speed >= MIN_FLING_SPEED {
-                                drift.fling_velocity = point(vx, vy);
-                                drift.flinging = true;
-                                drift.beat = Some(now);
-                            }
-                        }
-                        drift.is_animating()
-                    }
-                }
-            }
-        };
-        if needs_frame {
-            self.schedule_frame(scroll, window);
-        }
-    }
-
-    fn absorb_overscroll(
-        drift: &mut Drift,
-        scroll: &impl ScrollPosition,
-        delta: Point<Pixels>,
-        axis: Axis,
-    ) {
-        let raw = scroll.offset();
-        let max = scroll.max_offset();
-        match axis {
-            Axis::Vertical => {
-                let reach = max.y.max(Pixels::ZERO);
-                let dy = delta.y.as_f32();
-                // Unwind existing rubber-band pull first if the user drags back toward bounds.
-                if drift.overscroll_raw.y > 0.0 && dy < 0.0 {
-                    drift.edge_peak.y = 0.0;
-                    drift.edge_returning.y = false;
-                    let next = (drift.overscroll_raw.y + dy).max(0.0);
-                    let consumed = next - drift.overscroll_raw.y;
-                    drift.overscroll_raw.y = next;
-                    let leftover = dy - consumed;
-                    let y = px(leftover).clamp(-reach, Pixels::ZERO);
-                    scroll.set_offset(point(raw.x, y));
-                } else if drift.overscroll_raw.y < 0.0 && dy > 0.0 {
-                    drift.edge_peak.y = 0.0;
-                    drift.edge_returning.y = false;
-                    let next = (drift.overscroll_raw.y + dy).min(0.0);
-                    let consumed = next - drift.overscroll_raw.y;
-                    drift.overscroll_raw.y = next;
-                    let leftover = dy - consumed;
-                    let y = (-reach + px(leftover)).clamp(-reach, Pixels::ZERO);
-                    scroll.set_offset(point(raw.x, y));
-                } else if raw.y > Pixels::ZERO || raw.y < -reach {
-                    let excess = if raw.y > Pixels::ZERO {
-                        scroll.set_offset(point(raw.x, Pixels::ZERO));
-                        raw.y.as_f32()
-                    } else {
-                        scroll.set_offset(point(raw.x, -reach));
-                        (raw.y + reach).as_f32()
-                    };
-                    let abs_excess = excess.abs();
-                    if drift.edge_returning.y {
-                        // Ignore remaining outward tail deltas until the user reverses or starts a
-                        // new gesture, so the snap-back never fights incoming tail events.
-                        drift.overscrolling = drift.overscroll_px.y.abs() >= OVERSCROLL_REST;
-                    } else if is_decaying_edge_tail(
-                        abs_excess,
-                        drift.edge_peak.y,
-                        drift.overscroll_px.y,
-                    ) {
-                        drift.edge_returning.y = true;
-                        drift.overscroll_raw.y = 0.0;
-                        drift.touch_active = false;
-                        drift.last_touch_at = None;
-                        drift.overscrolling = drift.overscroll_px.y.abs() >= OVERSCROLL_REST;
-                    } else {
-                        drift.edge_peak.y = drift.edge_peak.y.max(abs_excess);
-                        drift.overscroll_raw.y = (drift.overscroll_raw.y + excess)
-                            .clamp(-MAX_OVERSCROLL_Y * 2.5, MAX_OVERSCROLL_Y * 2.5);
-                        drift.sync_overscroll_from_raw();
-                    }
-                } else {
-                    drift.edge_peak.y = 0.0;
-                    drift.edge_returning.y = false;
-                    drift.sync_overscroll_from_raw();
-                }
-            }
-            Axis::Horizontal => {
-                let reach = max.x.max(Pixels::ZERO);
-                let dx = delta.x.as_f32();
-                if drift.overscroll_raw.x > 0.0 && dx < 0.0 {
-                    drift.edge_peak.x = 0.0;
-                    drift.edge_returning.x = false;
-                    let next = (drift.overscroll_raw.x + dx).max(0.0);
-                    let consumed = next - drift.overscroll_raw.x;
-                    drift.overscroll_raw.x = next;
-                    let leftover = dx - consumed;
-                    let x = px(leftover).clamp(-reach, Pixels::ZERO);
-                    scroll.set_offset(point(x, raw.y));
-                } else if drift.overscroll_raw.x < 0.0 && dx > 0.0 {
-                    drift.edge_peak.x = 0.0;
-                    drift.edge_returning.x = false;
-                    let next = (drift.overscroll_raw.x + dx).min(0.0);
-                    let consumed = next - drift.overscroll_raw.x;
-                    drift.overscroll_raw.x = next;
-                    let leftover = dx - consumed;
-                    let x = (-reach + px(leftover)).clamp(-reach, Pixels::ZERO);
-                    scroll.set_offset(point(x, raw.y));
-                } else if raw.x > Pixels::ZERO || raw.x < -reach {
-                    let excess = if raw.x > Pixels::ZERO {
-                        scroll.set_offset(point(Pixels::ZERO, raw.y));
-                        raw.x.as_f32()
-                    } else {
-                        scroll.set_offset(point(-reach, raw.y));
-                        (raw.x + reach).as_f32()
-                    };
-                    let abs_excess = excess.abs();
-                    if drift.edge_returning.x {
-                        drift.overscrolling = drift.overscroll_px.x.abs() >= OVERSCROLL_REST;
-                    } else if is_decaying_edge_tail(
-                        abs_excess,
-                        drift.edge_peak.x,
-                        drift.overscroll_px.x,
-                    ) {
-                        drift.edge_returning.x = true;
-                        drift.overscroll_raw.x = 0.0;
-                        drift.touch_active = false;
-                        drift.last_touch_at = None;
-                        drift.overscrolling = drift.overscroll_px.x.abs() >= OVERSCROLL_REST;
-                    } else {
-                        drift.edge_peak.x = drift.edge_peak.x.max(abs_excess);
-                        drift.overscroll_raw.x = (drift.overscroll_raw.x + excess)
-                            .clamp(-MAX_OVERSCROLL_X * 2.5, MAX_OVERSCROLL_X * 2.5);
-                        drift.sync_overscroll_from_raw();
-                    }
-                } else {
-                    drift.edge_peak.x = 0.0;
-                    drift.edge_returning.x = false;
-                    drift.sync_overscroll_from_raw();
-                }
-            }
-        }
-        drift.shown = held(scroll.offset(), scroll);
-        drift.target = drift.shown;
-        drift.placed = Some(drift.shown);
     }
 
     pub fn nudge(&self, scroll: &impl ScrollPosition, window: &mut Window) {
@@ -733,8 +276,6 @@ impl Glide {
         }
         {
             let mut drift = self.drift.borrow_mut();
-            drift.flinging = false;
-            drift.fling_velocity = Point::default();
             match drift.gliding {
                 true => drift.carry(scroll),
                 false => {
@@ -757,32 +298,38 @@ impl Glide {
     pub fn jump(&self, scroll: &impl ScrollPosition, to: Point<Pixels>) {
         let landed = {
             let mut drift = self.drift.borrow_mut();
-            drift.stop_motion();
-            drift.clear_overscroll();
             drift.target = held(to, scroll);
             drift.shown = drift.target;
+            drift.gliding = false;
+            drift.springing = false;
+            drift.velocity = Point::default();
+            drift.beat = None;
+            drift.eased = None;
             drift.shown
         };
         scroll.set_offset(landed);
     }
 
-    /// Stops a glide or fling under way where the scroll stands now, for input that places the
-    /// view itself. Returns whether there was one to stop.
+    /// Stops a glide under way where the scroll stands now, for input that places the view
+    /// itself. Returns whether there was one to stop.
     pub fn stop(&self, scroll: &impl ScrollPosition) -> bool {
         let mut drift = self.drift.borrow_mut();
-        if !drift.is_animating() {
+        if !drift.gliding {
             return false;
         }
-        drift.stop_motion();
-        drift.clear_overscroll();
-        drift.shown = held(scroll.offset(), scroll);
+        drift.shown = scroll.offset();
         drift.target = drift.shown;
+        drift.velocity = Point::default();
+        drift.gliding = false;
+        drift.springing = false;
+        drift.beat = None;
+        drift.eased = None;
         true
     }
 
-    /// Whether a glide, kinetic fling, or rubber-band return is still running.
+    /// Whether a glide, the reader's wheel or an aim, is still moving the region.
     pub fn gliding(&self) -> bool {
-        self.drift.borrow().is_animating()
+        self.drift.borrow().gliding
     }
 
     pub fn goal(&self, scroll: &impl ScrollPosition) -> Point<Pixels> {
@@ -796,11 +343,11 @@ impl Glide {
 
     pub fn presentation(&self, scroll: &impl ScrollPosition) -> Point<Pixels> {
         let drift = self.drift.borrow();
-        let spring_offset = match drift.gliding && drift.springing {
+
+        match drift.gliding && drift.springing {
             true => drift.shown - scroll.offset(),
             false => Point::default(),
-        };
-        spring_offset + drift.overscroll_pixels()
+        }
     }
 
     fn schedule_frame(&self, scroll: &impl ScrollPosition, window: &mut Window) {
@@ -825,21 +372,25 @@ impl Glide {
 
     fn step<S: ScrollPosition>(&self, ticket: u64, scroll: &S, window: &mut Window, cx: &mut App) {
         let reduce_motion = cx.reduce_motion();
-        let (landed, keep_going) = {
+        let landed = {
             let mut drift = self.drift.borrow_mut();
             if drift.ticket != ticket {
                 return;
             }
             drift.armed = None;
             drift.reduce_motion = reduce_motion;
+            if !drift.gliding {
+                return;
+            }
             if reduce_motion {
                 let target = held(drift.target, scroll);
-                drift.stop_motion();
-                drift.clear_overscroll();
                 drift.shown = target;
-                (Some(target), false)
-            } else if !drift.is_animating() {
-                return;
+                drift.gliding = false;
+                drift.springing = false;
+                drift.velocity = Point::default();
+                drift.beat = None;
+                drift.eased = None;
+                target
             } else {
                 drift.carry(scroll);
 
@@ -849,134 +400,61 @@ impl Glide {
                     .replace(now)
                     .map(|beat| now.duration_since(beat).min(STALL))
                     .unwrap_or_else(|| Duration::from_secs_f32(1. / HERTZ));
-                let dt = elapsed.as_secs_f32();
-
-                let mut next_offset: Option<Point<Pixels>> = None;
-
-                if drift.gliding {
-                    let springing = drift.springing;
-                    let target = match springing {
-                        true => landing(drift.target, scroll, window),
-                        false => held(drift.target, scroll),
-                    };
-                    let settled = if springing {
-                        let spring = self.spring.expect("a springing glide has a spring");
-                        let x = spring.step(
-                            SpringState {
-                                position: drift.shown.x.as_f32(),
-                                velocity: drift.velocity.x,
-                            },
-                            target.x.as_f32(),
-                            dt,
-                        );
-                        let y = spring.step(
-                            SpringState {
-                                position: drift.shown.y.as_f32(),
-                                velocity: drift.velocity.y,
-                            },
-                            target.y.as_f32(),
-                            dt,
-                        );
-                        drift.shown = point(px(x.position), px(y.position));
-                        drift.velocity = point(x.velocity, y.velocity);
-                        spring.is_settled(x, target.x.as_f32(), SPRING_REST.as_f32())
-                            && spring.is_settled(y, target.y.as_f32(), SPRING_REST.as_f32())
-                    } else {
-                        let pace = drift.eased.unwrap_or(EASE);
-                        let ease = 1. - (1. - pace).powf(dt * HERTZ);
-                        let step = target - drift.shown;
-                        drift.shown += point(step.x * ease, step.y * ease);
-                        step.x.abs() < REST && step.y.abs() < REST
-                    };
-                    next_offset = Some(match settled {
-                        true => {
-                            drift.shown = target;
-                            drift.gliding = false;
-                            drift.springing = false;
-                            drift.velocity = Point::default();
-                            drift.eased = None;
-                            target
-                        }
-                        false => match springing {
-                            true => grid(held(drift.shown, scroll), window),
-                            false => held(drift.shown, scroll),
+                let springing = drift.springing;
+                let target = match springing {
+                    true => landing(drift.target, scroll, window),
+                    false => held(drift.target, scroll),
+                };
+                let settled = if springing {
+                    let spring = self.spring.expect("a springing glide has a spring");
+                    let x = spring.step(
+                        SpringState {
+                            position: drift.shown.x.as_f32(),
+                            velocity: drift.velocity.x,
                         },
-                    });
-                } else if drift.flinging {
-                    let (dx, next_vx) = fling_decay(drift.fling_velocity.x, FLING_FRICTION_X, dt);
-                    let (dy, next_vy) = fling_decay(drift.fling_velocity.y, FLING_FRICTION_Y, dt);
-                    let wanted = drift.shown + point(px(dx), px(dy));
-                    let clamped = held(wanted, scroll);
-                    let hit_x = (wanted.x - clamped.x).abs() > px(0.1);
-                    let hit_y = (wanted.y - clamped.y).abs() > px(0.1);
-
-                    drift.fling_velocity = point(
-                        if hit_x { 0.0 } else { next_vx },
-                        if hit_y { 0.0 } else { next_vy },
+                        target.x.as_f32(),
+                        elapsed.as_secs_f32(),
                     );
-                    let bounce_x = if hit_x {
-                        next_vx * EDGE_FLING_OVERSCROLL
-                    } else {
-                        0.0
-                    };
-                    let bounce_y = if hit_y {
-                        next_vy * EDGE_FLING_OVERSCROLL
-                    } else {
-                        0.0
-                    };
-                    drift.add_edge_bounce(bounce_x, bounce_y);
-                    if drift.fling_velocity.x.abs() < 12.0 && drift.fling_velocity.y.abs() < 12.0 {
-                        drift.flinging = false;
-                        drift.fling_velocity = Point::default();
+                    let y = spring.step(
+                        SpringState {
+                            position: drift.shown.y.as_f32(),
+                            velocity: drift.velocity.y,
+                        },
+                        target.y.as_f32(),
+                        elapsed.as_secs_f32(),
+                    );
+                    drift.shown = point(px(x.position), px(y.position));
+                    drift.velocity = point(x.velocity, y.velocity);
+                    spring.is_settled(x, target.x.as_f32(), SPRING_REST.as_f32())
+                        && spring.is_settled(y, target.y.as_f32(), SPRING_REST.as_f32())
+                } else {
+                    let pace = drift.eased.unwrap_or(EASE);
+                    let ease = 1. - (1. - pace).powf(elapsed.as_secs_f32() * HERTZ);
+                    let step = target - drift.shown;
+                    drift.shown += point(step.x * ease, step.y * ease);
+                    step.x.abs() < REST && step.y.abs() < REST
+                };
+                match settled {
+                    true => {
+                        drift.shown = target;
+                        drift.gliding = false;
+                        drift.springing = false;
+                        drift.velocity = Point::default();
+                        drift.beat = None;
+                        drift.eased = None;
+                        target
                     }
-                    drift.shown = clamped;
-                    drift.target = clamped;
-                    next_offset = Some(clamped);
+                    // layout walks the pixel grid
+                    false => match springing {
+                        true => grid(held(drift.shown, scroll), window),
+                        false => held(drift.shown, scroll),
+                    },
                 }
-
-                // Clear touch_active if AxisStop/Ended never arrived for this container so
-                // rubber-band overscroll never hangs waiting on a missed end event.
-                if drift.touch_active
-                    && drift
-                        .last_touch_at
-                        .is_none_or(|t| now.duration_since(t) >= TOUCH_IDLE_TIMEOUT)
-                {
-                    drift.touch_active = false;
-                    drift.last_touch_at = None;
-                    drift.overscroll_raw = Point::default();
-                }
-
-                // Smoothly snap visual rubber-band displacement directly back to rest so hard
-                // pulls and gentle pulls recover in the exact same crisp duration.
-                if drift.overscrolling && !drift.touch_active {
-                    let decay = (-OVERSCROLL_RETURN_RATE * dt).exp();
-                    drift.overscroll_px.x *= decay;
-                    drift.overscroll_px.y *= decay;
-                    if drift.overscroll_px.x.abs() < OVERSCROLL_REST {
-                        drift.overscroll_px.x = 0.0;
-                    }
-                    if drift.overscroll_px.y.abs() < OVERSCROLL_REST {
-                        drift.overscroll_px.y = 0.0;
-                    }
-                    drift.overscroll_raw.x =
-                        invert_rubber_band(drift.overscroll_px.x, MAX_OVERSCROLL_X);
-                    drift.overscroll_raw.y =
-                        invert_rubber_band(drift.overscroll_px.y, MAX_OVERSCROLL_Y);
-                    drift.overscrolling =
-                        drift.overscroll_px.x != 0.0 || drift.overscroll_px.y != 0.0;
-                }
-
-                if !drift.is_animating() {
-                    drift.beat = None;
-                }
-                (next_offset, drift.is_animating())
             }
         };
 
-        if let Some(landed) = landed {
-            scroll.set_offset(landed);
-            self.drift.borrow_mut().placed = Some(landed);
-        }
+        scroll.set_offset(landed);
+        self.drift.borrow_mut().placed = Some(landed);
         match self.watched {
             Some(view) => {
                 mark_scrolling(cx);
@@ -984,7 +462,8 @@ impl Glide {
             }
             None => window.refresh(),
         }
-        if keep_going {
+        // A glide that has landed asks for no frame, since the next would find nothing to do.
+        if self.drift.borrow().gliding {
             self.schedule_frame(scroll, window);
         }
     }
@@ -1082,20 +561,6 @@ mod tests {
     }
 
     #[test]
-    fn rubber_band_is_monotonic_odd_and_bounded() {
-        assert_eq!(rubber_band(0.0, 64.0), 0.0);
-        let small = rubber_band(10.0, 64.0);
-        let large = rubber_band(500.0, 64.0);
-        assert!(small > 0.0 && small < 10.0);
-        assert!(large > small && large < 64.0);
-        assert!((rubber_band(-80.0, 64.0) + rubber_band(80.0, 64.0)).abs() < 1e-4);
-        let round_tripped = invert_rubber_band(rubber_band(42.0, 64.0), 64.0);
-        assert!((round_tripped - 42.0).abs() < 1e-3);
-        let neg_round_tripped = invert_rubber_band(rubber_band(-42.0, 64.0), 64.0);
-        assert!((neg_round_tripped + 42.0).abs() < 1e-3);
-    }
-
-    #[test]
     fn wheel_momentum_scales_with_streak_and_caps() {
         let s1 = wheel_momentum_step(-78.0, 1, false);
         let s2 = wheel_momentum_step(-78.0, 2, false);
@@ -1106,39 +571,5 @@ mod tests {
         assert!(s5 < s2);
         assert!((s5 - s9).abs() < 1e-4);
         assert!(wheel_momentum_step(-78.0, 1, true) < s1);
-    }
-
-    #[test]
-    fn fling_decay_is_framerate_independent() {
-        let (d_single, v_single) = fling_decay(1200.0, 3.2, 0.1);
-        let mut d_sum = 0.0;
-        let mut v = 1200.0;
-        for _ in 0..10 {
-            let (d, next_v) = fling_decay(v, 3.2, 0.01);
-            d_sum += d;
-            v = next_v;
-        }
-        assert!((d_single - d_sum).abs() < 1e-2);
-        assert!((v_single - v).abs() < 1e-2);
-    }
-
-    #[test]
-    fn decaying_edge_tail_triggers_return() {
-        assert!(!is_decaying_edge_tail(18.0, 20.0, 24.0));
-        assert!(!is_decaying_edge_tail(5.0, 20.0, 4.0));
-        assert!(!is_decaying_edge_tail(2.0, 4.0, 24.0));
-        assert!(is_decaying_edge_tail(8.0, 24.0, 28.0));
-    }
-
-    #[test]
-    fn velocity_tracker_ignores_stale_samples() {
-        let mut tracker = VelocityTracker::default();
-        let t0 = Instant::now();
-        tracker.push(t0, point(px(0.0), px(-20.0)));
-        tracker.push(t0 + Duration::from_millis(16), point(px(0.0), px(-20.0)));
-        let fresh = tracker.velocity(t0 + Duration::from_millis(20));
-        assert!(fresh.y < -100.0);
-        let stale = tracker.velocity(t0 + Duration::from_millis(200));
-        assert_eq!(stale.y, 0.0);
     }
 }
