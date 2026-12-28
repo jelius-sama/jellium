@@ -2071,10 +2071,13 @@ impl Render for SettingsView {
                     format!("settings-medium-section-{}", self.section_anim_gen),
                     div()
                         .w_full()
-                        .rounded(theme.radius)
-                        .overflow_hidden()
-                        .border_1()
-                        .border_color(theme.border.opacity(0.6))
+                        .when(self.section != Section::About, |el| {
+                            return el
+                                .rounded(theme.radius)
+                                .overflow_hidden()
+                                .border_1()
+                                .border_color(theme.border.opacity(0.6));
+                        })
                         .child(section_body),
                     cx,
                 );
@@ -2119,10 +2122,13 @@ impl Render for SettingsView {
                     )
                     .child(
                         div()
-                            .rounded(theme.radius)
-                            .overflow_hidden()
-                            .border_1()
-                            .border_color(theme.border.opacity(0.6))
+                            .when(self.section != Section::About, |el| {
+                                return el
+                                    .rounded(theme.radius)
+                                    .overflow_hidden()
+                                    .border_1()
+                                    .border_color(theme.border.opacity(0.6));
+                            })
                             .child(section_body),
                     );
                 let animated_section = animate(

@@ -448,10 +448,11 @@ fn render_hero_card(
             .flex_none()
             .size(px(HERO_LOGO_SIZE))
             .rounded(px(HERO_LOGO_RADIUS))
-            .overflow_hidden()
-            .border_1()
-            .border_color(theme.border.opacity(0.6))
-            .child(img(image).size(px(HERO_LOGO_SIZE)))
+            .child(
+                img(image)
+                    .size(px(HERO_LOGO_SIZE))
+                    .rounded(px(HERO_LOGO_RADIUS)),
+            )
             .into_any_element(),
         None => div()
             .flex_none()
