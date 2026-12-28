@@ -85,8 +85,7 @@ const OVERSCROLL_REST: f32 = 0.4;
 const TOUCH_IDLE_TIMEOUT: Duration = Duration::from_millis(65);
 const EDGE_TAIL_RATIO: f32 = 0.55;
 const EDGE_TAIL_MIN_VISUAL: f32 = 10.0;
-const EDGE_TAIL_REGRAB_RATIO: f32 = 0.9;
-const EDGE_TAIL_REGRAB_MIN: f32 = 6.0;
+const EDGE_TAIL_MIN_PEAK: f32 = 6.0;
 const EDGE_FLING_OVERSCROLL: f32 = 0.025;
 const EDGE_WHEEL_OVERSCROLL: f32 = 0.25;
 
@@ -94,7 +93,7 @@ const EDGE_WHEEL_OVERSCROLL: f32 = 0.25;
 /// compositor momentum tail rather than a steady or accelerating manual pull.
 fn is_decaying_edge_tail(abs_delta: f32, edge_peak: f32, visual_overscroll: f32) -> bool {
     visual_overscroll.abs() >= EDGE_TAIL_MIN_VISUAL
-        && edge_peak > EDGE_TAIL_REGRAB_MIN
+        && edge_peak > EDGE_TAIL_MIN_PEAK
         && abs_delta < edge_peak * EDGE_TAIL_RATIO
 }
 
@@ -223,6 +222,7 @@ struct Drift {
     edge_returning: Point<bool>,
     touch_active: bool,
     last_touch_at: Option<Instant>,
+    last_raw_event_at: Option<Instant>,
     tracker: VelocityTracker,
     last_wheel_at: Option<Instant>,
     wheel_dir: Point<i8>,
@@ -513,6 +513,7 @@ impl Glide {
                         drift.stop_motion();
                         drift.touch_active = true;
                         drift.last_touch_at = Some(now);
+                        drift.last_raw_event_at = Some(now);
                         drift.edge_peak = Point::default();
                         drift.edge_returning = Point::default();
                         drift.tracker.clear();
@@ -521,21 +522,30 @@ impl Glide {
                         drift.overscrolling
                     }
                     TouchPhase::Moved => {
-                        // Fingers touching back down cancel any ongoing fling immediately.
-                        if drift.flinging || drift.gliding {
-                            drift.stop_motion();
-                        }
+                        // Track event spacing independently of `last_touch_at` so entering
+                        // `edge_returning` cannot make the next tail event look like a new burst.
                         let new_burst = drift
-                            .last_touch_at
+                            .last_raw_event_at
                             .is_none_or(|t| now.duration_since(t) > Duration::from_millis(120));
+                        drift.last_raw_event_at = Some(now);
                         if new_burst {
                             drift.edge_peak = Point::default();
                             drift.edge_returning = Point::default();
                         }
-                        drift.touch_active = true;
-                        drift.last_touch_at = Some(now);
-                        if delta.x != Pixels::ZERO || delta.y != Pixels::ZERO {
-                            drift.tracker.push(now, delta);
+                        // Fingers touching back down cancel any ongoing fling immediately.
+                        if drift.flinging || drift.gliding {
+                            drift.stop_motion();
+                        }
+                        let returning = match axis {
+                            Axis::Vertical => drift.edge_returning.y,
+                            Axis::Horizontal => drift.edge_returning.x,
+                        };
+                        if !returning {
+                            drift.touch_active = true;
+                            drift.last_touch_at = Some(now);
+                            if delta.x != Pixels::ZERO || delta.y != Pixels::ZERO {
+                                drift.tracker.push(now, delta);
+                            }
                         }
                         Self::absorb_overscroll(&mut drift, scroll, delta, axis);
                         drift.overscrolling
@@ -543,6 +553,7 @@ impl Glide {
                     TouchPhase::Ended | TouchPhase::Cancelled => {
                         drift.touch_active = false;
                         drift.last_touch_at = None;
+                        drift.last_raw_event_at = None;
                         drift.edge_peak = Point::default();
                         drift.edge_returning = Point::default();
                         let release_v = drift.tracker.velocity(now);
@@ -625,22 +636,14 @@ impl Glide {
                     };
                     let abs_excess = excess.abs();
                     if drift.edge_returning.y {
-                        if abs_excess >= drift.edge_peak.y * EDGE_TAIL_REGRAB_RATIO
-                            && abs_excess > EDGE_TAIL_REGRAB_MIN
-                        {
-                            drift.edge_returning.y = false;
-                            drift.edge_peak.y = abs_excess;
-                            drift.overscroll_raw.y = (drift.overscroll_raw.y + excess)
-                                .clamp(-MAX_OVERSCROLL_Y * 2.5, MAX_OVERSCROLL_Y * 2.5);
-                            drift.sync_overscroll_from_raw();
-                        }
+                        // Ignore remaining outward tail deltas until the user reverses or starts a
+                        // new gesture, so the snap-back never fights incoming tail events.
+                        drift.overscrolling = drift.overscroll_px.y.abs() >= OVERSCROLL_REST;
                     } else if is_decaying_edge_tail(
                         abs_excess,
                         drift.edge_peak.y,
                         drift.overscroll_px.y,
                     ) {
-                        // Treat a falling-off edge stream as a compositor momentum tail so the
-                        // rubber band releases immediately instead of staying pinned.
                         drift.edge_returning.y = true;
                         drift.overscroll_raw.y = 0.0;
                         drift.touch_active = false;
@@ -689,15 +692,7 @@ impl Glide {
                     };
                     let abs_excess = excess.abs();
                     if drift.edge_returning.x {
-                        if abs_excess >= drift.edge_peak.x * EDGE_TAIL_REGRAB_RATIO
-                            && abs_excess > EDGE_TAIL_REGRAB_MIN
-                        {
-                            drift.edge_returning.x = false;
-                            drift.edge_peak.x = abs_excess;
-                            drift.overscroll_raw.x = (drift.overscroll_raw.x + excess)
-                                .clamp(-MAX_OVERSCROLL_X * 2.5, MAX_OVERSCROLL_X * 2.5);
-                            drift.sync_overscroll_from_raw();
-                        }
+                        drift.overscrolling = drift.overscroll_px.x.abs() >= OVERSCROLL_REST;
                     } else if is_decaying_edge_tail(
                         abs_excess,
                         drift.edge_peak.x,
