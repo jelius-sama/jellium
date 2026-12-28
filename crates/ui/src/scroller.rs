@@ -304,6 +304,7 @@ impl RenderOnce for Scroller {
                 .max(fade_bottom),
         );
         let overrides = std::mem::take(base.style());
+        bar.read(cx).set_reduce_motion(cx.reduce_motion());
         bar.read(cx).sync();
         bar.read(cx).revive(window);
         let presentation = bar.read(cx).presentation();
@@ -321,7 +322,7 @@ impl RenderOnce for Scroller {
             })
             .on_scroll(move |event: &ScrollEvent, window, cx| {
                 mark_scrolling(cx);
-                gliding.update(cx, |bar, _| bar.heard(event, window));
+                gliding.update(cx, |bar, cx| bar.heard(event, window, cx));
             })
             .children(children);
 
@@ -363,6 +364,7 @@ impl RenderOnce for Scroller {
             .child(
                 div()
                     .size_full()
+                    .overflow_hidden()
                     .when(fade_top > Pixels::ZERO && effects(), |this| {
                         this.fade_edges(fade_top, Pixels::ZERO)
                     })

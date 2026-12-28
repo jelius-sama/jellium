@@ -105,6 +105,10 @@ impl HomeView {
     pub fn new(session: Session, cx: &mut Context<Self>) -> Self {
         let me = cx.entity_id();
         let scrollbar = cx.new(move |_| Scrollbar::new(ScrollHandle::new()).watching(me));
+        let mut resume_glide = Glide::default();
+        resume_glide.watch(me);
+        let mut recent_glide = Glide::default();
+        recent_glide.watch(me);
         let mut this = Self {
             session,
             load: Load::Loading,
@@ -114,8 +118,8 @@ impl HomeView {
             recent_cards: Vec::new(),
             resume_scroll: ScrollHandle::new(),
             recent_scroll: ScrollHandle::new(),
-            resume_glide: Glide::default(),
-            recent_glide: Glide::default(),
+            resume_glide,
+            recent_glide,
             scroller_bounds: Rc::new(Cell::new(None)),
             resume_row_bounds: Rc::new(Cell::new(None)),
             recent_row_bounds: Rc::new(Cell::new(None)),
@@ -972,15 +976,38 @@ impl HomeView {
     fn row(
         &self,
         id: &'static str,
-        cards: &[gpui::Entity<CardView>],
-        scroll: &ScrollHandle,
-        row_bounds: &Rc<Cell<Option<Bounds<Pixels>>>>,
-        card_bounds: &Rc<RefCell<Vec<Bounds<Pixels>>>>,
+        focus_row: FocusRow,
+        window: &mut Window,
+        cx: &App,
     ) -> impl IntoElement {
+        let (cards, scroll, glide, row_bounds, card_bounds) = match focus_row {
+            FocusRow::Resume => (
+                &self.resume_cards,
+                &self.resume_scroll,
+                &self.resume_glide,
+                &self.resume_row_bounds,
+                &self.resume_card_bounds,
+            ),
+            FocusRow::Recent => (
+                &self.recent_cards,
+                &self.recent_scroll,
+                &self.recent_glide,
+                &self.recent_row_bounds,
+                &self.recent_card_bounds,
+            ),
+        };
         let gap = (ROW_GAP - CARD_FOCUS_INSET * 2.0).max(4.0);
         let row_bounds = row_bounds.clone();
         let card_bounds = card_bounds.clone();
+        let reduce_motion = cx.reduce_motion();
+        glide.set_reduce_motion(reduce_motion);
+        glide.sync(scroll);
+        glide.revive(scroll, window);
+        let overscroll_x = glide.overscroll().x;
+        let scroll_cb = scroll.clone();
+        let glide_cb = glide.clone();
         return div()
+            .overflow_hidden()
             .on_children_prepainted(move |bounds, _window, _cx| {
                 row_bounds.set(bounds.into_iter().next());
             })
@@ -993,6 +1020,32 @@ impl HomeView {
                     .overflow_x_scroll()
                     .restrict_scroll_to_axis()
                     .track_scroll(scroll)
+                    .layer_translate(point(overscroll_x, px(0.0)))
+                    .on_scroll(move |event: &gpui::ScrollEvent, window, cx| {
+                        let reduce_motion = cx.reduce_motion();
+                        let line_height = window.line_height();
+                        match event.delta.precise() {
+                            true => glide_cb.handle_precise(
+                                &scroll_cb,
+                                event,
+                                gpui::Axis::Horizontal,
+                                line_height,
+                                reduce_motion,
+                                window,
+                            ),
+                            false => {
+                                if event.delta.pixel_delta(line_height).x == px(0.0) {
+                                    return;
+                                }
+                                glide_cb.nudge_axis(
+                                    &scroll_cb,
+                                    Some(gpui::Axis::Horizontal),
+                                    reduce_motion,
+                                    window,
+                                );
+                            }
+                        }
+                    })
                     .p(px(ROW_SCROLL_PAD))
                     .pb(px(ROW_SCROLL_PAD + 2.0))
                     .flex()
@@ -1060,7 +1113,13 @@ impl HomeView {
             );
     }
 
-    fn ready(&self, resume: &[Item], recent: &[Item], cx: &mut Context<Self>) -> AnyElement {
+    fn ready(
+        &self,
+        resume: &[Item],
+        recent: &[Item],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = *cx.theme();
         let mut column = div().flex().flex_col().gap(px(SECTION_GAP));
         if let Some(hero) = resume.first() {
@@ -1070,13 +1129,7 @@ impl HomeView {
             column = column.child(self.section(
                 t!("home-continue"),
                 "home-continue",
-                self.row(
-                    "home-resume-row",
-                    &self.resume_cards,
-                    &self.resume_scroll,
-                    &self.resume_row_bounds,
-                    &self.resume_card_bounds,
-                ),
+                self.row("home-resume-row", FocusRow::Resume, window, cx),
                 &theme,
             ));
         }
@@ -1084,13 +1137,7 @@ impl HomeView {
             column = column.child(self.section(
                 t!("home-recent"),
                 "home-recent",
-                self.row(
-                    "home-recent-row",
-                    &self.recent_cards,
-                    &self.recent_scroll,
-                    &self.recent_row_bounds,
-                    &self.recent_card_bounds,
-                ),
+                self.row("home-recent-row", FocusRow::Recent, window, cx),
                 &theme,
             ));
         }
@@ -1125,7 +1172,7 @@ impl Render for HomeView {
         let body = match &self.load {
             Load::Loading => self.skeleton().into_any_element(),
             Load::Failed(err) => self.failed(err, cx).into_any_element(),
-            Load::Ready { resume, recent } => self.ready(resume, recent, cx),
+            Load::Ready { resume, recent } => self.ready(resume, recent, window, cx),
         };
         let scroller_bounds = self.scroller_bounds.clone();
         return div()

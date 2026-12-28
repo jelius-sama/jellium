@@ -674,17 +674,20 @@ impl SettingsView {
             .children(rows);
     }
 
-    fn section_tabs(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        return div()
-            .id("settings-section-tabs")
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .overflow_x_scroll()
-            .restrict_scroll_to_axis()
-            .pb(px(4.0))
-            .children(Section::ALL.into_iter().map(|section| {
+    fn section_tabs(
+        &self,
+        theme: &ui::Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        return div().w_full().overflow_hidden().child(
+            ui::RailScroll::open("settings-tabs-rail", window, cx)
+                .surface(
+                    div().w_full().flex().items_center().gap(px(6.0)).pb(px(4.0)),
+                    "settings-section-tabs",
+                    px(0.0),
+                )
+                .children(Section::ALL.into_iter().map(|section| {
                 let active = self.section == section;
                 return Button::new(SharedString::from(format!("tab-{}", section.id())))
                     .ghost()
@@ -712,7 +715,8 @@ impl SettingsView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_section(section, cx);
                     }));
-            }));
+            })),
+        );
     }
 
     fn nav_list(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2097,7 +2101,7 @@ impl Render for SettingsView {
                             .text_size(theme.text(Text::Display))
                             .font_weight(FontWeight::BOLD),
                     )
-                    .child(self.section_tabs(&theme, cx))
+                    .child(self.section_tabs(&theme, window, cx))
                     .child(
                         div().flex_1().min_w_0().min_h_0().child(
                             Scroller::new("settings-scroll", &self.scrollbar)

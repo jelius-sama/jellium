@@ -845,6 +845,7 @@ impl DetailView {
         &self,
         detail: &ItemDetail,
         theme: &ui::Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let audio_label = detail
@@ -962,20 +963,21 @@ impl DetailView {
                                 .font_weight(FontWeight::SEMIBOLD),
                         )
                         .child(
-                            div()
-                                .id("detail-cast-row")
-                                .overflow_x_scroll()
-                                .restrict_scroll_to_axis()
-                                .flex()
-                                .gap(px(20.0))
-                                .pb(px(6.0))
-                                .children(
-                                    detail
-                                        .people
-                                        .iter()
-                                        .take(24)
-                                        .map(|person| return self.cast_card(person, theme)),
-                                ),
+                            div().overflow_hidden().child(
+                                ui::RailScroll::open("detail-cast-rail", window, cx)
+                                    .surface(
+                                        div().flex().gap(px(20.0)).pb(px(6.0)),
+                                        "detail-cast-row",
+                                        px(0.0),
+                                    )
+                                    .children(
+                                        detail
+                                            .people
+                                            .iter()
+                                            .take(24)
+                                            .map(|person| return self.cast_card(person, theme)),
+                                    ),
+                            ),
                         ),
                 );
             });
@@ -1262,7 +1264,7 @@ impl Render for DetailView {
                 .gap(px(SECTION_GAP))
                 .child(self.hero(detail, &theme, cx))
                 .child(match self.kind {
-                    DetailKind::Movie => self.movie_body(detail, &theme, cx).into_any_element(),
+                    DetailKind::Movie => self.movie_body(detail, &theme, window, cx).into_any_element(),
                     DetailKind::Series => self.series_body(&theme, cx).into_any_element(),
                 })
                 .into_any_element(),

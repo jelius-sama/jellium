@@ -1214,10 +1214,7 @@ impl RenderOnce for Menu {
                     .overflow_y_scroll()
                     .track_scroll(scrollbar.read(cx).scroll())
                     .on_scroll(move |event: &ScrollEvent, window, cx| {
-                        if event.delta.precise() {
-                            return;
-                        }
-                        gliding.update(cx, |bar, _| bar.nudge(window));
+                        gliding.update(cx, |bar, cx| bar.heard(event, window, cx));
                     })
                     .children(rows)
                     .into_any_element()
