@@ -954,13 +954,9 @@ impl Glide {
                     drift.overscroll_px.y *= decay;
                     if drift.overscroll_px.x.abs() < OVERSCROLL_REST {
                         drift.overscroll_px.x = 0.0;
-                        drift.edge_peak.x = 0.0;
-                        drift.edge_returning.x = false;
                     }
                     if drift.overscroll_px.y.abs() < OVERSCROLL_REST {
                         drift.overscroll_px.y = 0.0;
-                        drift.edge_peak.y = 0.0;
-                        drift.edge_returning.y = false;
                     }
                     drift.overscroll_raw.x =
                         invert_rubber_band(drift.overscroll_px.x, MAX_OVERSCROLL_X);
