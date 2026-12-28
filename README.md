@@ -72,6 +72,7 @@ a wrapper.
 
 ## Roadmap (post-v0.2.0)
 
+- Better, universal keyboard-only navigation across all screens and scroll areas (movies, shows, libraries, scrollbars, and dialogs)
 - Material-style scale-up transition for top-level page navigation
 - Additional translations beyond English (`en-US`)
 - Further UI refinements and polish
