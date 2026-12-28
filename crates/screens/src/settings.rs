@@ -30,9 +30,12 @@ use ui::{
 };
 
 use views::chrome::top_bar::{BAR_HEIGHT, NARROW_WIDTH};
+use views::dialog::DialogOverlay;
 use views::dropdown::{self, DropdownView, Row};
 use views::image_quality::{self, ArtQuality};
 use views::nav_keys::{self, NavMode};
+
+use crate::about::{self, AboutCallbacks, AboutLayout};
 
 const PANEL_PAD: f32 = 32.0;
 const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
@@ -69,6 +72,7 @@ fn layout_mode(width: f32) -> LayoutMode {
 type ChoiceOption = (&'static str, fn() -> SharedString);
 
 pub enum SettingsEvent {
+    Dialog(Option<Entity<DialogOverlay>>),
     Dropdown(Entity<DropdownView>),
     AppearanceChanged {
         theme: ThemeChoice,
@@ -1867,65 +1871,46 @@ impl SettingsView {
             .into_any_element();
     }
 
-    fn about_section(&self, theme: &ui::Theme, cx: &mut Context<Self>) -> AnyElement {
-        let version = env!("CARGO_PKG_VERSION");
-        let commit = option_env!("JELLIUM_COMMIT").unwrap_or("dev");
-        let date = option_env!("JELLIUM_BUILD_DATE").unwrap_or("unknown");
-        return div()
-            .flex()
-            .flex_col()
-            .child(Self::info_row(
-                t!("settings-about-build"),
-                t!(
-                    "settings-about-build-desc",
-                    version = version,
-                    commit = commit,
-                    date = date
-                ),
-                theme,
-            ))
-            .child(Self::info_row(
-                t!("settings-about-contributors"),
-                t!("settings-about-contributors-desc"),
-                theme,
-            ))
-            .child(Self::info_row(
-                t!("settings-about-license"),
-                t!("settings-about-license-desc"),
-                theme,
-            ))
-            .child(Self::info_row(
-                t!("settings-telemetry"),
-                t!("settings-telemetry-desc"),
-                theme,
-            ))
-            .child(Self::setting_row(
-                t!("settings-about-open-data"),
-                t!("settings-about-open-data-desc"),
-                Button::new("settings-open-data")
-                    .outline()
-                    .small()
-                    .label(t!("settings-action-open"))
-                    .on_click(cx.listener(|this, _, _, _| {
-                        this.open_data_folder();
-                    })),
-                true,
-                theme,
-            ))
-            .child(Self::setting_row(
-                t!("settings-about-reset"),
-                t!("settings-about-reset-desc"),
-                Button::new("settings-reset-all")
-                    .outline()
-                    .small()
-                    .label(t!("settings-about-reset-action"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.reset_all(cx);
-                    })),
-                true,
-                theme,
-            ))
-            .into_any_element();
+    fn about_section(
+        &self,
+        mode: LayoutMode,
+        theme: &ui::Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let layout = match mode {
+            LayoutMode::Narrow => AboutLayout::Narrow,
+            LayoutMode::Medium => AboutLayout::Medium,
+            LayoutMode::Wide => AboutLayout::Wide,
+        };
+        let settings_entity = cx.entity().downgrade();
+        let settings_for_data = settings_entity.clone();
+        let settings_for_reset = settings_entity.clone();
+        let callbacks = AboutCallbacks {
+            on_dialog: Rc::new(move |overlay, cx| {
+                let _ = settings_entity.update(cx, |_, cx| {
+                    cx.emit(SettingsEvent::Dialog(overlay));
+                });
+            }),
+            on_open_data: Rc::new(move |cx| {
+                let _ = settings_for_data.update(cx, |this, _| {
+                    this.open_data_folder();
+                });
+            }),
+            on_reset_confirmed: Rc::new(move |cx| {
+                let _ = settings_for_reset.update(cx, |this, cx| {
+                    this.reset_all(cx);
+                });
+            }),
+        };
+        return about::render_about_section(
+            self.session.server_version.as_deref(),
+            layout,
+            theme,
+            window,
+            cx,
+            callbacks,
+        );
     }
 }
 
@@ -1960,7 +1945,7 @@ impl Render for SettingsView {
             Section::Library => self.library_section(&theme, cx),
             Section::Network => self.network_section(&theme, cx),
             Section::System => self.system_section(&theme, cx),
-            Section::About => self.about_section(&theme, cx),
+            Section::About => self.about_section(mode, &theme, window, cx),
         };
         let animate = |id: String, content: gpui::Div, cx: &App| -> AnyElement {
             if cx.reduce_motion() {
@@ -2086,10 +2071,13 @@ impl Render for SettingsView {
                     format!("settings-medium-section-{}", self.section_anim_gen),
                     div()
                         .w_full()
-                        .rounded(theme.radius)
-                        .overflow_hidden()
-                        .border_1()
-                        .border_color(theme.border.opacity(0.6))
+                        .when(self.section != Section::About, |el| {
+                            return el
+                                .rounded(theme.radius)
+                                .overflow_hidden()
+                                .border_1()
+                                .border_color(theme.border.opacity(0.6));
+                        })
                         .child(section_body),
                     cx,
                 );
@@ -2134,10 +2122,13 @@ impl Render for SettingsView {
                     )
                     .child(
                         div()
-                            .rounded(theme.radius)
-                            .overflow_hidden()
-                            .border_1()
-                            .border_color(theme.border.opacity(0.6))
+                            .when(self.section != Section::About, |el| {
+                                return el
+                                    .rounded(theme.radius)
+                                    .overflow_hidden()
+                                    .border_1()
+                                    .border_color(theme.border.opacity(0.6));
+                            })
                             .child(section_body),
                     );
                 let animated_section = animate(

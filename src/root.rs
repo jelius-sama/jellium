@@ -1050,6 +1050,10 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         match event {
+            SettingsEvent::Dialog(overlay) => {
+                this.dialog = overlay.clone();
+                cx.notify();
+            }
             SettingsEvent::Dropdown(dropdown) => {
                 this.dropdown = Some(dropdown.clone());
                 cx.subscribe(dropdown, Self::on_dropdown_event).detach();

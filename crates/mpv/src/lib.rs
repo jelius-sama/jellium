@@ -1037,6 +1037,25 @@ mod backend {
 
 pub use backend::MpvPlayer;
 
+/// Returns the linked `libmpv` client API version (for example `"API 2.3"`),
+/// or `"unknown"` when built without the `mpv` feature.
+pub fn client_version() -> String {
+    #[cfg(feature = "mpv")]
+    {
+        let version = unsafe { ffi::mpv_client_api_version() };
+        let major = version >> 16;
+        let minor = version & 0xffff;
+        if version == 0 {
+            return "unknown".to_owned();
+        }
+        return format!("API {major}.{minor}");
+    }
+    #[cfg(not(feature = "mpv"))]
+    {
+        return "unknown".to_owned();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

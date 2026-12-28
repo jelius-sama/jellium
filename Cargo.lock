@@ -5142,6 +5142,7 @@ dependencies = [
  "jellyfin",
  "mpv",
  "router",
+ "serde_json",
  "state",
  "storage",
  "ui",
