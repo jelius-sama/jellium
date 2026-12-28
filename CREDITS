@@ -1,0 +1,31 @@
+	This is at least a partial credits-file of people and coding agents
+	that have contributed to Jellium.  It is sorted by family name,
+	assuming the used locale is default, e.g. by setting LC_ALL=C,
+	and formatted to allow easy grepping and beautification by
+	scripts.  The fields are: name (N), email (E), web-address (W),
+	PGP key ID and fingerprint (P), description (D), avatar URL (A),
+	role (R), and git author match alias (M).  Snail-mail address (S)
+	is intentionally omitted.
+	Thanks,
+
+			Jelius
+----------
+
+N: Qwen 35B
+E: noreply@jelius.dev
+D: Coding contributions and fixes
+
+N: Jelius Basumatary
+E: personal@jelius.dev
+W: https://jelius.dev
+R: Creator and maintainer
+D: Original author, architecture, UI design, and maintenance
+
+N: GLM 5.3 Flash
+E: noreply@jelius.dev
+D: Coding contributions and fixes
+
+N: Gemini Helium
+E: noreply@jelius.dev
+M: Gemini Helium (High)
+D: UI refinements, Account and About redesigns, and bug fixes

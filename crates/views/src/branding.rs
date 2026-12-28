@@ -15,6 +15,8 @@ use usvg::{Options, Tree};
 const MARK_SIDE: u32 = 256;
 /// The width the wordmark is rasterized at, the wider of the two for the longer it is.
 const WORDMARK_SIDE: u32 = 512;
+/// The side length the app logo is rasterized at for the About screen hero card.
+const LOGO_SIDE: u32 = 256;
 
 /// The brand icon, rasterized in its own colors once at startup.
 struct Mark(Arc<RenderImage>);
@@ -25,6 +27,11 @@ impl Global for Mark {}
 struct Wordmark(Arc<RenderImage>);
 
 impl Global for Wordmark {}
+
+/// The full square app logo, rasterized in its own colors once at startup.
+struct Logo(Arc<RenderImage>);
+
+impl Global for Logo {}
 
 /// Rasterizes the brand icon and the wordmark once, so every view can draw them with `img()`.
 /// The `svg()` element would flatten the marks to a single color, since it tints the alpha
@@ -50,6 +57,14 @@ pub fn install(cx: &mut App) {
             }
         };
     cx.set_global(Wordmark(Arc::new(wordmark)));
+    let logo = match rasterize(include_bytes!("../../../assets/branding/logo.svg"), LOGO_SIDE) {
+        Ok(logo) => logo,
+        Err(err) => {
+            eprintln!("[branding] {}", err);
+            return;
+        }
+    };
+    cx.set_global(Logo(Arc::new(logo)));
 }
 
 /// The brand icon, or `None` when it failed to be made and the views draw without it.
@@ -68,6 +83,15 @@ pub fn wordmark(cx: &App) -> Option<Arc<RenderImage>> {
         None => return None,
     };
     return Some(wordmark.clone());
+}
+
+/// The square app logo, or `None` when it failed to be made and the views draw without it.
+pub fn logo(cx: &App) -> Option<Arc<RenderImage>> {
+    let Logo(logo) = match cx.try_global::<Logo>() {
+        Some(logo) => logo,
+        None => return None,
+    };
+    return Some(logo.clone());
 }
 
 /// Renders the brand svg in its own colors at `side` wide, its height following the svg's
@@ -142,5 +166,9 @@ mod tests {
             .filter(|(index, pixel)| index % width >= 140 && pixel[3] > 0)
             .count();
         assert!(inked > 0, "the wordmark's text drew no ink");
+        match rasterize(include_bytes!("../../../assets/branding/logo.svg"), LOGO_SIDE) {
+            Ok(_) => {}
+            Err(err) => panic!("the logo did not rasterize: {err}"),
+        }
     }
 }

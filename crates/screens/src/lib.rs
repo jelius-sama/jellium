@@ -5,6 +5,7 @@
 
 //! Top-level application screens rendered inside the root shell.
 
+pub mod about;
 pub mod account;
 pub mod detail;
 pub mod home;
