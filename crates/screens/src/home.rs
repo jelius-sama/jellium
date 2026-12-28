@@ -16,7 +16,9 @@ use i18n::t;
 use jellyfin::{Item, Session};
 use router::Destination;
 use state::toast::{Kind, Toasts};
-use ui::{ActiveTheme as _, Button, CoverPalette, Label, Scrollbar, Scroller, Skeleton, Text};
+use ui::{
+    ActiveTheme as _, Button, CoverPalette, Glide, Label, Scrollbar, Scroller, Skeleton, Text,
+};
 
 use views::cards::{
     self, Act, CARD_FOCUS_INSET, CardEvent, CardView, POSTER_HEIGHT, POSTER_WIDTH, WIDE_HEIGHT,
@@ -81,6 +83,8 @@ pub struct HomeView {
     recent_cards: Vec<gpui::Entity<CardView>>,
     resume_scroll: ScrollHandle,
     recent_scroll: ScrollHandle,
+    resume_glide: Glide,
+    recent_glide: Glide,
     scroller_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     resume_row_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     recent_row_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -110,6 +114,8 @@ impl HomeView {
             recent_cards: Vec::new(),
             resume_scroll: ScrollHandle::new(),
             recent_scroll: ScrollHandle::new(),
+            resume_glide: Glide::default(),
+            recent_glide: Glide::default(),
             scroller_bounds: Rc::new(Cell::new(None)),
             resume_row_bounds: Rc::new(Cell::new(None)),
             recent_row_bounds: Rc::new(Cell::new(None)),
@@ -252,9 +258,19 @@ impl HomeView {
     /// Scrolls the active row horizontally (using GPUI's negative X scroll offsets) and the page
     /// vertically so the focused card and its full focus ring stay visible.
     fn scroll_focused_into_view(&self, pos: FocusPos, window: &mut Window, cx: &mut Context<Self>) {
-        let (handle, row_bounds_cell, content_w) = match pos.row {
-            FocusRow::Resume => (&self.resume_scroll, &self.resume_row_bounds, WIDE_WIDTH),
-            FocusRow::Recent => (&self.recent_scroll, &self.recent_row_bounds, POSTER_WIDTH),
+        let (handle, glide, row_bounds_cell, content_w) = match pos.row {
+            FocusRow::Resume => (
+                &self.resume_scroll,
+                &self.resume_glide,
+                &self.resume_row_bounds,
+                WIDE_WIDTH,
+            ),
+            FocusRow::Recent => (
+                &self.recent_scroll,
+                &self.recent_glide,
+                &self.recent_row_bounds,
+                POSTER_WIDTH,
+            ),
         };
 
         if let Some(row_vp) = row_bounds_cell.get() {
@@ -274,7 +290,11 @@ impl HomeView {
                 }
                 target_x = target_x.clamp(0.0, max_x);
                 if (target_x - current_x).abs() > 0.5 {
-                    handle.set_offset(point(px(-target_x), px(0.0)));
+                    if cx.reduce_motion() {
+                        glide.jump(handle, point(px(-target_x), px(0.0)));
+                    } else {
+                        glide.aim(handle, point(px(-target_x), px(0.0)), window);
+                    }
                 }
             }
 
@@ -294,10 +314,9 @@ impl HomeView {
                 target_y = target_y.clamp(0.0, max_y);
                 if (target_y - current_y).abs() > 1.0 {
                     if cx.reduce_motion() {
-                        self.scrollbar
-                            .read(cx)
-                            .scroll()
-                            .set_offset(point(px(0.0), px(-target_y)));
+                        self.scrollbar.update(cx, |bar, _| {
+                            bar.place(px(-target_y));
+                        });
                     } else {
                         self.scrollbar.update(cx, |bar, _| {
                             bar.aim(px(-target_y), window);

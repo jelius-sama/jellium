@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -282,6 +282,8 @@ pub struct SearchPaletteView {
     focus_handle: FocusHandle,
     needs_focus: bool,
     scrollbar: Entity<Scrollbar>,
+    scroller_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    row_bounds: Rc<RefCell<Vec<Option<Bounds<Pixels>>>>>,
 }
 
 impl Focusable for SearchPaletteView {
@@ -317,6 +319,8 @@ impl SearchPaletteView {
             focus_handle: cx.focus_handle(),
             needs_focus: true,
             scrollbar,
+            scroller_bounds: Rc::new(Cell::new(None)),
+            row_bounds: Rc::new(RefCell::new(Vec::new())),
         };
         this.rebuild_rows();
         return this;
@@ -389,6 +393,9 @@ impl SearchPaletteView {
             self.results = SearchResults::default();
             self.loading = false;
             self.rebuild_rows();
+            self.scrollbar.update(cx, |bar, _| {
+                bar.place(px(0.0));
+            });
             cx.notify();
             return;
         }
@@ -416,6 +423,9 @@ impl SearchPaletteView {
                 this.loading = false;
                 this.results = results;
                 this.rebuild_rows();
+                this.scrollbar.update(cx, |bar, _| {
+                    bar.place(px(0.0));
+                });
                 cx.notify();
             });
         })
@@ -440,6 +450,61 @@ impl SearchPaletteView {
         }
         self.rows = rows;
         self.selected = 0;
+        self.row_bounds.borrow_mut().clear();
+    }
+
+    fn scroll_selected_into_view(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(vp) = self.scroller_bounds.get() else {
+            return;
+        };
+        let Some(row) = self
+            .row_bounds
+            .borrow()
+            .get(self.selected)
+            .copied()
+            .flatten()
+        else {
+            return;
+        };
+        let current_y = f32::from(self.scrollbar.read(cx).offset()).max(0.0);
+        let max_y = f32::from(self.scrollbar.read(cx).hidden()).max(0.0);
+        let Some(target_y) = reveal_vertical_offset(
+            current_y,
+            max_y,
+            f32::from(vp.origin.y),
+            f32::from(vp.bottom()),
+            f32::from(row.origin.y),
+            f32::from(row.bottom()),
+            8.0,
+        ) else {
+            return;
+        };
+        if cx.reduce_motion() {
+            self.scrollbar.update(cx, |bar, _| {
+                bar.place(px(-target_y));
+            });
+        } else {
+            self.scrollbar.update(cx, |bar, _| {
+                bar.aim(px(-target_y), window);
+            });
+        }
+    }
+
+    fn track_row(
+        idx: usize,
+        cells: &Rc<RefCell<Vec<Option<Bounds<Pixels>>>>>,
+        child: impl IntoElement,
+    ) -> impl IntoElement {
+        let cells = cells.clone();
+        return div()
+            .on_children_prepainted(move |bounds, _window, _cx| {
+                let mut list = cells.borrow_mut();
+                if list.len() <= idx {
+                    list.resize(idx + 1, None);
+                }
+                list[idx] = bounds.into_iter().next();
+            })
+            .child(child);
     }
 
     fn activate_row(&mut self, idx: usize, cx: &mut Context<Self>) {
@@ -507,7 +572,7 @@ impl SearchPaletteView {
         cx.notify();
     }
 
-    fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "escape" => {
                 self.begin_close(false, cx);
@@ -529,6 +594,7 @@ impl SearchPaletteView {
             "down" => {
                 if !self.rows.is_empty() {
                     self.selected = (self.selected + 1) % self.rows.len();
+                    self.scroll_selected_into_view(window, cx);
                     cx.notify();
                 }
                 cx.stop_propagation();
@@ -536,6 +602,7 @@ impl SearchPaletteView {
             "up" => {
                 if !self.rows.is_empty() {
                     self.selected = (self.selected + self.rows.len() - 1) % self.rows.len();
+                    self.scroll_selected_into_view(window, cx);
                     cx.notify();
                 }
                 cx.stop_propagation();
@@ -584,51 +651,55 @@ impl SearchPaletteView {
                 .children(self.history.iter().enumerate().map(|(idx, entry)| {
                     let selected = idx == self.selected;
                     let rm = entry.clone();
-                    return div()
-                        .id(SharedString::from(format!("pal-hist-{idx}")))
-                        .px(px(14.0))
-                        .py(px(9.0))
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .cursor_pointer()
-                        .border_l_2()
-                        .border_color(match selected {
-                            true => theme.primary,
-                            false => Hsla::transparent_black(),
-                        })
-                        .bg(match selected {
-                            true => theme.secondary,
-                            false => Hsla::transparent_black(),
-                        })
-                        .hover(|s| return s.bg(theme.secondary_hover))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.activate_row(idx, cx);
-                        }))
-                        .child(
-                            svg()
-                                .path("icons/clock.svg")
-                                .size(px(15.0))
-                                .flex_none()
-                                .text_color(theme.muted_foreground),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Label::new(entry.clone()).truncate()),
-                        )
-                        .child(
-                            Button::new(SharedString::from(format!("pal-hist-rm-{idx}")))
-                                .ghost()
-                                .small()
-                                .icon("icons/x.svg")
-                                .name(t!("search-remove-history"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.remove_history(&rm, cx);
-                                })),
-                        );
+                    return Self::track_row(
+                        idx,
+                        &self.row_bounds,
+                        div()
+                            .id(SharedString::from(format!("pal-hist-{idx}")))
+                            .px(px(14.0))
+                            .py(px(9.0))
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .cursor_pointer()
+                            .border_l_2()
+                            .border_color(match selected {
+                                true => theme.primary,
+                                false => Hsla::transparent_black(),
+                            })
+                            .bg(match selected {
+                                true => theme.secondary,
+                                false => Hsla::transparent_black(),
+                            })
+                            .hover(|s| return s.bg(theme.secondary_hover))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.activate_row(idx, cx);
+                            }))
+                            .child(
+                                svg()
+                                    .path("icons/clock.svg")
+                                    .size(px(15.0))
+                                    .flex_none()
+                                    .text_color(theme.muted_foreground),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Label::new(entry.clone()).truncate()),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!("pal-hist-rm-{idx}")))
+                                    .ghost()
+                                    .small()
+                                    .icon("icons/x.svg")
+                                    .name(t!("search-remove-history"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.remove_history(&rm, cx);
+                                    })),
+                            ),
+                    );
                 }))
                 .into_any_element();
         }
@@ -675,7 +746,9 @@ impl SearchPaletteView {
                     }
                     let cover = image_quality::cover(&self.session, item, 96, cx);
                     let meta = item_meta(item);
-                    list = list.child(
+                    list = list.child(Self::track_row(
+                        idx,
+                        &self.row_bounds,
                         div()
                             .id(SharedString::from(format!("pal-item-{idx}")))
                             .px(px(14.0))
@@ -730,7 +803,7 @@ impl SearchPaletteView {
                                         .text_color(theme.muted_foreground),
                                 );
                             }),
-                    );
+                    ));
                 }
                 PaletteRow::Person(person) => {
                     if last_kind != Some("people") {
@@ -738,7 +811,9 @@ impl SearchPaletteView {
                         list = list.child(Self::section_heading(t!("search-group-people"), theme));
                     }
                     let img = jellyfin::person_image(&self.session, person, 96);
-                    list = list.child(
+                    list = list.child(Self::track_row(
+                        idx,
+                        &self.row_bounds,
                         div()
                             .id(SharedString::from(format!("pal-person-{idx}")))
                             .px(px(14.0))
@@ -771,12 +846,14 @@ impl SearchPaletteView {
                                     .font_weight(FontWeight::MEDIUM)
                                     .truncate(),
                             ),
-                    );
+                    ));
                 }
                 PaletteRow::OpenGlobal(q) => {
                     list = list
                         .child(Self::section_heading(t!("search-group-actions"), theme))
-                        .child(
+                        .child(Self::track_row(
+                            idx,
+                            &self.row_bounds,
                             div()
                                 .id("pal-open-global")
                                 .px(px(14.0))
@@ -812,7 +889,7 @@ impl SearchPaletteView {
                                     ),
                                 )
                                 .child(Kbd::new("Tab")),
-                        );
+                        ));
                 }
                 PaletteRow::History(_) => {}
             }
@@ -924,6 +1001,12 @@ impl Render for SearchPaletteView {
             .child(
                 div()
                     .max_h(px(PALETTE_MAX_RESULTS_H))
+                    .on_children_prepainted({
+                        let cell = self.scroller_bounds.clone();
+                        move |bounds, _window, _cx| {
+                            cell.set(bounds.into_iter().next());
+                        }
+                    })
                     .child(
                         Scroller::new("search-palette-scroll", &self.scrollbar)
                             .max_h(px(PALETTE_MAX_RESULTS_H))
@@ -1757,6 +1840,28 @@ impl Render for SearchView {
     }
 }
 
+fn reveal_vertical_offset(
+    current_y: f32,
+    max_y: f32,
+    vp_top: f32,
+    vp_bottom: f32,
+    row_top: f32,
+    row_bottom: f32,
+    pad: f32,
+) -> Option<f32> {
+    let mut target_y = current_y;
+    if row_bottom + pad > vp_bottom {
+        target_y = current_y + (row_bottom + pad - vp_bottom);
+    } else if row_top - pad < vp_top {
+        target_y = current_y - (vp_top - (row_top - pad));
+    }
+    target_y = target_y.clamp(0.0, max_y);
+    if (target_y - current_y).abs() <= 0.5 {
+        return None;
+    }
+    return Some(target_y);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1783,5 +1888,25 @@ mod tests {
         let global = SearchContext::from_destination(&Destination::Home);
         assert_eq!(global.history_key(), "all");
         assert!(global.to_jellyfin_scope().include_people);
+    }
+
+    #[test]
+    fn reveal_vertical_offset_scrolls_only_when_row_is_clipped() {
+        assert_eq!(
+            reveal_vertical_offset(0.0, 400.0, 100.0, 300.0, 120.0, 160.0, 8.0),
+            None
+        );
+        assert_eq!(
+            reveal_vertical_offset(0.0, 400.0, 100.0, 300.0, 280.0, 330.0, 8.0),
+            Some(38.0)
+        );
+        assert_eq!(
+            reveal_vertical_offset(100.0, 400.0, 100.0, 300.0, 80.0, 120.0, 8.0),
+            Some(72.0)
+        );
+        assert_eq!(
+            reveal_vertical_offset(380.0, 400.0, 100.0, 300.0, 320.0, 390.0, 8.0),
+            Some(400.0)
+        );
     }
 }
