@@ -83,8 +83,20 @@ const MAX_OVERSCROLL_X: f32 = 56.0;
 const OVERSCROLL_RETURN_RATE: f32 = 20.0;
 const OVERSCROLL_REST: f32 = 0.4;
 const TOUCH_IDLE_TIMEOUT: Duration = Duration::from_millis(65);
+const EDGE_TAIL_RATIO: f32 = 0.55;
+const EDGE_TAIL_MIN_VISUAL: f32 = 10.0;
+const EDGE_TAIL_REGRAB_RATIO: f32 = 0.9;
+const EDGE_TAIL_REGRAB_MIN: f32 = 6.0;
 const EDGE_FLING_OVERSCROLL: f32 = 0.025;
 const EDGE_WHEEL_OVERSCROLL: f32 = 0.25;
+
+/// Pure helper that decides whether an outward overscroll delta is part of a decaying
+/// compositor momentum tail rather than a steady or accelerating manual pull.
+fn is_decaying_edge_tail(abs_delta: f32, edge_peak: f32, visual_overscroll: f32) -> bool {
+    visual_overscroll.abs() >= EDGE_TAIL_MIN_VISUAL
+        && edge_peak > EDGE_TAIL_REGRAB_MIN
+        && abs_delta < edge_peak * EDGE_TAIL_RATIO
+}
 
 /// Classic asymptotic rubber-band curve: slope 1.0 near zero, saturating smoothly at `±max_pull`.
 pub fn rubber_band(raw: f32, max_pull: f32) -> f32 {
@@ -207,6 +219,8 @@ struct Drift {
     overscroll_raw: Point<f32>,
     overscroll_px: Point<f32>,
     overscrolling: bool,
+    edge_peak: Point<f32>,
+    edge_returning: Point<bool>,
     touch_active: bool,
     last_touch_at: Option<Instant>,
     tracker: VelocityTracker,
@@ -276,6 +290,8 @@ impl Drift {
     fn clear_overscroll(&mut self) {
         self.overscroll_raw = Point::default();
         self.overscroll_px = Point::default();
+        self.edge_peak = Point::default();
+        self.edge_returning = Point::default();
         self.overscrolling = false;
     }
 }
@@ -497,6 +513,8 @@ impl Glide {
                         drift.stop_motion();
                         drift.touch_active = true;
                         drift.last_touch_at = Some(now);
+                        drift.edge_peak = Point::default();
+                        drift.edge_returning = Point::default();
                         drift.tracker.clear();
                         drift.tracker.push(now, delta);
                         Self::absorb_overscroll(&mut drift, scroll, delta, axis);
@@ -506,6 +524,13 @@ impl Glide {
                         // Fingers touching back down cancel any ongoing fling immediately.
                         if drift.flinging || drift.gliding {
                             drift.stop_motion();
+                        }
+                        let new_burst = drift
+                            .last_touch_at
+                            .is_none_or(|t| now.duration_since(t) > Duration::from_millis(120));
+                        if new_burst {
+                            drift.edge_peak = Point::default();
+                            drift.edge_returning = Point::default();
                         }
                         drift.touch_active = true;
                         drift.last_touch_at = Some(now);
@@ -518,6 +543,8 @@ impl Glide {
                     TouchPhase::Ended | TouchPhase::Cancelled => {
                         drift.touch_active = false;
                         drift.last_touch_at = None;
+                        drift.edge_peak = Point::default();
+                        drift.edge_returning = Point::default();
                         let release_v = drift.tracker.velocity(now);
                         drift.tracker.clear();
                         let clamped = held(scroll.offset(), scroll);
@@ -571,6 +598,8 @@ impl Glide {
                 let dy = delta.y.as_f32();
                 // Unwind existing rubber-band pull first if the user drags back toward bounds.
                 if drift.overscroll_raw.y > 0.0 && dy < 0.0 {
+                    drift.edge_peak.y = 0.0;
+                    drift.edge_returning.y = false;
                     let next = (drift.overscroll_raw.y + dy).max(0.0);
                     let consumed = next - drift.overscroll_raw.y;
                     drift.overscroll_raw.y = next;
@@ -578,27 +607,63 @@ impl Glide {
                     let y = px(leftover).clamp(-reach, Pixels::ZERO);
                     scroll.set_offset(point(raw.x, y));
                 } else if drift.overscroll_raw.y < 0.0 && dy > 0.0 {
+                    drift.edge_peak.y = 0.0;
+                    drift.edge_returning.y = false;
                     let next = (drift.overscroll_raw.y + dy).min(0.0);
                     let consumed = next - drift.overscroll_raw.y;
                     drift.overscroll_raw.y = next;
                     let leftover = dy - consumed;
                     let y = (-reach + px(leftover)).clamp(-reach, Pixels::ZERO);
                     scroll.set_offset(point(raw.x, y));
-                } else if raw.y > Pixels::ZERO {
-                    drift.overscroll_raw.y = (drift.overscroll_raw.y + raw.y.as_f32())
-                        .clamp(-MAX_OVERSCROLL_Y * 2.5, MAX_OVERSCROLL_Y * 2.5);
-                    scroll.set_offset(point(raw.x, Pixels::ZERO));
-                } else if raw.y < -reach {
-                    drift.overscroll_raw.y = (drift.overscroll_raw.y + (raw.y + reach).as_f32())
-                        .clamp(-MAX_OVERSCROLL_Y * 2.5, MAX_OVERSCROLL_Y * 2.5);
-                    scroll.set_offset(point(raw.x, -reach));
+                } else if raw.y > Pixels::ZERO || raw.y < -reach {
+                    let excess = if raw.y > Pixels::ZERO {
+                        scroll.set_offset(point(raw.x, Pixels::ZERO));
+                        raw.y.as_f32()
+                    } else {
+                        scroll.set_offset(point(raw.x, -reach));
+                        (raw.y + reach).as_f32()
+                    };
+                    let abs_excess = excess.abs();
+                    if drift.edge_returning.y {
+                        if abs_excess >= drift.edge_peak.y * EDGE_TAIL_REGRAB_RATIO
+                            && abs_excess > EDGE_TAIL_REGRAB_MIN
+                        {
+                            drift.edge_returning.y = false;
+                            drift.edge_peak.y = abs_excess;
+                            drift.overscroll_raw.y = (drift.overscroll_raw.y + excess)
+                                .clamp(-MAX_OVERSCROLL_Y * 2.5, MAX_OVERSCROLL_Y * 2.5);
+                            drift.sync_overscroll_from_raw();
+                        }
+                    } else if is_decaying_edge_tail(
+                        abs_excess,
+                        drift.edge_peak.y,
+                        drift.overscroll_px.y,
+                    ) {
+                        // Treat a falling-off edge stream as a compositor momentum tail so the
+                        // rubber band releases immediately instead of staying pinned.
+                        drift.edge_returning.y = true;
+                        drift.overscroll_raw.y = 0.0;
+                        drift.touch_active = false;
+                        drift.last_touch_at = None;
+                        drift.overscrolling = drift.overscroll_px.y.abs() >= OVERSCROLL_REST;
+                    } else {
+                        drift.edge_peak.y = drift.edge_peak.y.max(abs_excess);
+                        drift.overscroll_raw.y = (drift.overscroll_raw.y + excess)
+                            .clamp(-MAX_OVERSCROLL_Y * 2.5, MAX_OVERSCROLL_Y * 2.5);
+                        drift.sync_overscroll_from_raw();
+                    }
+                } else {
+                    drift.edge_peak.y = 0.0;
+                    drift.edge_returning.y = false;
+                    drift.sync_overscroll_from_raw();
                 }
-                drift.sync_overscroll_from_raw();
             }
             Axis::Horizontal => {
                 let reach = max.x.max(Pixels::ZERO);
                 let dx = delta.x.as_f32();
                 if drift.overscroll_raw.x > 0.0 && dx < 0.0 {
+                    drift.edge_peak.x = 0.0;
+                    drift.edge_returning.x = false;
                     let next = (drift.overscroll_raw.x + dx).max(0.0);
                     let consumed = next - drift.overscroll_raw.x;
                     drift.overscroll_raw.x = next;
@@ -606,22 +671,54 @@ impl Glide {
                     let x = px(leftover).clamp(-reach, Pixels::ZERO);
                     scroll.set_offset(point(x, raw.y));
                 } else if drift.overscroll_raw.x < 0.0 && dx > 0.0 {
+                    drift.edge_peak.x = 0.0;
+                    drift.edge_returning.x = false;
                     let next = (drift.overscroll_raw.x + dx).min(0.0);
                     let consumed = next - drift.overscroll_raw.x;
                     drift.overscroll_raw.x = next;
                     let leftover = dx - consumed;
                     let x = (-reach + px(leftover)).clamp(-reach, Pixels::ZERO);
                     scroll.set_offset(point(x, raw.y));
-                } else if raw.x > Pixels::ZERO {
-                    drift.overscroll_raw.x = (drift.overscroll_raw.x + raw.x.as_f32())
-                        .clamp(-MAX_OVERSCROLL_X * 2.5, MAX_OVERSCROLL_X * 2.5);
-                    scroll.set_offset(point(Pixels::ZERO, raw.y));
-                } else if raw.x < -reach {
-                    drift.overscroll_raw.x = (drift.overscroll_raw.x + (raw.x + reach).as_f32())
-                        .clamp(-MAX_OVERSCROLL_X * 2.5, MAX_OVERSCROLL_X * 2.5);
-                    scroll.set_offset(point(-reach, raw.y));
+                } else if raw.x > Pixels::ZERO || raw.x < -reach {
+                    let excess = if raw.x > Pixels::ZERO {
+                        scroll.set_offset(point(Pixels::ZERO, raw.y));
+                        raw.x.as_f32()
+                    } else {
+                        scroll.set_offset(point(-reach, raw.y));
+                        (raw.x + reach).as_f32()
+                    };
+                    let abs_excess = excess.abs();
+                    if drift.edge_returning.x {
+                        if abs_excess >= drift.edge_peak.x * EDGE_TAIL_REGRAB_RATIO
+                            && abs_excess > EDGE_TAIL_REGRAB_MIN
+                        {
+                            drift.edge_returning.x = false;
+                            drift.edge_peak.x = abs_excess;
+                            drift.overscroll_raw.x = (drift.overscroll_raw.x + excess)
+                                .clamp(-MAX_OVERSCROLL_X * 2.5, MAX_OVERSCROLL_X * 2.5);
+                            drift.sync_overscroll_from_raw();
+                        }
+                    } else if is_decaying_edge_tail(
+                        abs_excess,
+                        drift.edge_peak.x,
+                        drift.overscroll_px.x,
+                    ) {
+                        drift.edge_returning.x = true;
+                        drift.overscroll_raw.x = 0.0;
+                        drift.touch_active = false;
+                        drift.last_touch_at = None;
+                        drift.overscrolling = drift.overscroll_px.x.abs() >= OVERSCROLL_REST;
+                    } else {
+                        drift.edge_peak.x = drift.edge_peak.x.max(abs_excess);
+                        drift.overscroll_raw.x = (drift.overscroll_raw.x + excess)
+                            .clamp(-MAX_OVERSCROLL_X * 2.5, MAX_OVERSCROLL_X * 2.5);
+                        drift.sync_overscroll_from_raw();
+                    }
+                } else {
+                    drift.edge_peak.x = 0.0;
+                    drift.edge_returning.x = false;
+                    drift.sync_overscroll_from_raw();
                 }
-                drift.sync_overscroll_from_raw();
             }
         }
         drift.shown = held(scroll.offset(), scroll);
@@ -862,9 +959,13 @@ impl Glide {
                     drift.overscroll_px.y *= decay;
                     if drift.overscroll_px.x.abs() < OVERSCROLL_REST {
                         drift.overscroll_px.x = 0.0;
+                        drift.edge_peak.x = 0.0;
+                        drift.edge_returning.x = false;
                     }
                     if drift.overscroll_px.y.abs() < OVERSCROLL_REST {
                         drift.overscroll_px.y = 0.0;
+                        drift.edge_peak.y = 0.0;
+                        drift.edge_returning.y = false;
                     }
                     drift.overscroll_raw.x =
                         invert_rubber_band(drift.overscroll_px.x, MAX_OVERSCROLL_X);
@@ -1028,6 +1129,14 @@ mod tests {
         }
         assert!((d_single - d_sum).abs() < 1e-2);
         assert!((v_single - v).abs() < 1e-2);
+    }
+
+    #[test]
+    fn decaying_edge_tail_triggers_return() {
+        assert!(!is_decaying_edge_tail(18.0, 20.0, 24.0));
+        assert!(!is_decaying_edge_tail(5.0, 20.0, 4.0));
+        assert!(!is_decaying_edge_tail(2.0, 4.0, 24.0));
+        assert!(is_decaying_edge_tail(8.0, 24.0, 28.0));
     }
 
     #[test]
