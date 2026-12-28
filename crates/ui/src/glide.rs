@@ -80,10 +80,11 @@ const FLING_BOOST_X: f32 = 1.35;
 // Classic rubber-band overscroll constants.
 const MAX_OVERSCROLL_Y: f32 = 64.0;
 const MAX_OVERSCROLL_X: f32 = 56.0;
-const OVERSCROLL_RETURN_RATE: f32 = 22.0;
+const OVERSCROLL_RETURN_RATE: f32 = 20.0;
 const OVERSCROLL_REST: f32 = 0.4;
-const EDGE_FLING_OVERSCROLL: f32 = 0.035;
-const EDGE_WHEEL_OVERSCROLL: f32 = 0.35;
+const TOUCH_IDLE_TIMEOUT: Duration = Duration::from_millis(65);
+const EDGE_FLING_OVERSCROLL: f32 = 0.025;
+const EDGE_WHEEL_OVERSCROLL: f32 = 0.25;
 
 /// Classic asymptotic rubber-band curve: slope 1.0 near zero, saturating smoothly at `±max_pull`.
 pub fn rubber_band(raw: f32, max_pull: f32) -> f32 {
@@ -92,6 +93,15 @@ pub fn rubber_band(raw: f32, max_pull: f32) -> f32 {
     }
     let abs = raw.abs();
     raw.signum() * (max_pull * abs) / (max_pull + abs)
+}
+
+/// Inverse of [`rubber_band`] so catching an overscroll return mid-flight resumes seamlessly.
+pub fn invert_rubber_band(visual: f32, max_pull: f32) -> f32 {
+    if visual == 0.0 || max_pull <= 0.0 {
+        return 0.0;
+    }
+    let abs = visual.abs().min(max_pull * 0.98);
+    visual.signum() * (max_pull * abs) / (max_pull - abs)
 }
 
 /// Computes the total pixel step for a discrete mouse-wheel notch given the platform's base
@@ -195,8 +205,10 @@ struct Drift {
     flinging: bool,
     fling_velocity: Point<f32>,
     overscroll_raw: Point<f32>,
+    overscroll_px: Point<f32>,
     overscrolling: bool,
     touch_active: bool,
+    last_touch_at: Option<Instant>,
     tracker: VelocityTracker,
     last_wheel_at: Option<Instant>,
     wheel_dir: Point<i8>,
@@ -219,10 +231,32 @@ impl Drift {
         if self.reduce_motion {
             return Point::default();
         }
-        point(
-            px(rubber_band(self.overscroll_raw.x, MAX_OVERSCROLL_X)),
-            px(rubber_band(self.overscroll_raw.y, MAX_OVERSCROLL_Y)),
-        )
+        point(px(self.overscroll_px.x), px(self.overscroll_px.y))
+    }
+
+    fn sync_overscroll_from_raw(&mut self) {
+        self.overscroll_px = point(
+            rubber_band(self.overscroll_raw.x, MAX_OVERSCROLL_X),
+            rubber_band(self.overscroll_raw.y, MAX_OVERSCROLL_Y),
+        );
+        self.overscrolling =
+            self.overscroll_px.x.abs() >= OVERSCROLL_REST
+                || self.overscroll_px.y.abs() >= OVERSCROLL_REST;
+    }
+
+    fn add_edge_bounce(&mut self, dx: f32, dy: f32) {
+        if dx.abs() > 0.1 {
+            self.overscroll_px.x =
+                (self.overscroll_px.x + dx).clamp(-MAX_OVERSCROLL_X * 0.85, MAX_OVERSCROLL_X * 0.85);
+            self.overscroll_raw.x = invert_rubber_band(self.overscroll_px.x, MAX_OVERSCROLL_X);
+            self.overscrolling = true;
+        }
+        if dy.abs() > 0.1 {
+            self.overscroll_px.y =
+                (self.overscroll_px.y + dy).clamp(-MAX_OVERSCROLL_Y * 0.85, MAX_OVERSCROLL_Y * 0.85);
+            self.overscroll_raw.y = invert_rubber_band(self.overscroll_px.y, MAX_OVERSCROLL_Y);
+            self.overscrolling = true;
+        }
     }
 
     fn is_animating(&self) -> bool {
@@ -241,6 +275,7 @@ impl Drift {
 
     fn clear_overscroll(&mut self) {
         self.overscroll_raw = Point::default();
+        self.overscroll_px = Point::default();
         self.overscrolling = false;
     }
 }
@@ -395,18 +430,17 @@ impl Glide {
             } else {
                 let overflow_x = (wanted.x - clamped.x).as_f32();
                 let overflow_y = (wanted.y - clamped.y).as_f32();
-                if axis != Some(Axis::Vertical) && overflow_x.abs() > 0.5 {
-                    drift.overscroll_raw.x = (drift.overscroll_raw.x
-                        + overflow_x * EDGE_WHEEL_OVERSCROLL)
-                        .clamp(-MAX_OVERSCROLL_X * 3.0, MAX_OVERSCROLL_X * 3.0);
-                    drift.overscrolling = true;
-                }
-                if axis != Some(Axis::Horizontal) && overflow_y.abs() > 0.5 {
-                    drift.overscroll_raw.y = (drift.overscroll_raw.y
-                        + overflow_y * EDGE_WHEEL_OVERSCROLL)
-                        .clamp(-MAX_OVERSCROLL_Y * 3.0, MAX_OVERSCROLL_Y * 3.0);
-                    drift.overscrolling = true;
-                }
+                let bounce_x = if axis != Some(Axis::Vertical) && overflow_x.abs() > 0.5 {
+                    overflow_x * EDGE_WHEEL_OVERSCROLL
+                } else {
+                    0.0
+                };
+                let bounce_y = if axis != Some(Axis::Horizontal) && overflow_y.abs() > 0.5 {
+                    overflow_y * EDGE_WHEEL_OVERSCROLL
+                } else {
+                    0.0
+                };
+                drift.add_edge_bounce(bounce_x, bounce_y);
                 drift.target = clamped;
                 drift.gliding = (clamped - drift.shown).x.abs() >= REST
                     || (clamped - drift.shown).y.abs() >= REST;
@@ -462,6 +496,7 @@ impl Glide {
                     TouchPhase::Started => {
                         drift.stop_motion();
                         drift.touch_active = true;
+                        drift.last_touch_at = Some(now);
                         drift.tracker.clear();
                         drift.tracker.push(now, delta);
                         Self::absorb_overscroll(&mut drift, scroll, delta, axis);
@@ -473,6 +508,7 @@ impl Glide {
                             drift.stop_motion();
                         }
                         drift.touch_active = true;
+                        drift.last_touch_at = Some(now);
                         if delta.x != Pixels::ZERO || delta.y != Pixels::ZERO {
                             drift.tracker.push(now, delta);
                         }
@@ -481,6 +517,7 @@ impl Glide {
                     }
                     TouchPhase::Ended | TouchPhase::Cancelled => {
                         drift.touch_active = false;
+                        drift.last_touch_at = None;
                         let release_v = drift.tracker.velocity(now);
                         drift.tracker.clear();
                         let clamped = held(scroll.offset(), scroll);
@@ -489,10 +526,12 @@ impl Glide {
                         drift.placed = Some(clamped);
                         scroll.set_offset(clamped);
 
-                        let has_overscroll = drift.overscroll_raw.x.abs() >= OVERSCROLL_REST
-                            || drift.overscroll_raw.y.abs() >= OVERSCROLL_REST;
+                        let has_overscroll = drift.overscroll_px.x.abs() >= OVERSCROLL_REST
+                            || drift.overscroll_px.y.abs() >= OVERSCROLL_REST;
                         if has_overscroll {
+                            drift.overscroll_raw = Point::default();
                             drift.overscrolling = true;
+                            drift.beat = Some(now);
                         } else {
                             let (vx, vy) = match axis {
                                 Axis::Horizontal => (release_v.x * FLING_BOOST_X, 0.0),
@@ -547,14 +586,14 @@ impl Glide {
                     scroll.set_offset(point(raw.x, y));
                 } else if raw.y > Pixels::ZERO {
                     drift.overscroll_raw.y = (drift.overscroll_raw.y + raw.y.as_f32())
-                        .clamp(-MAX_OVERSCROLL_Y * 4.0, MAX_OVERSCROLL_Y * 4.0);
+                        .clamp(-MAX_OVERSCROLL_Y * 2.5, MAX_OVERSCROLL_Y * 2.5);
                     scroll.set_offset(point(raw.x, Pixels::ZERO));
                 } else if raw.y < -reach {
                     drift.overscroll_raw.y = (drift.overscroll_raw.y + (raw.y + reach).as_f32())
-                        .clamp(-MAX_OVERSCROLL_Y * 4.0, MAX_OVERSCROLL_Y * 4.0);
+                        .clamp(-MAX_OVERSCROLL_Y * 2.5, MAX_OVERSCROLL_Y * 2.5);
                     scroll.set_offset(point(raw.x, -reach));
                 }
-                drift.overscrolling = drift.overscroll_raw.y.abs() >= OVERSCROLL_REST;
+                drift.sync_overscroll_from_raw();
             }
             Axis::Horizontal => {
                 let reach = max.x.max(Pixels::ZERO);
@@ -575,14 +614,14 @@ impl Glide {
                     scroll.set_offset(point(x, raw.y));
                 } else if raw.x > Pixels::ZERO {
                     drift.overscroll_raw.x = (drift.overscroll_raw.x + raw.x.as_f32())
-                        .clamp(-MAX_OVERSCROLL_X * 4.0, MAX_OVERSCROLL_X * 4.0);
+                        .clamp(-MAX_OVERSCROLL_X * 2.5, MAX_OVERSCROLL_X * 2.5);
                     scroll.set_offset(point(Pixels::ZERO, raw.y));
                 } else if raw.x < -reach {
                     drift.overscroll_raw.x = (drift.overscroll_raw.x + (raw.x + reach).as_f32())
-                        .clamp(-MAX_OVERSCROLL_X * 4.0, MAX_OVERSCROLL_X * 4.0);
+                        .clamp(-MAX_OVERSCROLL_X * 2.5, MAX_OVERSCROLL_X * 2.5);
                     scroll.set_offset(point(-reach, raw.y));
                 }
-                drift.overscrolling = drift.overscroll_raw.x.abs() >= OVERSCROLL_REST;
+                drift.sync_overscroll_from_raw();
             }
         }
         drift.shown = held(scroll.offset(), scroll);
@@ -783,18 +822,17 @@ impl Glide {
                         if hit_x { 0.0 } else { next_vx },
                         if hit_y { 0.0 } else { next_vy },
                     );
-                    if hit_x {
-                        drift.overscroll_raw.x = (drift.overscroll_raw.x
-                            + next_vx * EDGE_FLING_OVERSCROLL)
-                            .clamp(-MAX_OVERSCROLL_X * 3.0, MAX_OVERSCROLL_X * 3.0);
-                        drift.overscrolling = true;
-                    }
-                    if hit_y {
-                        drift.overscroll_raw.y = (drift.overscroll_raw.y
-                            + next_vy * EDGE_FLING_OVERSCROLL)
-                            .clamp(-MAX_OVERSCROLL_Y * 3.0, MAX_OVERSCROLL_Y * 3.0);
-                        drift.overscrolling = true;
-                    }
+                    let bounce_x = if hit_x {
+                        next_vx * EDGE_FLING_OVERSCROLL
+                    } else {
+                        0.0
+                    };
+                    let bounce_y = if hit_y {
+                        next_vy * EDGE_FLING_OVERSCROLL
+                    } else {
+                        0.0
+                    };
+                    drift.add_edge_bounce(bounce_x, bounce_y);
                     if drift.fling_velocity.x.abs() < 12.0 && drift.fling_velocity.y.abs() < 12.0 {
                         drift.flinging = false;
                         drift.fling_velocity = Point::default();
@@ -804,19 +842,36 @@ impl Glide {
                     next_offset = Some(clamped);
                 }
 
-                // Smoothly snap rubber-band overscroll back to rest once fingers are off the pad.
+                // Clear touch_active if AxisStop/Ended never arrived for this container so
+                // rubber-band overscroll never hangs waiting on a missed end event.
+                if drift.touch_active
+                    && drift
+                        .last_touch_at
+                        .is_none_or(|t| now.duration_since(t) >= TOUCH_IDLE_TIMEOUT)
+                {
+                    drift.touch_active = false;
+                    drift.last_touch_at = None;
+                    drift.overscroll_raw = Point::default();
+                }
+
+                // Smoothly snap visual rubber-band displacement directly back to rest so hard
+                // pulls and gentle pulls recover in the exact same crisp duration.
                 if drift.overscrolling && !drift.touch_active {
                     let decay = (-OVERSCROLL_RETURN_RATE * dt).exp();
-                    drift.overscroll_raw.x *= decay;
-                    drift.overscroll_raw.y *= decay;
-                    if drift.overscroll_raw.x.abs() < OVERSCROLL_REST {
-                        drift.overscroll_raw.x = 0.0;
+                    drift.overscroll_px.x *= decay;
+                    drift.overscroll_px.y *= decay;
+                    if drift.overscroll_px.x.abs() < OVERSCROLL_REST {
+                        drift.overscroll_px.x = 0.0;
                     }
-                    if drift.overscroll_raw.y.abs() < OVERSCROLL_REST {
-                        drift.overscroll_raw.y = 0.0;
+                    if drift.overscroll_px.y.abs() < OVERSCROLL_REST {
+                        drift.overscroll_px.y = 0.0;
                     }
-                    drift.overscrolling = drift.overscroll_raw.x != 0.0
-                        || drift.overscroll_raw.y != 0.0;
+                    drift.overscroll_raw.x =
+                        invert_rubber_band(drift.overscroll_px.x, MAX_OVERSCROLL_X);
+                    drift.overscroll_raw.y =
+                        invert_rubber_band(drift.overscroll_px.y, MAX_OVERSCROLL_Y);
+                    drift.overscrolling =
+                        drift.overscroll_px.x != 0.0 || drift.overscroll_px.y != 0.0;
                 }
 
                 if !drift.is_animating() {
@@ -942,6 +997,10 @@ mod tests {
         assert!(small > 0.0 && small < 10.0);
         assert!(large > small && large < 64.0);
         assert!((rubber_band(-80.0, 64.0) + rubber_band(80.0, 64.0)).abs() < 1e-4);
+        let round_tripped = invert_rubber_band(rubber_band(42.0, 64.0), 64.0);
+        assert!((round_tripped - 42.0).abs() < 1e-3);
+        let neg_round_tripped = invert_rubber_band(rubber_band(-42.0, 64.0), 64.0);
+        assert!((neg_round_tripped + 42.0).abs() < 1e-3);
     }
 
     #[test]
