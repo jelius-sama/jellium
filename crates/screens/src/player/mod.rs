@@ -164,7 +164,18 @@ impl QualityOverride {
 #[derive(Clone, Debug)]
 struct SeekOsd {
     label: String,
+    forward: bool,
     expires: Instant,
+}
+
+fn format_seek_osd(delta: f64) -> (String, bool) {
+    let forward = delta >= 0.0;
+    let sign = match forward {
+        true => "+",
+        false => "−",
+    };
+    let secs = delta.abs().round() as u32;
+    return (format!("{sign}{secs} s"), forward);
 }
 
 #[derive(Clone, Debug)]
@@ -240,6 +251,7 @@ pub struct PlayerView {
     last_popover: Popover,
     last_undo: Option<UndoSkip>,
     last_seek_label: String,
+    last_seek_forward: bool,
     seek_osd: Option<SeekOsd>,
     volume_osd: Option<VolumeOsd>,
     /// Hover preview state on the seek bar.
@@ -345,6 +357,7 @@ impl PlayerView {
             last_popover: Popover::None,
             last_undo: None,
             last_seek_label: String::new(),
+            last_seek_forward: true,
             seek_osd: None,
             volume_osd: None,
             hover_fraction: None,
@@ -1197,10 +1210,10 @@ impl PlayerView {
             self.position = self.position.min(self.duration);
         }
         if show_osd {
-            let sign = if delta >= 0.0 { "+" } else { "−" };
-            let secs = delta.abs().round() as u32;
+            let (label, forward) = format_seek_osd(delta);
             self.seek_osd = Some(SeekOsd {
-                label: format!("{sign}{secs} s"),
+                label,
+                forward,
                 expires: Instant::now() + OSD_LIFETIME,
             });
         }
@@ -3293,6 +3306,7 @@ impl Render for PlayerView {
 
         if let Some(osd) = &self.seek_osd {
             self.last_seek_label = osd.label.clone();
+            self.last_seek_forward = osd.forward;
         }
         let seek_osd_p = self
             .seek_osd_anim
@@ -3310,6 +3324,7 @@ impl Render for PlayerView {
         let last_popover = self.last_popover;
         let last_undo = self.last_undo.clone();
         let last_seek_label = self.last_seek_label.clone();
+        let last_seek_forward = self.last_seek_forward;
 
         return div()
             .id("player-root")
@@ -3586,7 +3601,8 @@ impl Render for PlayerView {
                 return this.child(
                     div()
                         .absolute()
-                        .right(px(84.0))
+                        .when(last_seek_forward, |this| return this.right(px(84.0)))
+                        .when(!last_seek_forward, |this| return this.left(px(84.0)))
                         .when(seek_osd_p < 0.995, |this| return this.opacity(seek_osd_p))
                         .top_0()
                         .bottom_0()
@@ -3830,5 +3846,13 @@ mod tests {
         assert!(!should_show_overview("line 1\nline 2\nline 3\nline 4"));
         let long = "a".repeat(MAX_OVERVIEW_CHARS + 1);
         assert!(!should_show_overview(&long));
+    }
+
+    #[test]
+    fn seek_osd_uses_configured_delta_and_matching_side() {
+        assert_eq!(format_seek_osd(-5.0), ("−5 s".to_owned(), false));
+        assert_eq!(format_seek_osd(5.0), ("+5 s".to_owned(), true));
+        assert_eq!(format_seek_osd(-30.0), ("−30 s".to_owned(), false));
+        assert_eq!(format_seek_osd(15.0), ("+15 s".to_owned(), true));
     }
 }
