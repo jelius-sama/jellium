@@ -454,6 +454,10 @@ impl Scrollbar {
         }
     }
 
+    pub fn set_reduce_motion(&self, reduce_motion: bool) {
+        self.glide.set_reduce_motion(reduce_motion);
+    }
+
     pub fn sync(&self) {
         match &self.list {
             Some(list) => self.glide.sync(list),
@@ -498,10 +502,12 @@ impl Scrollbar {
     }
 
     /// Takes a wheel or touchpad scroll the region has already moved by: a wheel's step glides
-    /// and a touchpad's lands as it is. When it would land inside the snap band, the region glides
-    /// on to the band's end in the scroll's direction instead. A touchpad scroll during that glide
-    /// is carried along by it rather than stopping it.
-    pub fn heard(&mut self, event: &ScrollEvent, window: &mut Window) {
+    /// with streak-scaled momentum, and a touchpad's lands as it is. When `reduce_motion` is
+    /// enabled, scrolling jumps directly without gliding. When it would land inside the snap
+    /// band, the region glides on to the band's end in the scroll's direction instead.
+    pub fn heard(&mut self, event: &ScrollEvent, window: &mut Window, cx: &App) {
+        let reduce_motion = cx.reduce_motion();
+        self.glide.set_reduce_motion(reduce_motion);
         let delta = event.delta.pixel_delta(window.line_height()).y;
         let carried = event.delta.precise() && self.snapping && self.glide.gliding();
         let landing = match event.delta.precise() {
@@ -512,7 +518,26 @@ impl Scrollbar {
                 self.offset()
             }
             false => {
-                self.nudge(window);
+                if delta == Pixels::ZERO {
+                    return;
+                }
+                self.taken_over();
+                self.following = false;
+                self.nudges = self.nudges.wrapping_add(1);
+                match &self.list {
+                    Some(list) => self.glide.nudge_axis(
+                        list,
+                        Some(gpui::Axis::Vertical),
+                        reduce_motion,
+                        window,
+                    ),
+                    None => self.glide.nudge_axis(
+                        &self.scroll,
+                        Some(gpui::Axis::Vertical),
+                        reduce_motion,
+                        window,
+                    ),
+                }
                 -self.goal()
             }
         };

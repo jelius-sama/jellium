@@ -471,10 +471,9 @@ impl RenderOnce for Modal {
                                         .on_scroll({
                                             let gliding = scroller.clone();
                                             move |event: &ScrollEvent, window, cx| {
-                                                if event.delta.precise() {
-                                                    return;
-                                                }
-                                                gliding.update(cx, |bar, _| bar.nudge(window));
+                                                gliding.update(cx, |bar, cx| {
+                                                    bar.heard(event, window, cx)
+                                                });
                                             }
                                         })
                                         .children(

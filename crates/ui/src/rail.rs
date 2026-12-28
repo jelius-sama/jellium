@@ -62,6 +62,7 @@ impl RailScroll {
             }
         });
         let rail = state.read(cx).clone();
+        rail.glide.set_reduce_motion(cx.reduce_motion());
         rail.glide.sync(&rail.scroll);
         rail
     }
@@ -99,9 +100,15 @@ impl RailScroll {
                 if event.delta.pixel_delta(LINE).x == Pixels::ZERO {
                     return;
                 }
+                let reduce_motion = cx.reduce_motion();
                 match event.delta.precise() {
                     true => glide.jump(&scroll, scroll.offset()),
-                    false => glide.nudge(&scroll, window),
+                    false => glide.nudge_axis(
+                        &scroll,
+                        Some(gpui::Axis::Horizontal),
+                        reduce_motion,
+                        window,
+                    ),
                 }
             })
     }
