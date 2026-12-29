@@ -1103,6 +1103,7 @@ impl PlayerView {
                     position_secs: self.position.round(),
                     duration_secs: self.duration,
                     volume: (self.volume / 100.0).clamp(0.0, 1.0),
+                    artwork_url: jellyfin::cover(&self.session, item, 512),
                 },
                 cx,
             );
