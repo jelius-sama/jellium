@@ -106,6 +106,14 @@ pub fn configure_network(config: NetworkConfig) {
     }
 }
 
+/// Returns a copy of the currently configured network settings.
+pub(crate) fn current_network_config() -> NetworkConfig {
+    return match network_slot().read() {
+        Ok(guard) => guard.config.clone(),
+        Err(_) => NetworkConfig::default(),
+    };
+}
+
 /// Returns the configured retry count for transient network failures.
 pub fn retry_count() -> u32 {
     return match network_slot().read() {

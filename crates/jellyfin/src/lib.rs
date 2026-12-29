@@ -18,6 +18,7 @@ mod devices;
 mod library;
 mod playback;
 mod search;
+mod socket;
 mod wire;
 
 use std::fmt;
@@ -58,6 +59,10 @@ pub use library::{
     shows_in,
 };
 pub use search::{SearchResults, SearchScope, genres, items_by_genre, search};
+pub use socket::{
+    AddedItem, AddedKind, EventSocket, PollEvent, ServerEvent, SocketError, items_by_ids,
+    parse_server_event, socket_url,
+};
 
 /// What can go wrong while talking to a Jellyfin server, as words the login page can show.
 #[derive(Debug)]
