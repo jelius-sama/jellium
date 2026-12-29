@@ -6,8 +6,8 @@ sight. After that, you'll find the complete guide to submitting `git` patches
 over email.
 
 Also read [`AGENTS.md`](AGENTS.md) for workspace layout, architectural rules,
-and coding conventions (no `?` operator, explicit `return`, user-facing strings
-in `assets/i18n/en-US/app.ftl`, and headless verification limits).
+and coding conventions (no `?` operator, explicit `return`, and user-facing
+strings in `assets/i18n/en-US/app.ftl`).
 
 ---
 
@@ -40,6 +40,11 @@ Examples of **reasonable** engineering prompts:
   for unit tests on pure logic.
 - Giving reproducible symptoms, relevant code paths, and constraints so the
   agent fixes the root cause instead of papering over it.
+- Asking the AI to help you understand and evaluate options before writing
+  code — for example, explaining what `x` is, comparing the best ways to
+  implement it, analyzing the complexity and efficiency of different
+  approaches, and reasoning about where and how it ideally belongs in the
+  codebase.
 
 ### Attribution
 
@@ -176,9 +181,11 @@ name under `LC_ALL=C`; omit `S:`).
 
 ### 4. Run checks before formatting patches
 
-Do **not** launch the GUI binary on headless environments. Run the workspace
-checks and mention anything you could not test on a display in your cover
-letter (or email body below `---`):
+Run the workspace checks before formatting your patches. If you have access to
+a display, also test the affected UI directly; if you are working in a headless
+environment (no display server), do not launch the GUI binary and note what
+still needs display verification in your cover letter (or below `---` on a
+single patch):
 
 ```sh
 cargo clippy --workspace --all-targets
@@ -202,7 +209,8 @@ git format-patch --cover-letter origin/main -o /tmp/jellium-patches
 
 Edit `0000-cover-letter.patch` to replace `*** SUBJECT HERE ***` and
 `*** BLURB HERE ***` with a short summary of the series, how you tested it,
-and anything that needs display/runtime verification.
+and anything that still needs display/runtime verification if you could not run
+the app.
 
 For a **single patch**, you can add reviewer-only notes (testing notes,
 questions, "needs display verification") right under the `---` separator line
