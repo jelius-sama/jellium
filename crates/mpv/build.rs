@@ -12,13 +12,9 @@ fn main() {
     #[cfg(feature = "mpv")]
     {
         println!("cargo:rerun-if-env-changed=JELLIUM_MPV_LIB");
-        println!("cargo:rerun-if-env-changed=JELLIUM_MPV_LIB_DIR");
         println!("cargo:rerun-if-env-changed=JELLIUM_STATIC_MPV");
 
         let lib = env_non_empty("JELLIUM_MPV_LIB").unwrap_or_else(|| return "mpv".to_owned());
-        if let Some(dir) = env_non_empty("JELLIUM_MPV_LIB_DIR") {
-            println!("cargo:rustc-link-search=native={dir}");
-        }
         if env_bool("JELLIUM_STATIC_MPV", false) {
             println!("cargo:rustc-link-lib=static={lib}");
         } else {
