@@ -4,115 +4,69 @@
 
 # Jellium
 
-A native, Linux-only Jellyfin media client built with Rust and
-[GPUI](https://github.com/sonorahq/gpui) — no Electron, no webviews, one window
-drawn by the GPU, built to feel like a desktop application and not a website in
-a wrapper.
+A native Jellyfin client for Linux built with Rust,
+[GPUI](https://github.com/sonorahq/gpui), and `libmpv` — drawn directly on the
+GPU, built to feel like a real desktop program.
+
+> Jellium is an independent, third-party client and is not affiliated with,
+> endorsed by, or sponsored by the Jellyfin project.
 
 ## Features
 
-- **Accounts, profile, and admin tools:** sign in to one or more Jellyfin
-  servers with username and password, label and edit saved sessions (with
-  connection test and an "Open this account on launch" toggle), switch or
-  remove saved accounts with glass confirmation dialogs, update your profile
-  photo and password, inspect library access, and manage signed-in devices
-  with filters and bulk sign-out. Server administrators (gated on the
-  server's `Policy.IsAdministrator` flag) also get a `Server` section with
-  Dashboard (status cards, active streams with Message and Stop, running
-  tasks, recent activity, Scan all / Restart / Shut down), Users (search,
-  policy editor, rename, add user, reset password, delete), Libraries & tasks
-  (per-library scan and metadata refresh with live progress, scheduled tasks),
-  Activity log (search and severity filters), and API keys (create, one-time
-  copy, revoke). The sidebar footer shows your profile photo and an `Admin`
-  badge when applicable.
-- **Library browsing:** Home (Continue Watching hero and carousels), Movies,
-  Shows, Favorites, Recents (played history), scoped server Media libraries
-  (Movies, Shows, Music videos, Playlists), individual Playlist detail pages,
-  and Movie/Series detail screens with infinite scroll pagination, fluid card
-  grids that scale smoothly to fill row width without reload flashes on
-  resize, themed poster watch progress bars, press feedback on media rows,
-  and persistent sort, order, and filter preferences
-- **Frosted popup menus and dialogs:** button-anchored dropdowns and
-  right-click context menus with frosted blur, smooth entrance/exit motion,
-  playlist cover thumbnails and search, and all three metadata refresh modes
-  (`Scan for updates`, `Refresh missing`, `Replace metadata`). Modal and
-  confirmation dialogs render as full-window glass overlays with `Escape`
-  handling and `Tab` / `Shift+Tab` focus looping inside forms
-- **Responsive small-window support:** edge-to-edge narrow panel with a
-  frosted glass top bar, search pill that shrinks cleanly to avoid overlap,
-  and responsive Settings and Account layouts (`Wide` sidebar navigation,
-  `Medium` pill tabs, and `Narrow` index/detail views with breadcrumbs)
-- **Search palette and global Search:** open a context-scoped search palette
-  from the top-bar pill, `/`, or `Ctrl+K` (strictly scoped to the active
-  library, with per-context SQLite search history and a scope chip to widen to
-  all libraries), with animated keyboard auto-scroll. Press `Tab` to animate
-  closed and forward the query to the dedicated global Search page with
-  aggregated history across all contexts, genre browsing, counted filter tabs,
-  top result card, and people avatars
-- **Full-window video player (`libmpv`):** software-rendered on a dedicated
-  render thread with zero-copy mailbox presentation, context-aware lazy queues
-  (Home, Movies, Shows, Series across seasons, Music videos, Playlists,
-  single-item Recents), resume rewind buffer and Play from start, intro/outro
-  segment skipping (Off / Ask / Automatic with undo toast, falling back to
-  `mpv`'s `chapter-list` on direct play when the server provides no segment
-  data), side-matched seek OSD indicators, Up Next countdown card, trickplay
-  hover preview, audio/subtitle track switching and external subtitles,
-  speed/aspect/quality controls, stats overlay, and playback progress /
-  watched-threshold reporting
-- **About screen and credits:** hero card with rounded logo and links opened
-  via `xdg-open`, Build info card with JSON copy (compile-time version, commit,
-  build date, and configurable `JELLIUM_CHANNEL` label defaulting to
-  `Local build` plus runtime `libmpv` API version, display server, Vulkan
-  renderer, and Jellyfin server version), Made by and clickable Contributors
-  grid generated from the root `CREDITS` file and `git` history, Built with
-  tiles, `.rodata`-embedded `View license` glass modals, searchable and
-  license-filtered Third-party libraries dialog with JSON copy, and reset
-  confirmation
-- **Desktop integrations:** MPRIS2 media controls
-  (`org.mpris.MediaPlayer2.jellium`), Discord Rich Presence over Unix IPC
-  sockets (with episode/movie thumbnails gated on a public-HTTPS/IPv4
-  reachability policy), real-time Jellyfin WebSocket (`/socket`) desktop
-  notifications for new episodes, movies, shows, server restarts/shutdowns,
-  and plugin uninstalls (with clickable actions, `Authorization: MediaBrowser`
-  handshake auth, startup/reconnect reconciliation, and polling fallback), and
-  sharded timestamped logging with configurable retention (12 hours to 1 year)
-  and binary-search background cleanup
-- **Appearance and keyboard:** Catppuccin Mocha (Dark), Latte (Light), and
-  live XDG Desktop Portal `System` theme switching, Reduce motion toggle
-  (including scrolling), configurable image quality (`Original` / `High` /
-  `Medium` / `Low`), streak-scaled mouse-wheel momentum, horizontal wheel
-  gliding, and optional Vim-style `h/j/k/l` navigation replacing arrow keys
-- **Network settings:** server address connection test, timeout and retry
-  controls, self-signed certificate toggle, custom CA certificate path, local
-  cache management, and HTTP proxy configuration
-- **Zero telemetry:** no accounts outside your server, no cloud, no analytics
+- **Accounts and server admin:** sign in to multiple Jellyfin servers, label
+  and switch saved sessions, manage your profile and devices, and — if your
+  account has `Policy.IsAdministrator` — handle the dashboard, active streams,
+  users, libraries, tasks, activity log, and API keys right from the app.
+- **Library browsing and search:** Home, Movies, Shows, Favorites, Recents,
+  Playlists, and scoped Media libraries with fluid card grids, watch progress
+  bars, persistent filters, a context-scoped search palette (`/` or `Ctrl+K`),
+  and a full Search page (`Tab`).
+- **Native `libmpv` player:** full-window playback with smart queues, resume
+  rewind buffer, intro/outro skipping (server segments, falling back to `mpv`
+  chapters on direct play), trickplay hover previews, audio/subtitle switching,
+  stats overlay, and progress reporting.
+- **Responsive UI and theming:** frosted menus and glass dialogs, layouts that
+  adapt down to narrow windows, Catppuccin Mocha/Latte or live XDG portal
+  System theme, Reduce motion, optional Vim-style `h/j/k/l` navigation, and
+  mouse-wheel momentum.
+- **Desktop integration:** MPRIS2 media controls, Discord Rich Presence (with
+  reachability-gated episode/movie thumbnails), real-time Jellyfin WebSocket
+  notifications with clickable actions, and sharded rotating logs.
+- **Zero telemetry:** it talks to your Jellyfin server and nothing else.
+
+Screenshots and the full walkthrough live on the
+[wiki](https://git.jelius.dev/jelius-sama/jellium/wiki).
 
 ## Roadmap
 
-Planned features and post-`v0.2.2` milestones live in [`ROADMAP.md`](ROADMAP.md).
+Planned work and upcoming milestones live in [`ROADMAP.md`](ROADMAP.md).
 
 ## Installation
 
+Pick the route that matches your machine.
+
 ### Fedora 44 and 45 (`aarch64`)
 
-Prebuilt RPM packages are available from the `kazuma` repository:
+There's a package repo called `kazuma`:
 
 ```sh
 sudo dnf install https://package.jelius.dev/setup-kazuma.rpm
 sudo dnf install jellium
 ```
 
+That's the whole thing. Updates arrive through `dnf` like everything else.
+
 ### Fedora 44 and 45 (`amd64`) and other Linux distributions
 
-Prebuilt release tarballs are published on the
+Prebuilt tarballs live on the
 [Releases](https://git.jelius.dev/jelius-sama/jellium/releases) page for
 `linux/amd64`, `linux/aarch64`, `linux/ppc64le`, and `linux/riscv64`.
 
-> Release tarballs are built on Fedora 43 against `glibc`, `libmpv.so.2`, and
-> `libsqlite3.so.0` (and load Vulkan/Wayland via `dlopen`). On `musl`-based
-> distributions (such as Alpine Linux), older `glibc` releases, or
-> distributions with different library SONAMEs, [build from source](#building)
-> instead.
+> The tarballs are built on **Fedora 43** against `glibc`, `libmpv.so.2`, and
+> `libsqlite3.so.0` (Vulkan and Wayland are loaded at runtime with `dlopen`).
+> On `musl` systems (like Alpine), older `glibc`, or distros with different
+> library SONAMEs, the tarball won't run — [build from source](#building)
+> instead. It's not scary.
 
 #### 1. Install runtime dependencies
 
@@ -207,8 +161,8 @@ sudo emerge --ask \
 
 #### 2. Download and install the tarball
 
-Replace `VERSION` and `ARCH` (`amd64`, `aarch64`, `ppc64le`, or `riscv64`) with the release
-you want:
+Set `VERSION` and `ARCH` (`amd64`, `aarch64`, `ppc64le`, or `riscv64`) to the
+release you want:
 
 ```sh
 VERSION="v0.2.2"
@@ -224,11 +178,14 @@ sudo curl -fsSL \
   -o /usr/local/share/icons/hicolor/scalable/apps/jellium.svg
 ```
 
-*(For a per-user install without `sudo`, use `~/.local/bin/jellium` and
-`~/.local/share/icons/hicolor/scalable/apps/jellium.svg` instead, making sure
-`~/.local/bin` is on your `PATH`.)*
+No `sudo` wanted? Do a per-user install instead: put the binary at
+`~/.local/bin/jellium` and the icon at
+`~/.local/share/icons/hicolor/scalable/apps/jellium.svg`, and make sure
+`~/.local/bin` is on your `PATH`.
 
 #### 3. Create the desktop entry
+
+So it shows up in your launcher:
 
 ```sh
 sudo tee /usr/local/share/applications/jellium.desktop > /dev/null << 'EOF'
@@ -247,83 +204,36 @@ StartupWMClass=jellium
 EOF
 ```
 
-*(For a per-user install, write to `~/.local/share/applications/jellium.desktop`.)*
+Per-user version: write the same file to
+`~/.local/share/applications/jellium.desktop`.
 
-#### 4. Refresh the desktop database (if needed)
+#### 4. Refresh the desktop database (maybe)
 
-Some environments (such as Hyprland with launchers that rescan automatically)
-pick up new entries immediately. If Jellium does not appear in your launcher,
-run:
+Some setups (Hyprland with a launcher that rescans on its own, for one) pick
+the entry up instantly. If Jellium doesn't appear:
 
 ```sh
 sudo update-desktop-database /usr/local/share/applications
 sudo gtk-update-icon-cache -f /usr/local/share/icons/hicolor
 ```
 
-*(For a per-user install, run `update-desktop-database ~/.local/share/applications`.)*
-
-## Screenshots
-
-<figure align="center">
-  <img src="assets/screenshots/v0.1.0/home.png" alt="Home view" width="720">
-  <figcaption><em>Home</em></figcaption>
-</figure>
-
-<figure align="center">
-  <img src="assets/screenshots/v0.1.0/movies.png" alt="Movies library view" width="720">
-  <figcaption><em>Movies</em></figcaption>
-</figure>
-
-<figure align="center">
-  <img src="assets/screenshots/v0.1.0/music-videos.png" alt="Music videos library view" width="720">
-  <figcaption><em>Music videos</em></figcaption>
-</figure>
-
-<figure align="center">
-  <img src="assets/screenshots/v0.1.0/recents.png" alt="Recents view" width="720">
-  <figcaption><em>Recents</em></figcaption>
-</figure>
-
-<figure align="center">
-  <img src="assets/screenshots/v0.1.0/search-1.png" alt="Search view 1" width="720">
-  <figcaption><em>Search 1</em></figcaption>
-</figure>
-
-<figure align="center">
-  <img src="assets/screenshots/v0.1.0/search-2.png" alt="Search view 2" width="720">
-  <figcaption><em>Search 2</em></figcaption>
-</figure>
-
-<figure align="center">
-  <img src="assets/screenshots/v0.1.0/search-3.png" alt="Search view 3" width="720">
-  <figcaption><em>Search 3</em></figcaption>
-</figure>
-
-<figure align="center">
-  <img src="assets/screenshots/v0.1.0/search-palette.png" alt="Search palette" width="720">
-  <figcaption><em>Search palette</em></figcaption>
-</figure>
-
-<figure align="center">
-  <img src="assets/screenshots/v0.1.0/sessions.png" alt="Active sessions view" width="720">
-  <figcaption><em>Sessions</em></figcaption>
-</figure>
-
-<figure align="center">
-  <img src="assets/screenshots/v0.1.0/settings.png" alt="Settings view" width="720">
-  <figcaption><em>Settings</em></figcaption>
-</figure>
+Per-user: `update-desktop-database ~/.local/share/applications`.
 
 ## Building
 
+For when the tarball doesn't suit you (`musl`, older `glibc`, different
+SONAMEs), or when you want to hack on it.
+
 You need:
 
-- Rust 1.100 or newer — [rustup](https://rustup.rs) is the easy way, since the
-  project builds on edition 2024
-- A C toolchain — the repo's `.cargo/config.toml` links with `clang` and `mold`
-- `libmpv` development headers and runtime library (e.g., `mpv-libs-devel` on
-  Fedora or `libmpv-dev` on Debian/Ubuntu)
-- A Linux session on Wayland or X11, with a GPU that has working Vulkan drivers
+- **Rust 1.100 or newer.** [rustup](https://rustup.rs) is the easy way — the
+  project uses edition 2024.
+- **A C toolchain.** The repo's `.cargo/config.toml` links with `clang` and
+  `mold`, so install those.
+- **`libmpv` dev headers and runtime library:** `mpv-libs-devel` on Fedora or
+  `libmpv-dev` on Debian/Ubuntu.
+- **A Linux session** on Wayland or X11, with a GPU that has working Vulkan
+  drivers.
 
 ```sh
 git clone https://git.jelius.dev/jelius-sama/jellium
@@ -331,48 +241,47 @@ cd jellium
 cargo run --release
 ```
 
+First build takes a while (it's a big dependency tree). Go grab a drink.
+
 The UI framework comes from the `sonorahq/gpui` fork, pinned by commit in
 `Cargo.toml`.
 
 ## Contributing
 
-The git server is a self-hosted Forgejo with sign-ups disabled, so
-contributions arrive as patches by mail, the way the kernel takes them.
+Heads-up: the git server is a self-hosted Forgejo with **sign-ups disabled**.
+There are no pull requests. Contributions arrive as **patches by email**, the
+way the kernel does it.
 
-1. Clone the repository and work on a branch off `main`.
+1. Clone the repo and make a branch off `main`.
 2. Follow the conventions in [`AGENTS.md`](AGENTS.md): kernel-style commit
-   messages (`subsystem: summary`, imperative, around 50 characters, the body
-   wrapped at 72), one logical change per patch, and the coding rules the file
-   describes.
-3. Send the series with
-   [`git send-email`](https://git-send-email.io):
+   messages (`subsystem: summary`, imperative mood, around 50 characters, body
+   wrapped at 72), one logical change per patch, and the coding rules listed
+   there.
+3. Send the series with [`git send-email`](https://git-send-email.io):
 
 ```sh
 git format-patch --cover-letter origin/main
 git send-email --to=personal@jelius.dev *.patch
 ```
 
-Patches are reviewed by reply, and accepted work is applied by a maintainer.
+Patches get reviewed by reply, and accepted work is applied by a maintainer.
 See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the AI usage policy and the full
 email patch guide.
 
 ## License
 
-Jellium is free software: you can redistribute it and/or modify it under the
-terms of the GNU General Public License as published by the Free Software
-Foundation, either version 3 of the License, or (at your option) any later
-version — the full text is in [LICENSE](LICENSE).
+Jellium is free software under the **GNU General Public License v3** (or, at
+your option, any later version). Full text: [LICENSE](LICENSE).
 
-The icons in `assets/icons` bundle the
-[Solar icon set](https://github.com/480-Design/Solar-Icon-Set) (CC BY 4.0),
-Lucide (ISC), Iconoir (MIT), and Remix Icon (Apache-2.0); each pack keeps its
-license beside its files.
-
-The Inter faces in `assets/fonts` are bundled under the
-[SIL Open Font License](https://scripts.sil.org/OFL); their license travels
-beside them.
-
-The Catppuccin Mocha and Latte palettes in `assets/themes` are bundled under
-the MIT License (`assets/themes/LICENSE`).
-
-Project logos and names are trademarks of Jelius Basumatary <personal@jelius.dev>; see [`TRADEMARKS.md`](./TRADEMARKS.md) for usage rules in forks and derivative works.
+- Icons in `assets/icons` bundle the
+  [Solar icon set](https://github.com/480-Design/Solar-Icon-Set) (CC BY 4.0),
+  Lucide (ISC), Iconoir (MIT), and Remix Icon (Apache-2.0); each pack keeps
+  its license beside its files.
+- The Inter faces in `assets/fonts` are bundled under the
+  [SIL Open Font License](https://scripts.sil.org/OFL); their license travels
+  beside them.
+- The Catppuccin Mocha and Latte palettes in `assets/themes` are bundled under
+  the MIT License (`assets/themes/LICENSE`).
+- Project logos and names are trademarks of Jelius Basumatary
+  <personal@jelius.dev>; see [`TRADEMARKS.md`](./TRADEMARKS.md) for usage rules
+  in forks and derivative works.

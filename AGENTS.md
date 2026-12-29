@@ -1,8 +1,8 @@
 # AGENTS.md
 
 ## Project Overview
-**Jellium** is a native, Linux-only **Jellyfin media client** written in Rust using **GPUI** (`sonorahq/gpui` fork). BSD support is deferred until GPUI supports it.
-The goal is a fast, polished native desktop client—no Electron or webviews.
+**Jellium** is a native **Jellyfin media client** for Linux written in Rust using **GPUI** (`sonorahq/gpui` fork). FreeBSD support is ongoing (currently the only BSD supported by GPUI).
+The goal is a fast, polished native desktop client.
 
 ---
 
