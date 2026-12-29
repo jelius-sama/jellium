@@ -28,7 +28,6 @@ const SOURCE_URL: &str = "https://git.jelius.dev/jelius-sama/jellium";
 const WIKI_URL: &str = "https://git.jelius.dev/jelius-sama/jellium/wiki";
 const MAINTAINER_URL: &str = "https://jelius.dev";
 const MAINTAINER_HANDLE: &str = "jelius.dev · git.jelius.dev/jelius-sama";
-const DEFAULT_CHANNEL: &str = "Local build";
 const UNKNOWN: &str = "unknown";
 
 const HERO_LOGO_SIZE: f32 = 64.0;
@@ -129,11 +128,7 @@ impl BuildInfo {
             .filter(|s| return !s.is_empty())
             .unwrap_or(UNKNOWN)
             .to_owned();
-        let channel = option_env!("JELLIUM_CHANNEL")
-            .map(str::trim)
-            .filter(|s| return !s.is_empty())
-            .unwrap_or(DEFAULT_CHANNEL)
-            .to_owned();
+        let channel = env!("JELLIUM_CHANNEL").trim().to_owned();
         let jellyfin_server = server_version
             .map(str::trim)
             .filter(|s| return !s.is_empty())

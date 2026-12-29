@@ -52,6 +52,7 @@ fn main() {
     }
     println!("cargo:rerun-if-env-changed=JELLIUM_COMMIT");
     println!("cargo:rerun-if-env-changed=JELLIUM_BUILD_DATE");
+    println!("cargo:rerun-if-env-changed=JELLIUM_CHANNEL");
 
     let commit = env::var("JELLIUM_COMMIT")
         .ok()
@@ -59,6 +60,13 @@ fn main() {
         .or_else(|| return run_cmd(&repo_root, "git", &["rev-parse", "--short", "HEAD"]))
         .unwrap_or_else(|| return "unknown".to_owned());
     println!("cargo:rustc-env=JELLIUM_COMMIT={commit}");
+
+    let channel = env::var("JELLIUM_CHANNEL")
+        .ok()
+        .map(|s| return s.trim().to_owned())
+        .filter(|s| return !s.is_empty())
+        .unwrap_or_else(|| return "Local build".to_owned());
+    println!("cargo:rustc-env=JELLIUM_CHANNEL={channel}");
 
     let build_date = env::var("JELLIUM_BUILD_DATE")
         .ok()
