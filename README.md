@@ -353,6 +353,8 @@ git send-email --to=personal@jelius.dev *.patch
 ```
 
 Patches are reviewed by reply, and accepted work is applied by a maintainer.
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the AI usage policy and the full
+email patch guide.
 
 ## License
 
