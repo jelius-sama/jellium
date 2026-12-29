@@ -38,6 +38,9 @@ const OP_FRAME: u32 = 1;
 const OP_PING: u32 = 3;
 const OP_PONG: u32 = 4;
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(3);
+/// Maximum lengths accepted by Discord's Rich Presence `assets` payload.
+const MAX_LARGE_IMAGE_BYTES: usize = 256;
+const MAX_LARGE_TEXT_CHARS: usize = 128;
 /// Default Discord application ID used when `JELLIUM_DISCORD_CLIENT_ID` is unset.
 const DEFAULT_CLIENT_ID: &str = "1585956317107851387";
 
@@ -87,7 +90,7 @@ fn configured_client_id() -> String {
 fn worker_loop(rx: mpsc::Receiver<WorkerMsg>, client_id: String, mut enabled: bool) {
     let mut socket: Option<IpcSocket> = None;
     let mut current = NowPlaying::default();
-    let mut last_sent: Option<(String, bool, i64)> = None;
+    let mut last_sent: Option<(String, bool, i64, Option<String>)> = None;
     let mut nonce: u64 = 1;
 
     while let Ok(msg) = rx.recv() {
@@ -153,7 +156,12 @@ fn worker_loop(rx: mpsc::Receiver<WorkerMsg>, client_id: String, mut enabled: bo
                 socket = None;
                 last_sent = None;
             } else {
-                last_sent = Some((current.item_id.clone(), current.playing, inferred_start));
+                last_sent = Some((
+                    current.item_id.clone(),
+                    current.playing,
+                    inferred_start,
+                    current.artwork_url.clone(),
+                ));
             }
             nonce += 1;
         }
@@ -165,14 +173,17 @@ fn worker_loop(rx: mpsc::Receiver<WorkerMsg>, client_id: String, mut enabled: bo
 }
 
 fn should_skip_update(
-    last_sent: &Option<(String, bool, i64)>,
+    last_sent: &Option<(String, bool, i64, Option<String>)>,
     current: &NowPlaying,
     inferred_start: i64,
 ) -> bool {
-    let Some((prev_id, prev_playing, prev_start)) = last_sent else {
+    let Some((prev_id, prev_playing, prev_start, prev_art)) = last_sent else {
         return false;
     };
-    if prev_id != &current.item_id || *prev_playing != current.playing {
+    if prev_id != &current.item_id
+        || *prev_playing != current.playing
+        || prev_art != &current.artwork_url
+    {
         return false;
     }
     if !current.playing {
@@ -373,6 +384,16 @@ fn build_activity_json(now_playing: &NowPlaying, now_secs: i64) -> serde_json::V
     if let Some(state) = state {
         obj.insert("state".to_owned(), json!(state));
     }
+    if let Some(url) = valid_discord_image_url(now_playing.artwork_url.as_deref()) {
+        let large_text = truncate_chars(&details, MAX_LARGE_TEXT_CHARS);
+        obj.insert(
+            "assets".to_owned(),
+            json!({
+                "large_image": url,
+                "large_text": large_text,
+            }),
+        );
+    }
     if now_playing.playing && now_playing.duration_secs > 0.0 {
         let pos = now_playing.position_secs.max(0.0) as i64;
         let dur = now_playing.duration_secs.max(0.0) as i64;
@@ -381,6 +402,24 @@ fn build_activity_json(now_playing: &NowPlaying, now_secs: i64) -> serde_json::V
         obj.insert("timestamps".to_owned(), json!({ "start": start, "end": end }));
     }
     return serde_json::Value::Object(obj);
+}
+
+fn valid_discord_image_url(raw: Option<&str>) -> Option<&str> {
+    let trimmed = match raw {
+        Some(url) => url.trim(),
+        None => return None,
+    };
+    if trimmed.is_empty() || trimmed.len() > MAX_LARGE_IMAGE_BYTES {
+        return None;
+    }
+    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+        return None;
+    }
+    return Some(trimmed);
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    return text.chars().take(max_chars).collect();
 }
 
 #[cfg(test)]
@@ -399,6 +438,10 @@ mod tests {
             position_secs: 120.0,
             duration_secs: 2_400.0,
             volume: 0.8,
+            artwork_url: Some(
+                "https://tv.jelius.dev/Items/ep1/Images/Primary?tag=abc&maxWidth=512&maxHeight=512"
+                    .to_owned(),
+            ),
         };
         let val = build_activity_json(&np, 1_000);
         assert_eq!(val["type"], 3);
@@ -406,5 +449,39 @@ mod tests {
         assert_eq!(val["state"], "S2 · E4 · The Tide Table");
         assert_eq!(val["timestamps"]["start"], 880);
         assert_eq!(val["timestamps"]["end"], 3_280);
+        assert_eq!(
+            val["assets"]["large_image"],
+            "https://tv.jelius.dev/Items/ep1/Images/Primary?tag=abc&maxWidth=512&maxHeight=512"
+        );
+        assert_eq!(val["assets"]["large_text"], "Harbor Lights");
+    }
+
+    #[test]
+    fn activity_json_omits_assets_when_artwork_is_missing_or_invalid() {
+        let base = NowPlaying {
+            active: true,
+            item_id: "m1".to_owned(),
+            title: "Movie".to_owned(),
+            subtitle: None,
+            series_name: None,
+            playing: true,
+            position_secs: 0.0,
+            duration_secs: 600.0,
+            volume: 1.0,
+            artwork_url: None,
+        };
+        assert!(build_activity_json(&base, 1_000).get("assets").is_none());
+
+        let non_http = NowPlaying {
+            artwork_url: Some("file:///tmp/poster.jpg".to_owned()),
+            ..base.clone()
+        };
+        assert!(build_activity_json(&non_http, 1_000).get("assets").is_none());
+
+        let too_long = NowPlaying {
+            artwork_url: Some(format!("https://example.com/{}", "a".repeat(260))),
+            ..base
+        };
+        assert!(build_activity_json(&too_long, 1_000).get("assets").is_none());
     }
 }

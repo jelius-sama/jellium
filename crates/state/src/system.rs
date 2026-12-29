@@ -21,6 +21,8 @@ pub struct NowPlaying {
     pub duration_secs: f64,
     /// Normalized volume in `0.0..=1.0`.
     pub volume: f64,
+    /// Optional public image URL for the playing item's thumbnail/poster.
+    pub artwork_url: Option<String>,
 }
 
 /// Playback actions initiated externally (for example by MPRIS media keys).
