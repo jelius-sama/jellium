@@ -61,7 +61,8 @@ a wrapper.
   watched-threshold reporting
 - **About screen and credits:** hero card with rounded logo and links opened
   via `xdg-open`, Build info card with JSON copy (compile-time version, commit,
-  and build date plus runtime `libmpv` API version, display server, Vulkan
+  build date, and configurable `JELLIUM_CHANNEL` label defaulting to
+  `Local build` plus runtime `libmpv` API version, display server, Vulkan
   renderer, and Jellyfin server version), Made by and clickable Contributors
   grid generated from the root `CREDITS` file and `git` history, Built with
   tiles, `.rodata`-embedded `View license` glass modals, searchable and
@@ -69,9 +70,13 @@ a wrapper.
   confirmation
 - **Desktop integrations:** MPRIS2 media controls
   (`org.mpris.MediaPlayer2.jellium`), Discord Rich Presence over Unix IPC
-  sockets, desktop notifications for newly added series episodes, and sharded
-  timestamped logging with configurable retention (12 hours to 1 year) and
-  binary-search background cleanup
+  sockets (with episode/movie thumbnails gated on a public-HTTPS/IPv4
+  reachability policy), real-time Jellyfin WebSocket (`/socket`) desktop
+  notifications for new episodes, movies, shows, server restarts/shutdowns,
+  and plugin uninstalls (with clickable actions, `Authorization: MediaBrowser`
+  handshake auth, startup/reconnect reconciliation, and polling fallback), and
+  sharded timestamped logging with configurable retention (12 hours to 1 year)
+  and binary-search background cleanup
 - **Appearance and keyboard:** Catppuccin Mocha (Dark), Latte (Light), and
   live XDG Desktop Portal `System` theme switching, Reduce motion toggle
   (including scrolling), configurable image quality (`Original` / `High` /
@@ -84,7 +89,7 @@ a wrapper.
 
 ## Roadmap
 
-Planned features and post-`v0.2.1` milestones live in [`ROADMAP.md`](ROADMAP.md).
+Planned features and post-`v0.2.2` milestones live in [`ROADMAP.md`](ROADMAP.md).
 
 ## Installation
 
@@ -206,7 +211,7 @@ Replace `VERSION` and `ARCH` (`amd64`, `aarch64`, `ppc64le`, or `riscv64`) with 
 you want:
 
 ```sh
-VERSION="v0.2.1"
+VERSION="v0.2.2"
 ARCH="amd64"
 
 curl -fLO "https://git.jelius.dev/jelius-sama/jellium/releases/download/${VERSION}/jellium-${VERSION}-linux-${ARCH}.tar.gz"
