@@ -23,7 +23,7 @@ use crate::http;
 use crate::hyprland;
 use crate::logging;
 use crate::mpris::MprisService;
-use crate::notifications::NotificationWatcher;
+use crate::notifications::{NotificationTarget, NotificationWatcher};
 use crate::themes;
 use jellyfin::{JellyfinError, Session};
 use router::{Destination, DetailKind, Navigation, NavigationEvent};
@@ -204,32 +204,55 @@ impl RootView {
                     if this.session.is_none() {
                         return;
                     }
-                    screens::detail::set_pending_episode(
-                        target.series_id.clone(),
-                        target.episode_id.clone(),
-                        target.season_id.clone(),
-                        target.season_number,
-                        cx,
-                    );
-                    if let Screen::Detail(detail) = &this.screen
-                        && detail.read(cx).item_id() == target.series_id
-                    {
-                        detail.update(cx, |view, cx| {
-                            view.focus_episode(
-                                target.episode_id,
-                                target.season_id,
-                                target.season_number,
+                    match target {
+                        NotificationTarget::Episode {
+                            series_id,
+                            episode_id,
+                            season_id,
+                            season_number,
+                        } => {
+                            screens::detail::set_pending_episode(
+                                series_id.clone(),
+                                episode_id.clone(),
+                                season_id.clone(),
+                                season_number,
                                 cx,
                             );
-                        });
-                    } else {
-                        router::navigate(
-                            Destination::Detail {
-                                id: target.series_id,
-                                kind: DetailKind::Series,
-                            },
-                            cx,
-                        );
+                            if let Screen::Detail(detail) = &this.screen
+                                && detail.read(cx).item_id() == series_id
+                            {
+                                detail.update(cx, |view, cx| {
+                                    view.focus_episode(episode_id, season_id, season_number, cx);
+                                });
+                            } else {
+                                router::navigate(
+                                    Destination::Detail {
+                                        id: series_id,
+                                        kind: DetailKind::Series,
+                                    },
+                                    cx,
+                                );
+                            }
+                        }
+                        NotificationTarget::Movie { movie_id } => {
+                            router::navigate(
+                                Destination::Detail {
+                                    id: movie_id,
+                                    kind: DetailKind::Movie,
+                                },
+                                cx,
+                            );
+                        }
+                        NotificationTarget::Series { series_id } => {
+                            router::navigate(
+                                Destination::Detail {
+                                    id: series_id,
+                                    kind: DetailKind::Series,
+                                },
+                                cx,
+                            );
+                        }
+                        NotificationTarget::RaiseWindow => {}
                     }
                     if let Some(handle) = cx.windows().first().copied() {
                         let _ = handle.update(cx, |_, window, _| {
