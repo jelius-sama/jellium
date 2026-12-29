@@ -124,9 +124,9 @@ jobs:
 
           TAG="${{ forgejo.ref_name }}"
           FEDORA_VER="$(rpm -E %fedora)"
-          export JELLIUM_COMMIT="$(git rev-parse --short HEAD)"
+          export JELLIUM_BUILD_COMMIT="$(git rev-parse --short HEAD)"
           export JELLIUM_BUILD_DATE="$(date -u +%Y-%m-%d)"
-          export JELLIUM_CHANNEL="Official release"
+          export JELLIUM_BUILD_CHANNEL="Official release"
 
           rm -rf release
           mkdir -p release
