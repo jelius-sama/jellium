@@ -9,7 +9,7 @@ Use the root [`Makefile`](Makefile) wrapper so `JELLIUM_BUILD` and
 ```sh
 make
 JELLIUM_BUILD=Release make
-JELLIUM_BUILD=Release JELLIUM_STATIC_SQLITE=OFF make
+JELLIUM_BUILD=Release JELLIUM_STATIC_SQLITE=ON make
 ```
 
 > Why a `Makefile`? Cargo does not support `-D...` flags, does not allow a
@@ -25,15 +25,32 @@ JELLIUM_BUILD=Release JELLIUM_STATIC_SQLITE=OFF make
 | Variable | Default | Allowed values | Description |
 | --- | --- | --- | --- |
 | `JELLIUM_BUILD` | `Debug` | `Debug`, `Release` (case-insensitive) | Selects Cargo's build profile (`Release` passes `--release`). |
-| `JELLIUM_STATIC_SQLITE` | `ON` | `ON`, `OFF` (`1`/`0`, `true`/`false`, `yes`/`no`) | When `ON`, unsets `LIBSQLITE3_SYS_USE_PKG_CONFIG` so `rusqlite`'s bundled SQLite is linked statically. When `OFF`, exports `LIBSQLITE3_SYS_USE_PKG_CONFIG=1` to link the system `libsqlite3` via `pkg-config`. |
+| `JELLIUM_STATIC_SQLITE` | `OFF` | `ON`, `OFF` (`1`/`0`, `true`/`false`, `yes`/`no`) | When `OFF` (default), exports `LIBSQLITE3_SYS_USE_PKG_CONFIG=1` to link the system `libsqlite3` via `pkg-config`. When `ON`, unsets `LIBSQLITE3_SYS_USE_PKG_CONFIG` so `rusqlite`'s bundled SQLite is linked statically. |
 | `JELLIUM_STATIC_MPV` | `OFF` | `ON`, `OFF` (`1`/`0`, `true`/`false`, `yes`/`no`) | Currently only `OFF` (dynamic system `libmpv`) is supported; setting `ON` fails the build until building `libmpv.a` from the `Makefile` is implemented. |
 
 Standard Make variables are also accepted:
 
 - `CARGO` (default: `cargo`) — Cargo binary to invoke.
 - `CARGO_FLAGS` (default: empty) — extra flags passed through to Cargo (for example `--locked --target aarch64-unknown-linux-gnu`).
+- `RUN_ARGS` (default: empty) — extra arguments passed to the binary after `--` by `make run`.
+- `PREFIX` (default: `/usr/local`) — installation prefix for `make install` / `make uninstall`.
+- `BINDIR` (default: `$(PREFIX)/bin`) — directory for the `jellium` binary.
+- `DATADIR` (default: `$(PREFIX)/share`) — base data directory.
+- `ICONDIR` (default: `$(DATADIR)/icons/hicolor/scalable/apps`) — directory for `jellium.svg`.
+- `APPSDIR` (default: `$(DATADIR)/applications`) — directory for `jellium.desktop`.
+- `DESTDIR` (default: empty) — staging root prepended to install/uninstall paths (useful for packaging).
+- `INSTALL` (default: `install`), `INSTALL_PROGRAM` (`$(INSTALL) -Dm0755`), `INSTALL_DATA` (`$(INSTALL) -Dm0644`).
 
-Available targets: `make build` (default), `make check`, `make test`, `make clean`.
+Available targets:
+
+- `make build` (default) — compile Jellium.
+- `make run` — build and run Jellium (pass binary args via `RUN_ARGS`).
+- `make check` — run `cargo check`.
+- `make test` — run `cargo test`.
+- `make clippy` — run `cargo clippy --all-targets`.
+- `make install` — build and install the binary, icon, and `.desktop` entry.
+- `make uninstall` — remove the installed binary, icon, and `.desktop` entry.
+- `make clean` — run `cargo clean`.
 
 ### Build metadata (`crates/screens/build.rs`)
 
@@ -81,11 +98,17 @@ JELLIUM_BUILD_CHANNEL="Official release" \
 make build
 ```
 
-Release build linking the system `libsqlite3` (for example in distro packaging):
+Release build linking the system `libsqlite3` (default):
 
 ```sh
 JELLIUM_BUILD=Release \
 JELLIUM_STATIC_SQLITE=OFF \
 CARGO_FLAGS="--locked" \
 make build
+```
+
+Per-user release install without `sudo`:
+
+```sh
+JELLIUM_BUILD=Release make install PREFIX="$HOME/.local"
 ```
