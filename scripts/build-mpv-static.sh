@@ -164,7 +164,7 @@ libplacebo=${PL_REV}
 mpv=${MPV_REV}
 "
 
-if [ -f "${STAMP_FILE}" ] && [ "$(cat "${STAMP_FILE}")" = "${STAMP_CONTENT}" ] \
+if [ -f "${STAMP_FILE}" ] && cmp -s "${STAMP_FILE}" <(printf '%s' "${STAMP_CONTENT}") \
     && [ -f "${EFFECTIVE_PREFIX}/lib/libmpv.a" ] \
     && [ -f "${EFFECTIVE_PREFIX}/lib/libplacebo.a" ] \
     && [ -f "${EFFECTIVE_PREFIX}/lib/libass.a" ] \
@@ -397,6 +397,9 @@ meson setup "${MPV_BUILD}" "${MPV_SRC}" \
     -Dcdda=disabled \
     -Ddvbin=disabled \
     -Ddvdnav=disabled \
+    -Ddvda=disabled \
+    -Djpeg=disabled \
+    -Dx11-clipboard=disabled \
     -Dlibbluray=disabled \
     -Dlibarchive=disabled \
     -Dvapoursynth=disabled \

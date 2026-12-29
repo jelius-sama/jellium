@@ -97,6 +97,7 @@ jobs:
             zlib-devel.x86_64 \
             bzip2-devel.x86_64 \
             libdrm-devel.x86_64 \
+            libdisplay-info-devel.x86_64 \
             libva-devel.x86_64 \
             nv-codec-headers \
             vulkan-headers \
@@ -112,7 +113,7 @@ jobs:
             wayland-devel.x86_64
           test -e /usr/lib64/libxcb.so
           PKG_CONFIG_LIBDIR="/usr/lib64/pkgconfig:/usr/share/pkgconfig" \
-            pkg-config --libs --cflags freetype2 fontconfig fribidi harfbuzz gnutls zlib bzip2 libdrm libva libva-drm ffnvcodec vulkan alsa libpulse libpipewire-0.3 xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl >/dev/null
+            pkg-config --libs --cflags freetype2 fontconfig fribidi harfbuzz gnutls zlib bzip2 libdrm libdisplay-info libva libva-drm ffnvcodec vulkan alsa libpulse libpipewire-0.3 xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl >/dev/null
 
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -210,6 +211,7 @@ jobs:
               zlib-devel \
               bzip2-devel \
               libdrm-devel \
+              libdisplay-info-devel \
               libva-devel \
               nv-codec-headers \
               vulkan-headers \
@@ -255,7 +257,7 @@ jobs:
               echo 'int main(void) { return 0; }' | \
                 clang -x c - --target="${clang_triple}" --sysroot="${sysroot}" \
                   --gcc-install-dir="${gcc_dir}" -fuse-ld=lld -pie -o /dev/null
-              pkg-config --libs --cflags freetype2 fontconfig fribidi harfbuzz gnutls zlib bzip2 libdrm libva libva-drm ffnvcodec vulkan alsa libpulse libpipewire-0.3 xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl >/dev/null
+              pkg-config --libs --cflags freetype2 fontconfig fribidi harfbuzz gnutls zlib bzip2 libdrm libdisplay-info libva libva-drm ffnvcodec vulkan alsa libpulse libpipewire-0.3 xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl >/dev/null
               make build CARGO_FLAGS="--locked --target ${triple}"
             )
 

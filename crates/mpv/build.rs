@@ -67,6 +67,9 @@ fn emit_static_mpv_links(lib: &str) {
             }
         }
     }
+    // libplacebo's static archive uses C++ <charconv> (std::to_chars / std::from_chars)
+    // without declaring -lstdc++ in libplacebo.pc.
+    println!("cargo:rustc-link-lib=stdc++");
 }
 
 #[cfg(feature = "mpv")]
