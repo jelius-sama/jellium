@@ -79,6 +79,7 @@ jobs:
             lld \
             mold \
             gcc \
+            make \
             pkgconf-pkg-config \
             binutils \
             binutils-aarch64-linux-gnu \
@@ -92,11 +93,10 @@ jobs:
             libxkbcommon-devel.x86_64 \
             libxkbcommon-x11-devel.x86_64 \
             libxcb-devel.x86_64 \
-            wayland-devel.x86_64 \
-            sqlite-devel.x86_64
+            wayland-devel.x86_64
           test -e /usr/lib64/libxcb.so
           PKG_CONFIG_LIBDIR="/usr/lib64/pkgconfig:/usr/share/pkgconfig" \
-            pkg-config --libs --cflags freetype2 fontconfig xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl sqlite3 >/dev/null
+            pkg-config --libs --cflags freetype2 fontconfig xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl >/dev/null
 
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -124,6 +124,9 @@ jobs:
 
           TAG="${{ forgejo.ref_name }}"
           FEDORA_VER="$(rpm -E %fedora)"
+          export JELLIUM_BUILD="Release"
+          export JELLIUM_STATIC_SQLITE="ON"
+          export JELLIUM_STATIC_MPV="OFF"
           export JELLIUM_BUILD_COMMIT="$(git rev-parse --short HEAD)"
           export JELLIUM_BUILD_DATE="$(date -u +%Y-%m-%d)"
           export JELLIUM_BUILD_CHANNEL="Official release"
@@ -190,8 +193,7 @@ jobs:
               libxkbcommon-devel \
               libxkbcommon-x11-devel \
               libxcb-devel \
-              wayland-devel \
-              sqlite-devel
+              wayland-devel
 
             (
               unset CFLAGS CXXFLAGS LDFLAGS
@@ -199,7 +201,6 @@ jobs:
               export PKG_CONFIG_LIBDIR="${sysroot}/usr/lib64/pkgconfig:${sysroot}/usr/share/pkgconfig"
               export PKG_CONFIG_DIR=""
               export PKG_CONFIG_ALLOW_CROSS=1
-              export LIBSQLITE3_SYS_USE_PKG_CONFIG=1
 
               local cc_suffix="${triple//-/_}"
               local clang_triple="${triple/#riscv64gc-/riscv64-}"
@@ -225,8 +226,8 @@ jobs:
               echo 'int main(void) { return 0; }' | \
                 clang -x c - --target="${clang_triple}" --sysroot="${sysroot}" \
                   --gcc-install-dir="${gcc_dir}" -fuse-ld=lld -pie -o /dev/null
-              pkg-config --libs --cflags freetype2 fontconfig xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl sqlite3 >/dev/null
-              cargo build --locked --release --target "${triple}"
+              pkg-config --libs --cflags freetype2 fontconfig xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl >/dev/null
+              make build CARGO_FLAGS="--locked --target ${triple}"
             )
 
             package_target "${out_arch}" "${triple}" "${binutils_prefix}-strip"
@@ -247,8 +248,7 @@ jobs:
           echo "=== Building linux/amd64 (x86_64-unknown-linux-gnu) ==="
           (
             export PKG_CONFIG_LIBDIR="/usr/lib64/pkgconfig:/usr/share/pkgconfig"
-            export LIBSQLITE3_SYS_USE_PKG_CONFIG=1
-            cargo build --locked --release --target x86_64-unknown-linux-gnu
+            make build CARGO_FLAGS="--locked --target x86_64-unknown-linux-gnu"
           )
           package_target amd64 x86_64-unknown-linux-gnu strip
 

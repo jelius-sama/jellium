@@ -62,8 +62,9 @@ Prebuilt tarballs live on the
 [Releases](https://git.jelius.dev/jelius-sama/jellium/releases) page for
 `linux/amd64`, `linux/aarch64`, `linux/ppc64le`, and `linux/riscv64`.
 
-> The tarballs are built on **Fedora 43** against `glibc`, `libmpv.so.2`, and
-> `libsqlite3.so.0` (Vulkan and Wayland are loaded at runtime with `dlopen`).
+> The tarballs are built on **Fedora 43** against `glibc` and `libmpv.so.2`
+> (SQLite is bundled statically; Vulkan, EGL, and Wayland are loaded at runtime
+> with `dlopen`).
 > On `musl` systems (like Alpine), older `glibc`, or distros with different
 > library SONAMEs, the tarball won't run — [build from source](#building)
 > instead. It's not scary.
@@ -80,7 +81,6 @@ sudo dnf install -y \
   libxkbcommon \
   libxkbcommon-x11 \
   mpv-libs \
-  sqlite-libs \
   vulkan-loader \
   libwayland-client
 ```
@@ -95,7 +95,6 @@ sudo apt update && sudo apt install -y \
   libxkbcommon0 \
   libxkbcommon-x11-0 \
   libmpv2 \
-  libsqlite3-0 \
   libvulkan1 \
   libwayland-client0
 ```
@@ -110,7 +109,6 @@ sudo pacman -Syu --noconfirm \
   libxkbcommon \
   libxkbcommon-x11 \
   mpv \
-  sqlite \
   vulkan-icd-loader \
   wayland
 ```
@@ -125,7 +123,6 @@ sudo zypper install -y \
   libxkbcommon0 \
   libxkbcommon-x11-0 \
   libmpv2 \
-  libsqlite3-0 \
   libvulkan1 \
   libwayland-client0
 ```
@@ -140,7 +137,6 @@ sudo xbps-install -S \
   libxkbcommon \
   libxkbcommon-x11 \
   mpv \
-  sqlite \
   vulkan-loader \
   wayland
 ```
@@ -154,7 +150,6 @@ sudo emerge --ask \
   media-libs/fontconfig \
   x11-libs/libxkbcommon \
   media-video/mpv \
-  dev-db/sqlite \
   media-libs/vulkan-loader \
   dev-libs/wayland
 ```
