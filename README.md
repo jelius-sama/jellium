@@ -82,14 +82,9 @@ a wrapper.
   cache management, and HTTP proxy configuration
 - **Zero telemetry:** no accounts outside your server, no cloud, no analytics
 
-## Roadmap (post-v0.2.1)
+## Roadmap
 
-- Better, universal keyboard-only navigation across all screens and scroll areas (movies, shows, libraries, scrollbars, and dialogs)
-- Fork or patch `sonorahq/gpui` for native trackpad kinetic fling, rubber-band overscroll, and scroll gesture ownership (low priority, post-1.0)
-- Material-style scale-up transition for top-level page navigation
-- Additional translations beyond English (`en-US`)
-- Further UI refinements and polish
-- Offline mode / downloads
+Planned features and post-`v0.2.1` milestones live in [`ROADMAP.md`](ROADMAP.md).
 
 ## Installation
 
