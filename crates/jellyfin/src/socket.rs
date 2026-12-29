@@ -15,6 +15,9 @@ use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, Server
 use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
 use rustls_pki_types::{CertificateDer, ServerName, UnixTime, pem::PemObject};
 use serde::Deserialize;
+use tungstenite::client::IntoClientRequest;
+use tungstenite::handshake::client::Request;
+use tungstenite::http::header::{AUTHORIZATION as WS_AUTHORIZATION, HeaderValue};
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, Message, WebSocket, client_tls_with_config};
 
@@ -117,7 +120,10 @@ pub enum PollEvent {
 }
 
 /// Builds the Jellyfin WebSocket URL for `session`:
-/// `ws(s)://<server>/socket?api_key=<token>&deviceId=<device_id>`.
+/// `ws(s)://<server>/socket?deviceId=<device_id>`.
+///
+/// The access token is sent in the `Authorization: MediaBrowser ...` upgrade header instead of
+/// the legacy `api_key` query parameter (which newer Jellyfin versions reject by default).
 pub fn socket_url(session: &Session) -> String {
     let base = if let Some(rest) = session.server.strip_prefix("https://") {
         format!("wss://{rest}")
@@ -126,11 +132,20 @@ pub fn socket_url(session: &Session) -> String {
     } else {
         format!("ws://{}", session.server)
     };
-    return format!(
-        "{base}/socket?api_key={}&deviceId={}",
-        auth::escape(&session.token),
-        auth::escape(&session.device_id),
-    );
+    return format!("{base}/socket?deviceId={}", auth::escape(&session.device_id));
+}
+
+fn socket_request(session: &Session, url: &str) -> Result<Request, SocketError> {
+    let mut request = match url.into_client_request() {
+        Ok(req) => req,
+        Err(err) => return Err(SocketError::Protocol(err.to_string())),
+    };
+    let auth_header = match HeaderValue::from_str(&client::authorization(session)) {
+        Ok(value) => value,
+        Err(err) => return Err(SocketError::Protocol(err.to_string())),
+    };
+    request.headers_mut().insert(WS_AUTHORIZATION, auth_header);
+    return Ok(request);
 }
 
 /// Synchronous wrapper over a single Jellyfin `/socket` WebSocket connection.
@@ -176,7 +191,12 @@ impl EventSocket {
             Some(Connector::Plain)
         };
 
-        let (mut ws, _resp) = match client_tls_with_config(&url, tcp, None, connector) {
+        let request = match socket_request(session, &url) {
+            Ok(req) => req,
+            Err(err) => return Err(err),
+        };
+
+        let (mut ws, _resp) = match client_tls_with_config(request, tcp, None, connector) {
             Ok(pair) => pair,
             Err(err) => return Err(SocketError::Protocol(err.to_string())),
         };
@@ -617,12 +637,33 @@ mod tests {
     fn socket_url_maps_scheme_and_escapes_query() {
         assert_eq!(
             socket_url(&test_session("https://tv.jelius.dev")),
-            "wss://tv.jelius.dev/socket?api_key=tok%2F1&deviceId=dev%201"
+            "wss://tv.jelius.dev/socket?deviceId=dev%201"
         );
         assert_eq!(
             socket_url(&test_session("http://localhost:8096")),
-            "ws://localhost:8096/socket?api_key=tok%2F1&deviceId=dev%201"
+            "ws://localhost:8096/socket?deviceId=dev%201"
         );
+    }
+
+    #[test]
+    fn socket_request_sends_mediabrowser_authorization_header() {
+        let session = test_session("https://tv.jelius.dev");
+        let url = socket_url(&session);
+        let request = socket_request(&session, &url).expect("valid websocket request");
+        assert_eq!(
+            request.uri().to_string(),
+            "wss://tv.jelius.dev/socket?deviceId=dev%201"
+        );
+        assert!(!request.uri().to_string().contains("api_key"));
+        let auth_header = request
+            .headers()
+            .get(WS_AUTHORIZATION)
+            .expect("Authorization header missing")
+            .to_str()
+            .expect("valid ascii header");
+        assert!(auth_header.starts_with("MediaBrowser "));
+        assert!(auth_header.contains("DeviceId=\"dev%201\""));
+        assert!(auth_header.contains("Token=\"tok%2F1\""));
     }
 
     #[test]
