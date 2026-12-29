@@ -201,6 +201,18 @@ fn worker_loop(rx: mpsc::Receiver<WorkerMsg>, client_id: String, mut enabled: bo
             continue;
         }
 
+        let thumbnail_url = resolve_thumbnail_url(
+            current.artwork_url.as_deref(),
+            policy,
+            |host, port| return dns_cache.has_public_ipv4(host, port),
+        );
+        if current.artwork_url.is_some() && thumbnail_url.is_none() {
+            log::debug!(
+                "discord: omitting thumbnail URL for item {} (failed reachability policy)",
+                current.item_id
+            );
+        }
+
         if socket.is_none() {
             match IpcSocket::connect(id) {
                 Ok(ipc) => {
@@ -215,22 +227,16 @@ fn worker_loop(rx: mpsc::Receiver<WorkerMsg>, client_id: String, mut enabled: bo
         }
 
         if let Some(ipc) = &mut socket {
-            let thumbnail_url = resolve_thumbnail_url(
-                current.artwork_url.as_deref(),
-                policy,
-                |host, port| return dns_cache.has_public_ipv4(host, port),
-            );
-            if current.artwork_url.is_some() && thumbnail_url.is_none() {
-                log::debug!(
-                    "discord: omitting thumbnail URL for item {} (failed reachability policy)",
-                    current.item_id
-                );
-            }
             if let Err(err) = ipc.set_activity(&current, thumbnail_url, nonce) {
-                log::debug!("discord: failed to update activity: {err}");
+                log::warn!("discord: failed to update activity: {err}");
                 socket = None;
                 last_sent = None;
             } else {
+                log::debug!(
+                    "discord: updated activity for item {} (thumbnail={})",
+                    current.item_id,
+                    thumbnail_url.is_some()
+                );
                 last_sent = Some((
                     current.item_id.clone(),
                     current.playing,
@@ -324,7 +330,12 @@ impl IpcSocket {
             return Err(err);
         }
         return match self.read_reply() {
-            Ok(_) => Ok(()),
+            Ok(reply) => {
+                if reply.get("evt").and_then(|v| return v.as_str()) == Some("ERROR") {
+                    log::warn!("discord: SET_ACTIVITY rejected: {reply}");
+                }
+                Ok(())
+            }
             Err(err) => Err(err),
         };
     }
@@ -342,7 +353,12 @@ impl IpcSocket {
             return Err(err);
         }
         return match self.read_reply() {
-            Ok(_) => Ok(()),
+            Ok(reply) => {
+                if reply.get("evt").and_then(|v| return v.as_str()) == Some("ERROR") {
+                    log::warn!("discord: SET_ACTIVITY rejected: {reply}");
+                }
+                Ok(())
+            }
             Err(err) => Err(err),
         };
     }
