@@ -227,16 +227,44 @@ You need:
   `mold`, so install those.
 - **`libmpv` dev headers and runtime library:** `mpv-libs-devel` on Fedora or
   `libmpv-dev` on Debian/Ubuntu.
+- **SQLite dev headers** (default `JELLIUM_STATIC_SQLITE=OFF`): `sqlite-devel`
+  on Fedora or `libsqlite3-dev` on Debian/Ubuntu. Pass
+  `JELLIUM_STATIC_SQLITE=ON` to bundle SQLite statically instead.
+- **GNU `make`** build system used by the project.
 - **A Linux session** on Wayland or X11, with a GPU that has working Vulkan
   drivers.
 
 ```sh
 git clone https://git.jelius.dev/jelius-sama/jellium
 cd jellium
-cargo run --release
+
+make run \
+  JELLIUM_BUILD=Release 
+```
+
+To build and install system-wide (default `PREFIX=/usr/local`):
+
+```sh
+make build \
+  JELLIUM_BUILD=Release
+
+sudo make install \
+  JELLIUM_BUILD=Release
+```
+
+Or per-user without `sudo`:
+
+```sh
+make install \
+  PREFIX="$HOME/.local" \
+  JELLIUM_BUILD=Release
 ```
 
 First build takes a while (it's a big dependency tree). Go grab a drink.
+
+See [`BUILDING.md`](BUILDING.md) for all `JELLIUM_*` build variables and
+`Makefile` targets (`build`, `run`, `check`, `test`, `clippy`, `install`,
+`uninstall`, `clean`).
 
 The UI framework comes from the `sonorahq/gpui` fork, pinned by commit in
 `Cargo.toml`.
