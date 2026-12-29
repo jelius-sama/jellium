@@ -119,6 +119,8 @@ pub fn resume(session: &Session, limit: usize) -> Result<Vec<Item>, JellyfinErro
 pub struct EpisodeNotice {
     pub id: String,
     pub name: String,
+    pub series_id: Option<String>,
+    pub season_id: Option<String>,
     pub series_name: String,
     pub season: Option<u32>,
     pub episode: Option<u32>,
@@ -130,6 +132,8 @@ pub struct EpisodeNotice {
 struct WireEpisodeNotice {
     id: Option<String>,
     name: Option<String>,
+    series_id: Option<String>,
+    season_id: Option<String>,
     series_name: Option<String>,
     parent_index_number: Option<i64>,
     index_number: Option<i64>,
@@ -153,6 +157,8 @@ impl WireEpisodeNotice {
         return Some(EpisodeNotice {
             id,
             name,
+            series_id: self.series_id.filter(|s| return !s.is_empty()),
+            season_id: self.season_id.filter(|s| return !s.is_empty()),
             series_name,
             season: self.parent_index_number.filter(|n| return *n > 0).map(|n| return n as u32),
             episode: self.index_number.filter(|n| return *n > 0).map(|n| return n as u32),
@@ -1216,6 +1222,8 @@ mod tests {
             {
                 "Id": "ep-9",
                 "Name": "Signal Fire",
+                "SeriesId": "series-1",
+                "SeasonId": "season-2",
                 "SeriesName": "Harbor Lights",
                 "ParentIndexNumber": 2,
                 "IndexNumber": 9,
@@ -1230,6 +1238,8 @@ mod tests {
         let notices: Vec<EpisodeNotice> = parsed.into_iter().filter_map(WireEpisodeNotice::into_notice).collect();
         assert_eq!(notices.len(), 1);
         assert_eq!(notices[0].id, "ep-9");
+        assert_eq!(notices[0].series_id.as_deref(), Some("series-1"));
+        assert_eq!(notices[0].season_id.as_deref(), Some("season-2"));
         assert_eq!(notices[0].series_name, "Harbor Lights");
         assert_eq!((notices[0].season, notices[0].episode), (Some(2), Some(9)));
         assert_eq!(

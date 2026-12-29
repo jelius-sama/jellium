@@ -5,6 +5,7 @@
 
 use std::time::Duration;
 
+use futures::StreamExt as _;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, AnyView, Context, Entity, Focusable as _, Hsla,
     Render, Window, div, prelude::*, px,
@@ -159,7 +160,8 @@ impl RootView {
         let settings = storage::load_settings();
         let discord = DiscordPresence::spawn(settings.rich_presence_enabled);
         let mpris = MprisService::new(settings.mpris_enabled, cx);
-        let notifications = NotificationWatcher::spawn(settings.notifications_enabled);
+        let (notifications, mut notification_clicks) =
+            NotificationWatcher::spawn(settings.notifications_enabled);
         if let Some(system) = SystemState::entity(cx) {
             cx.subscribe(&system, Self::on_system_event).detach();
         }
@@ -196,6 +198,48 @@ impl RootView {
         // and the fade carries the page the session earned from there.
         this.watch_opacity(cx);
         this.restore_session(cx);
+        cx.spawn(async move |this, cx| {
+            while let Some(target) = notification_clicks.next().await {
+                let _ = this.update(cx, |this, cx| {
+                    if this.session.is_none() {
+                        return;
+                    }
+                    screens::detail::set_pending_episode(
+                        target.series_id.clone(),
+                        target.episode_id.clone(),
+                        target.season_id.clone(),
+                        target.season_number,
+                        cx,
+                    );
+                    if let Screen::Detail(detail) = &this.screen
+                        && detail.read(cx).item_id() == target.series_id
+                    {
+                        detail.update(cx, |view, cx| {
+                            view.focus_episode(
+                                target.episode_id,
+                                target.season_id,
+                                target.season_number,
+                                cx,
+                            );
+                        });
+                    } else {
+                        router::navigate(
+                            Destination::Detail {
+                                id: target.series_id,
+                                kind: DetailKind::Series,
+                            },
+                            cx,
+                        );
+                    }
+                    if let Some(handle) = cx.windows().first().copied() {
+                        let _ = handle.update(cx, |_, window, _| {
+                            window.activate_window();
+                        });
+                    }
+                });
+            }
+        })
+        .detach();
         // Escape closes the dropdown the page opened, wherever the pointer stands, the way
         // the ui menus close on it.
         let weak = cx.weak_entity();

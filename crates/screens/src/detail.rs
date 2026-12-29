@@ -3,13 +3,14 @@
  * Copyright (C) 2026 Jelius Basumatary <personal@jelius.dev>
  */
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    Hsla, IntoElement, Pixels, Point, Render, ScrollHandle, SharedString, Window, div, prelude::*,
-    px,
+    Global, Hsla, IntoElement, Pixels, Point, Render, ScrollHandle, SharedString, Window, div,
+    prelude::*, px,
 };
 
 use i18n::t;
@@ -41,6 +42,44 @@ const WASH_HEIGHT: f32 = 360.0;
 const WASH_ALPHA: f32 = 0.5;
 const NARROW_HEAD: f32 = BAR_HEIGHT + 24.0;
 const PALETTE_EDGE: u32 = 300;
+
+/// One-shot navigation hint telling the next `DetailView` opened for `series_id` to select
+/// the right season, highlight `episode_id`, and scroll it into view.
+#[derive(Clone, Debug)]
+struct PendingEpisode {
+    series_id: String,
+    episode_id: String,
+    season_id: Option<String>,
+    season_number: Option<u32>,
+}
+
+impl Global for PendingEpisode {}
+
+/// Queues a target episode for the next `DetailView` opened for `series_id`.
+pub fn set_pending_episode(
+    series_id: String,
+    episode_id: String,
+    season_id: Option<String>,
+    season_number: Option<u32>,
+    cx: &mut App,
+) {
+    cx.set_global(PendingEpisode {
+        series_id,
+        episode_id,
+        season_id,
+        season_number,
+    });
+}
+
+fn take_pending_episode(series_id: &str, cx: &mut App) -> Option<PendingEpisode> {
+    let matches = cx
+        .try_global::<PendingEpisode>()
+        .is_some_and(|pending| return pending.series_id == series_id);
+    if !matches {
+        return None;
+    }
+    return Some(cx.remove_global::<PendingEpisode>());
+}
 
 pub enum DetailEvent {
     Dropdown(Entity<DropdownView>),
@@ -79,6 +118,12 @@ pub struct DetailView {
     episodes: EpisodesLoad,
     episodes_gen: u64,
     next_up: Option<Item>,
+    target_episode_id: Option<String>,
+    target_season_id: Option<String>,
+    target_season_number: Option<u32>,
+    scroll_to_target: bool,
+    scroller_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    episode_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
 }
 
 impl Focusable for DetailView {
@@ -94,6 +139,11 @@ impl DetailView {
         kind: DetailKind,
         cx: &mut Context<Self>,
     ) -> Self {
+        let pending = if kind == DetailKind::Series {
+            take_pending_episode(&item_id, cx)
+        } else {
+            None
+        };
         let me = cx.entity_id();
         let scrollbar = cx.new(move |_| Scrollbar::new(ScrollHandle::new()).watching(me));
         let mut this = Self {
@@ -112,6 +162,12 @@ impl DetailView {
             episodes: EpisodesLoad::Idle,
             episodes_gen: 0,
             next_up: None,
+            target_episode_id: pending.as_ref().map(|p| return p.episode_id.clone()),
+            target_season_id: pending.as_ref().and_then(|p| return p.season_id.clone()),
+            target_season_number: pending.as_ref().and_then(|p| return p.season_number),
+            scroll_to_target: false,
+            scroller_bounds: Rc::new(Cell::new(None)),
+            episode_bounds: Rc::new(RefCell::new(HashMap::new())),
         };
         this.fetch(cx);
         return this;
@@ -119,6 +175,37 @@ impl DetailView {
 
     pub fn item_id(&self) -> &str {
         return &self.item_id;
+    }
+
+    /// Selects the target season (if loaded), highlights `episode_id`, and scrolls it into
+    /// view once its bounds are measured. Used when a notification is clicked while this show
+    /// is already open.
+    pub fn focus_episode(
+        &mut self,
+        episode_id: String,
+        season_id: Option<String>,
+        season_number: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
+        self.target_episode_id = Some(episode_id.clone());
+        self.target_season_id = season_id;
+        self.target_season_number = season_number;
+        if let Some(target_season) = self.target_season_match() {
+            if self.selected_season.as_deref() == Some(target_season.as_str()) {
+                if let EpisodesLoad::Ready(list) = &self.episodes
+                    && list.iter().any(|ep| return ep.item.id == episode_id)
+                {
+                    self.scroll_to_target = true;
+                }
+            } else {
+                self.select_season(target_season, cx);
+            }
+        } else if let EpisodesLoad::Ready(list) = &self.episodes
+            && list.iter().any(|ep| return ep.item.id == episode_id)
+        {
+            self.scroll_to_target = true;
+        }
+        cx.notify();
     }
 
     fn fetch(&mut self, cx: &mut Context<Self>) {
@@ -184,7 +271,27 @@ impl DetailView {
         cx.notify();
     }
 
+    fn target_season_match(&self) -> Option<String> {
+        if let Some(target_id) = &self.target_season_id
+            && self.seasons.iter().any(|season| return &season.id == target_id)
+        {
+            return Some(target_id.clone());
+        }
+        if let Some(target_num) = self.target_season_number
+            && let Some(matched) = self
+                .seasons
+                .iter()
+                .find(|season| return season.index_number == Some(target_num))
+        {
+            return Some(matched.id.clone());
+        }
+        return None;
+    }
+
     fn initial_season_id(&self) -> Option<String> {
+        if let Some(target) = self.target_season_match() {
+            return Some(target);
+        }
         if let Some(next_season) = self.next_up.as_ref().and_then(|item| return item.season)
             && let Some(matched) = self
                 .seasons
@@ -204,6 +311,8 @@ impl DetailView {
         }
         self.selected_season = Some(season_id.clone());
         self.episodes = EpisodesLoad::Loading;
+        self.episode_bounds.borrow_mut().clear();
+        self.scroll_to_target = false;
         self.episodes_gen = self.episodes_gen.wrapping_add(1);
         let generation = self.episodes_gen;
         let session = self.session.clone();
@@ -220,7 +329,14 @@ impl DetailView {
                     return;
                 }
                 this.episodes = match read {
-                    Ok(list) => EpisodesLoad::Ready(list),
+                    Ok(list) => {
+                        if let Some(target_id) = &this.target_episode_id
+                            && list.iter().any(|ep| return &ep.item.id == target_id)
+                        {
+                            this.scroll_to_target = true;
+                        }
+                        EpisodesLoad::Ready(list)
+                    }
                     Err(err) => EpisodesLoad::Failed(err.to_string()),
                 };
                 cx.notify();
@@ -1078,11 +1194,24 @@ impl DetailView {
                 .child(Label::new(t!("detail-episodes-empty")).vacant())
                 .into_any_element(),
             EpisodesLoad::Ready(list) => {
-                let next_up_id = self.next_up.as_ref().map(|item| return item.id.as_str());
+                let highlighted_id = self
+                    .target_episode_id
+                    .as_deref()
+                    .or_else(|| return self.next_up.as_ref().map(|item| return item.id.as_str()));
+                let episode_ids: Vec<String> =
+                    list.iter().map(|ep| return ep.item.id.clone()).collect();
+                let episode_bounds = self.episode_bounds.clone();
                 div()
                     .flex()
                     .flex_col()
                     .gap_2()
+                    .on_children_prepainted(move |bounds, _window, _cx| {
+                        let mut map = episode_bounds.borrow_mut();
+                        map.clear();
+                        for (id, rect) in episode_ids.iter().zip(bounds) {
+                            map.insert(id.clone(), rect);
+                        }
+                    })
                     .children(list.iter().map(|ep| {
                         let item = &ep.item;
                         let cover = views::image_quality::cover(&self.session, item, EPISODE_EDGE, cx);
@@ -1091,7 +1220,7 @@ impl DetailView {
                             cover,
                             item.name.clone(),
                         )
-                        .highlighted(next_up_id == Some(item.id.as_str()));
+                        .highlighted(highlighted_id == Some(item.id.as_str()));
                         if let Some(num) = item.episode {
                             row = row.leading_index(num);
                         }
@@ -1269,6 +1398,47 @@ impl Render for DetailView {
                 })
                 .into_any_element(),
         };
+        if self.scroll_to_target
+            && let Some(target_id) = self.target_episode_id.clone()
+        {
+            let scroller_bounds = self.scroller_bounds.clone();
+            let episode_bounds = self.episode_bounds.clone();
+            let scrollbar = self.scrollbar.clone();
+            let entity = cx.entity().downgrade();
+            window.defer(cx, move |window, cx| {
+                let (Some(vp), Some(row)) = (
+                    scroller_bounds.get(),
+                    episode_bounds.borrow().get(&target_id).copied(),
+                ) else {
+                    return;
+                };
+                let current_y = f32::from(scrollbar.read(cx).offset()).max(0.0);
+                let max_y = f32::from(scrollbar.read(cx).hidden()).max(0.0);
+                let target_y = episode_scroll_offset(
+                    current_y,
+                    f32::from(vp.origin.y),
+                    f32::from(vp.size.height),
+                    f32::from(row.origin.y),
+                    f32::from(row.size.height),
+                    max_y,
+                );
+                let _ = entity.update(cx, |this, _| {
+                    this.scroll_to_target = false;
+                });
+                if (target_y - current_y).abs() > 1.0 {
+                    if cx.reduce_motion() {
+                        scrollbar.update(cx, |bar, _| {
+                            bar.place(px(-target_y));
+                        });
+                    } else {
+                        scrollbar.update(cx, |bar, _| {
+                            bar.aim(px(-target_y), window);
+                        });
+                    }
+                }
+            });
+        }
+        let scroller_bounds = self.scroller_bounds.clone();
         return div()
             .id("detail-root")
             .track_focus(&self.focus_handle)
@@ -1282,6 +1452,9 @@ impl Render for DetailView {
                     .size_full()
                     .flex_1()
                     .min_h_0()
+                    .on_children_prepainted(move |bounds, _window, _cx| {
+                        scroller_bounds.set(bounds.into_iter().next());
+                    })
                     .child(
                         Scroller::new("detail-scroll", &self.scrollbar)
                             .size_full()
@@ -1291,5 +1464,40 @@ impl Render for DetailView {
                             .child(body),
                     ),
             );
+    }
+}
+
+/// Computes the vertical scroll offset placing an episode row near the upper-middle of the
+/// viewport, clamped cleanly to `[0.0, max_y]`.
+fn episode_scroll_offset(
+    current_y: f32,
+    scroller_top: f32,
+    scroller_h: f32,
+    row_top: f32,
+    row_h: f32,
+    max_y: f32,
+) -> f32 {
+    let desired_top = scroller_top + ((scroller_h - row_h) * 0.35).max(PANEL_PAD);
+    let delta = row_top - desired_top;
+    return (current_y + delta).clamp(0.0, max_y.max(0.0));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn episode_scroll_offset_centers_and_clamps_to_bounds() {
+        let target = episode_scroll_offset(0.0, 100.0, 600.0, 900.0, 100.0, 1200.0);
+        // desired_top = 100 + 500 * 0.35 = 275; delta = 625
+        assert!((target - 625.0).abs() < 1e-3);
+        assert_eq!(
+            episode_scroll_offset(0.0, 100.0, 600.0, 150.0, 100.0, 1200.0),
+            0.0
+        );
+        assert_eq!(
+            episode_scroll_offset(500.0, 100.0, 600.0, 1400.0, 100.0, 900.0),
+            900.0
+        );
     }
 }
