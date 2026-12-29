@@ -100,9 +100,3 @@ make build
 ```
 
 *(When linking `libmpv.a` statically, its own transitive static/dynamic dependencies still need to be supplied to the linker via `RUSTFLAGS`.)*
-
-Direct Cargo invocation without `Makefile`:
-
-```sh
-JELLIUM_BUILD_CHANNEL="Custom build" cargo build --release
-```
