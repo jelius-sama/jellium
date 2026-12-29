@@ -98,6 +98,9 @@ jobs:
             bzip2-devel.x86_64 \
             libdrm-devel.x86_64 \
             libva-devel.x86_64 \
+            nv-codec-headers \
+            vulkan-headers \
+            vulkan-loader-devel.x86_64 \
             alsa-lib-devel.x86_64 \
             pulseaudio-libs-devel.x86_64 \
             pipewire-devel.x86_64 \
@@ -109,7 +112,7 @@ jobs:
             wayland-devel.x86_64
           test -e /usr/lib64/libxcb.so
           PKG_CONFIG_LIBDIR="/usr/lib64/pkgconfig:/usr/share/pkgconfig" \
-            pkg-config --libs --cflags freetype2 fontconfig fribidi harfbuzz gnutls zlib bzip2 libdrm libva libva-drm alsa libpulse libpipewire-0.3 xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl >/dev/null
+            pkg-config --libs --cflags freetype2 fontconfig fribidi harfbuzz gnutls zlib bzip2 libdrm libva libva-drm ffnvcodec vulkan alsa libpulse libpipewire-0.3 xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl >/dev/null
 
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -208,6 +211,9 @@ jobs:
               bzip2-devel \
               libdrm-devel \
               libva-devel \
+              nv-codec-headers \
+              vulkan-headers \
+              vulkan-loader-devel \
               alsa-lib-devel \
               pulseaudio-libs-devel \
               pipewire-devel \
@@ -249,7 +255,7 @@ jobs:
               echo 'int main(void) { return 0; }' | \
                 clang -x c - --target="${clang_triple}" --sysroot="${sysroot}" \
                   --gcc-install-dir="${gcc_dir}" -fuse-ld=lld -pie -o /dev/null
-              pkg-config --libs --cflags freetype2 fontconfig fribidi harfbuzz gnutls zlib bzip2 libdrm libva libva-drm alsa libpulse libpipewire-0.3 xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl >/dev/null
+              pkg-config --libs --cflags freetype2 fontconfig fribidi harfbuzz gnutls zlib bzip2 libdrm libva libva-drm ffnvcodec vulkan alsa libpulse libpipewire-0.3 xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl >/dev/null
               make build CARGO_FLAGS="--locked --target ${triple}"
             )
 

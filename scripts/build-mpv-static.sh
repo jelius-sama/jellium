@@ -123,6 +123,27 @@ fi
 export PKG_CONFIG_LIBDIR="${EFFECTIVE_PREFIX}/lib/pkgconfig:${BASE_PC_LIBDIR}"
 unset PKG_CONFIG_PATH
 
+# Check optional hardware decoding backends.
+HAS_VAAPI=0
+if pkg-config --exists libdrm libva libva-drm; then
+    HAS_VAAPI=1
+fi
+
+HAS_NVDEC=0
+if pkg-config --exists ffnvcodec; then
+    HAS_NVDEC=1
+fi
+
+HAS_VULKAN=0
+if pkg-config --atleast-version=1.3.277 vulkan 2>/dev/null; then
+    HAS_VULKAN=1
+fi
+
+HAS_NASM=0
+if [ "${FF_ARCH}" = "x86_64" ] && command -v nasm >/dev/null 2>&1; then
+    HAS_NASM=1
+fi
+
 # Fingerprint inputs so unchanged builds are skipped immediately.
 STAMP_FILE="${EFFECTIVE_PREFIX}/.jellium-mpv-stamp"
 FF_REV="$(git -C "${FFMPEG_SRC}" rev-parse HEAD)"
@@ -134,6 +155,9 @@ sysroot=${SYSROOT}
 install_prefix=${INSTALL_PREFIX}
 cc=${CC_BIN}
 cflags=${EXTRA_CFLAGS}
+vaapi=${HAS_VAAPI}
+nvdec=${HAS_NVDEC}
+vulkan=${HAS_VULKAN}
 ffmpeg=${FF_REV}
 libass=${ASS_REV}
 libplacebo=${PL_REV}
@@ -150,17 +174,6 @@ if [ -f "${STAMP_FILE}" ] && [ "$(cat "${STAMP_FILE}")" = "${STAMP_CONTENT}" ] \
 fi
 
 mkdir -p "${WORK_DIR}" "${EFFECTIVE_PREFIX}/lib/pkgconfig"
-
-# Check optional VAAPI support (requires libdrm + libva + libva-drm).
-HAS_VAAPI=0
-if pkg-config --exists libdrm libva libva-drm; then
-    HAS_VAAPI=1
-fi
-
-HAS_NASM=0
-if [ "${FF_ARCH}" = "x86_64" ] && command -v nasm >/dev/null 2>&1; then
-    HAS_NASM=1
-fi
 
 # Generate Meson cross-file when cross-compiling.
 MESON_CROSS_ARGS=()
@@ -242,6 +255,14 @@ FF_ARGS=(
 
 if [ "${HAS_VAAPI}" -eq 1 ]; then
     FF_ARGS+=(--enable-vaapi)
+fi
+
+if [ "${HAS_NVDEC}" -eq 1 ]; then
+    FF_ARGS+=(--enable-ffnvcodec --enable-nvdec)
+fi
+
+if [ "${HAS_VULKAN}" -eq 1 ]; then
+    FF_ARGS+=(--enable-vulkan)
 fi
 
 if [ "${FF_ARCH}" = "x86_64" ] && [ "${HAS_NASM}" -eq 0 ]; then
