@@ -40,8 +40,14 @@ fn main() {
         .canonicalize()
         .unwrap_or_else(|_| return manifest_dir.join("..").join(".."));
 
-    let credits_path = repo_root.join("CREDITS");
-    let lock_path = repo_root.join("Cargo.lock");
+    println!("cargo:rerun-if-env-changed=JELLIUM_CREDITS_FILE");
+    println!("cargo:rerun-if-env-changed=JELLIUM_CARGO_LOCK_FILE");
+    println!("cargo:rerun-if-env-changed=JELLIUM_BUILD_COMMIT");
+    println!("cargo:rerun-if-env-changed=JELLIUM_BUILD_DATE");
+    println!("cargo:rerun-if-env-changed=JELLIUM_BUILD_CHANNEL");
+
+    let credits_path = resolve_path(&repo_root, "JELLIUM_CREDITS_FILE", "CREDITS");
+    let lock_path = resolve_path(&repo_root, "JELLIUM_CARGO_LOCK_FILE", "Cargo.lock");
     let git_head = repo_root.join(".git").join("HEAD");
 
     println!("cargo:rerun-if-changed=build.rs");
@@ -50,27 +56,17 @@ fn main() {
     if git_head.exists() {
         println!("cargo:rerun-if-changed={}", git_head.display());
     }
-    println!("cargo:rerun-if-env-changed=JELLIUM_COMMIT");
-    println!("cargo:rerun-if-env-changed=JELLIUM_BUILD_DATE");
-    println!("cargo:rerun-if-env-changed=JELLIUM_CHANNEL");
 
-    let commit = env::var("JELLIUM_COMMIT")
-        .ok()
-        .filter(|s| return !s.trim().is_empty())
+    let commit = env_non_empty("JELLIUM_BUILD_COMMIT")
         .or_else(|| return run_cmd(&repo_root, "git", &["rev-parse", "--short", "HEAD"]))
         .unwrap_or_else(|| return "unknown".to_owned());
-    println!("cargo:rustc-env=JELLIUM_COMMIT={commit}");
+    println!("cargo:rustc-env=JELLIUM_BUILD_COMMIT={commit}");
 
-    let channel = env::var("JELLIUM_CHANNEL")
-        .ok()
-        .map(|s| return s.trim().to_owned())
-        .filter(|s| return !s.is_empty())
+    let channel = env_non_empty("JELLIUM_BUILD_CHANNEL")
         .unwrap_or_else(|| return "Local build".to_owned());
-    println!("cargo:rustc-env=JELLIUM_CHANNEL={channel}");
+    println!("cargo:rustc-env=JELLIUM_BUILD_CHANNEL={channel}");
 
-    let build_date = env::var("JELLIUM_BUILD_DATE")
-        .ok()
-        .filter(|s| return !s.trim().is_empty())
+    let build_date = env_non_empty("JELLIUM_BUILD_DATE")
         .or_else(|| return run_cmd(&repo_root, "date", &["-u", "+%Y-%m-%d"]))
         .unwrap_or_else(|| return "unknown".to_owned());
     println!("cargo:rustc-env=JELLIUM_BUILD_DATE={build_date}");
@@ -86,6 +82,27 @@ fn main() {
     let out_path = out_dir.join("about_data.rs");
     let code = render_about_data(&contributors, &crates);
     let _ = fs::write(out_path, code);
+}
+
+fn env_non_empty(name: &str) -> Option<String> {
+    let raw = match env::var(name) {
+        Ok(val) => val,
+        Err(_) => return None,
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    return Some(trimmed.to_owned());
+}
+
+fn resolve_path(base: &Path, name: &str, default: &str) -> PathBuf {
+    let value = env_non_empty(name).unwrap_or_else(|| return default.to_owned());
+    let path = PathBuf::from(value);
+    if path.is_absolute() {
+        return path;
+    }
+    return base.join(path);
 }
 
 fn run_cmd(cwd: &Path, program: &str, args: &[&str]) -> Option<String> {
