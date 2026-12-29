@@ -202,15 +202,28 @@ jobs:
 
               local cc_suffix="${triple//-/_}"
               local clang_triple="${triple/#riscv64gc-/riscv64-}"
+              local gcc_dir
+              gcc_dir="$(find "${sysroot}/usr/lib/gcc" -mindepth 3 -maxdepth 3 -name crtbeginS.o -printf '%h\n' -quit 2>/dev/null || true)"
+              if [ -z "${gcc_dir}" ]; then
+                echo "ERROR: crtbeginS.o not found under ${sysroot}/usr/lib/gcc" >&2
+                find "${sysroot}/usr/lib/gcc" -maxdepth 4 >&2 || true
+                exit 1
+              fi
+              echo "Using GCC install dir: ${gcc_dir}"
+              ls -la "${gcc_dir}/crtbeginS.o" "${gcc_dir}/crtendS.o" "${gcc_dir}/libgcc_s.so"
+
               export "CC_${cc_suffix}=clang"
               export "CXX_${cc_suffix}=clang++"
-              export "CFLAGS_${cc_suffix}=--target=${clang_triple} --sysroot=${sysroot}"
-              export "CXXFLAGS_${cc_suffix}=--target=${clang_triple} --sysroot=${sysroot}"
+              export "CFLAGS_${cc_suffix}=--target=${clang_triple} --sysroot=${sysroot} --gcc-install-dir=${gcc_dir}"
+              export "CXXFLAGS_${cc_suffix}=--target=${clang_triple} --sysroot=${sysroot} --gcc-install-dir=${gcc_dir}"
               export "AR_${cc_suffix}=${binutils_prefix}-ar"
 
               export "CARGO_TARGET_${env_triple}_LINKER=clang"
-              export "CARGO_TARGET_${env_triple}_RUSTFLAGS=-C link-arg=--target=${clang_triple} -C link-arg=--sysroot=${sysroot} -C link-arg=-fuse-ld=lld -C link-arg=-Wl,--allow-shlib-undefined -C link-arg=-Wl,--build-id=sha1"
+              export "CARGO_TARGET_${env_triple}_RUSTFLAGS=-C link-arg=--target=${clang_triple} -C link-arg=--sysroot=${sysroot} -C link-arg=--gcc-install-dir=${gcc_dir} -C link-arg=-fuse-ld=lld -C link-arg=-Wl,--allow-shlib-undefined -C link-arg=-Wl,--build-id=sha1"
 
+              echo 'int main(void) { return 0; }' | \
+                clang -x c - --target="${clang_triple}" --sysroot="${sysroot}" \
+                  --gcc-install-dir="${gcc_dir}" -fuse-ld=lld -pie -o /dev/null
               pkg-config --libs --cflags freetype2 fontconfig xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl sqlite3 >/dev/null
               cargo build --locked --release --target "${triple}"
             )
