@@ -59,9 +59,7 @@ ifeq ($(filter ON on On 1 true TRUE True yes YES Yes,$(_JELLIUM_STATIC_MPV_RAW))
   ifeq ($(strip $(_MPV_TRIPLE)),)
     _MPV_TRIPLE := $(shell rustc -vV 2>/dev/null | awk '/^host:/{print $$2}')
   endif
-  ifneq ($(strip $(PKG_CONFIG_SYSROOT_DIR)),)
-    _MPV_EFFECTIVE_PREFIX := $(strip $(PKG_CONFIG_SYSROOT_DIR))/opt/jellium-mpv-static/$(_PROFILE_DIR)
-  else ifneq ($(strip $(JELLIUM_MPV_PREFIX)),)
+  ifneq ($(strip $(JELLIUM_MPV_PREFIX)),)
     _MPV_EFFECTIVE_PREFIX := $(strip $(JELLIUM_MPV_PREFIX))
   else
     _MPV_EFFECTIVE_PREFIX := $(CURDIR)/$(_TARGET_DIR)/mpv-static/$(_MPV_TRIPLE)/$(_PROFILE_DIR)/prefix
@@ -192,19 +190,13 @@ STATIC MPV SCRIPT & LINKING OPTIONS (scripts/build-mpv-static.sh, mpv/build.rs)
                               Library name passed to cargo:rustc-link-lib
                               (and checked as lib<name>.a when static).
 
-  JELLIUM_MPV_PREFIX          Default (native):
-                                $$(CURDIR)/target/mpv-static/<triple>/<profile>/prefix
-                              Default (cross, when PKG_CONFIG_SYSROOT_DIR set):
-                                $$(PKG_CONFIG_SYSROOT_DIR)/opt/jellium-mpv-static/<profile>
+  JELLIUM_MPV_PREFIX          Default:
+                                $$(CURDIR)/<CARGO_TARGET_DIR>/mpv-static/<triple>/<profile>/prefix
                               On-disk prefix containing lib/libmpv.a,
                               lib/libplacebo.a, lib/libass.a, lib/libav*.a,
-                              and lib/pkgconfig/*.pc.
-
-  JELLIUM_MPV_INSTALL_PREFIX  Default (cross only): /opt/jellium-mpv-static/<profile>
-                              Sysroot-relative --prefix passed to FFmpeg/Meson
-                              when PKG_CONFIG_SYSROOT_DIR is set; installed
-                              with DESTDIR=$$(PKG_CONFIG_SYSROOT_DIR) so pkgconf
-                              resolves -I/-L paths without double-prefixing.
+                              and lib/pkgconfig/*.pc. Used for both native and
+                              cross builds so nothing is written outside the
+                              target directory or into /opt.
 
   JELLIUM_MPV_TRIPLE          Default: extracted from --target in CARGO_FLAGS,
                               otherwise host triple from `rustc -vV`.
@@ -284,8 +276,10 @@ CROSS-COMPILATION & PKG-CONFIG VARIABLES
 ----------------------------------------
   PKG_CONFIG_SYSROOT_DIR      When set, enables cross-compile mode in
                               scripts/build-mpv-static.sh, generates
-                              meson-cross.ini, and installs static libs via
-                              DESTDIR=$$(PKG_CONFIG_SYSROOT_DIR).
+                              meson-cross.ini, and wraps pkg-config so static
+                              prefix paths inside target/ are not
+                              double-prefixed with the sysroot (works even on
+                              a read-only sysroot).
   PKG_CONFIG_LIBDIR           Base pkg-config search path; static prefix
                               lib/pkgconfig is prepended automatically.
   PKG_CONFIG_PATH             Additional pkg-config search path (used when

@@ -49,7 +49,7 @@ fn emit_static_mpv_links(lib: &str) {
     let libdir_str = libdir.to_string_lossy().into_owned();
     println!("cargo:rustc-link-search=native={libdir_str}");
 
-    let raw_flags = query_static_pkgconfig(&libdir);
+    let raw_flags = query_static_pkgconfig(&prefix, &libdir);
     let mut emitted_search = vec![libdir_str];
     for directive in parse_link_flags(&raw_flags, &libdir) {
         match directive {
@@ -75,11 +75,6 @@ fn emit_static_mpv_links(lib: &str) {
 #[cfg(feature = "mpv")]
 fn default_mpv_prefix() -> PathBuf {
     let profile = env_non_empty("PROFILE").unwrap_or_else(|| return "debug".to_owned());
-    if let Some(sysroot) = env_non_empty("PKG_CONFIG_SYSROOT_DIR") {
-        return PathBuf::from(sysroot)
-            .join("opt/jellium-mpv-static")
-            .join(profile);
-    }
     let target = env_non_empty("TARGET").unwrap_or_else(|| return "unknown".to_owned());
     let target_dir = env_non_empty("CARGO_TARGET_DIR").unwrap_or_else(|| {
         let manifest = env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| return ".".to_owned());
@@ -109,7 +104,7 @@ fn resolve_libdir(prefix: &Path) -> PathBuf {
 }
 
 #[cfg(feature = "mpv")]
-fn query_static_pkgconfig(libdir: &Path) -> String {
+fn query_static_pkgconfig(prefix: &Path, libdir: &Path) -> String {
     let pc_dir = libdir.join("pkgconfig");
     let mut cmd = Command::new("pkg-config");
     cmd.args(["--libs", "--static", "mpv"]);
@@ -133,7 +128,16 @@ fn query_static_pkgconfig(libdir: &Path) -> String {
         let stderr = String::from_utf8_lossy(&output.stderr);
         panic!("pkg-config --libs --static mpv failed: {stderr}");
     }
-    return String::from_utf8_lossy(&output.stdout).into_owned();
+    let raw = String::from_utf8_lossy(&output.stdout).into_owned();
+    // When cross-compiling with PKG_CONFIG_SYSROOT_DIR, pkgconf prepends the
+    // sysroot to absolute paths inside our target/ prefix too; strip that back.
+    if let Some(sysroot) = env_non_empty("PKG_CONFIG_SYSROOT_DIR") {
+        let sysroot = sysroot.trim_end_matches('/');
+        let prefix_str = prefix.to_string_lossy();
+        let bad = format!("{sysroot}{prefix_str}");
+        return raw.replace(&bad, prefix_str.as_ref());
+    }
+    return raw;
 }
 
 #[derive(Debug, PartialEq, Eq)]

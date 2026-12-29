@@ -71,8 +71,7 @@ make build JELLIUM_BUILD=Release JELLIUM_STATIC_SQLITE=ON JELLIUM_STATIC_MPV=ON
 | Variable | Default | Description |
 | --- | --- | --- |
 | `JELLIUM_MPV_LIB` | `mpv` | Library name passed to `cargo:rustc-link-lib` (and checked as `lib<name>.a` when static). |
-| `JELLIUM_MPV_PREFIX` | Native: `<repo>/<CARGO_TARGET_DIR>/mpv-static/<triple>/<profile>/prefix`<br>Cross: `<PKG_CONFIG_SYSROOT_DIR>/opt/jellium-mpv-static/<profile>` | On-disk prefix containing `lib/libmpv.a`, `lib/libplacebo.a`, `lib/libass.a`, `lib/libav*.a`, and `lib/pkgconfig/*.pc`. |
-| `JELLIUM_MPV_INSTALL_PREFIX` | `/opt/jellium-mpv-static/<profile>` (cross only) | Sysroot-relative `--prefix` passed to FFmpeg and Meson when `PKG_CONFIG_SYSROOT_DIR` is set; installed with `DESTDIR=<PKG_CONFIG_SYSROOT_DIR>` so `pkgconf` resolves `-I`/`-L` paths without double-prefixing. |
+| `JELLIUM_MPV_PREFIX` | `<repo>/<CARGO_TARGET_DIR>/mpv-static/<triple>/<profile>/prefix` | On-disk prefix containing `lib/libmpv.a`, `lib/libplacebo.a`, `lib/libass.a`, `lib/libav*.a`, and `lib/pkgconfig/*.pc`. Used for both native and cross builds so nothing is written to `/opt` or into the sysroot. |
 | `JELLIUM_MPV_TRIPLE` | `--target` from `CARGO_FLAGS`, else host triple from `rustc -vV` | Target triple to build for. Supported: `x86_64-*`, `aarch64-*`, `powerpc64le-*`, `riscv64gc-*`, `riscv64-*`. |
 | `JELLIUM_MPV_WORK_DIR` | `<CARGO_TARGET_DIR>/mpv-static/<triple>/<profile>` | Directory holding out-of-tree `ffmpeg-build`, `libass-build`, `libplacebo-build`, `mpv-build`, and generated `meson-cross.ini`. |
 | `JELLIUM_MPV_JOBS` | Online CPU count (`getconf`/`nproc`, else `4`) | Parallel job count passed to `make -j` and `ninja -j`. |
@@ -123,7 +122,7 @@ make build JELLIUM_BUILD=Release JELLIUM_STATIC_SQLITE=ON JELLIUM_STATIC_MPV=ON
 
 | Variable | Description |
 | --- | --- |
-| `PKG_CONFIG_SYSROOT_DIR` | When set, enables cross-compile mode in `scripts/build-mpv-static.sh`, generates `meson-cross.ini`, and installs static libraries via `DESTDIR=$(PKG_CONFIG_SYSROOT_DIR)`. |
+| `PKG_CONFIG_SYSROOT_DIR` | When set, enables cross-compile mode in `scripts/build-mpv-static.sh`, generates `meson-cross.ini`, and wraps `pkg-config` so static prefix paths inside `target/` are not double-prefixed with the sysroot (works even on a read-only sysroot). |
 | `PKG_CONFIG_LIBDIR` | Base `pkg-config` search path; the static prefix's `lib/pkgconfig` directory is prepended automatically. |
 | `PKG_CONFIG_PATH` | Additional `pkg-config` search path (used when `PKG_CONFIG_LIBDIR` is unset). |
 | `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `AR`, `RANLIB`, `NM`, `STRIP` | Compiler and binutils overrides for FFmpeg and Meson. Target-suffixed variants matching Cargo conventions are checked first (`CC_<triple>`, `CXX_<triple>`, `CFLAGS_<triple>`, `CXXFLAGS_<triple>`, `AR_<triple>` with hyphens replaced by underscores, e.g. `CC_aarch64_unknown_linux_gnu`). When `AR_<triple>` ends in `-ar`, `RANLIB`, `NM`, and `STRIP` default to the same prefix. |

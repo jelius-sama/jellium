@@ -63,18 +63,7 @@ case "${TARGET_DIR}" in
 esac
 WORK_DIR="${JELLIUM_MPV_WORK_DIR:-${TARGET_DIR}/mpv-static/${TRIPLE}/${BUILD_DIR}}"
 SYSROOT="${PKG_CONFIG_SYSROOT_DIR:-}"
-
-if [ -n "${SYSROOT}" ]; then
-    # Install under a sysroot-relative prefix with DESTDIR=$SYSROOT so pkgconf
-    # resolves -I/-L paths accurately without double-prefixing the sysroot.
-    INSTALL_PREFIX="${JELLIUM_MPV_INSTALL_PREFIX:-/opt/jellium-mpv-static/${BUILD_DIR}}"
-    DESTDIR="${SYSROOT}"
-    EFFECTIVE_PREFIX="${SYSROOT}${INSTALL_PREFIX}"
-else
-    INSTALL_PREFIX="${JELLIUM_MPV_PREFIX:-${WORK_DIR}/prefix}"
-    DESTDIR=""
-    EFFECTIVE_PREFIX="${INSTALL_PREFIX}"
-fi
+PREFIX="${JELLIUM_MPV_PREFIX:-${WORK_DIR}/prefix}"
 
 IS_CROSS=0
 if [ "${TRIPLE}" != "${HOST_TRIPLE}" ] || [ -n "${SYSROOT}" ]; then
@@ -140,7 +129,7 @@ BASE_PC_LIBDIR="${PKG_CONFIG_LIBDIR:-}"
 if [ -z "${BASE_PC_LIBDIR}" ]; then
     BASE_PC_LIBDIR="$(pkg-config --variable pc_path pkg-config 2>/dev/null || echo '/usr/lib64/pkgconfig:/usr/share/pkgconfig')"
 fi
-export PKG_CONFIG_LIBDIR="${EFFECTIVE_PREFIX}/lib/pkgconfig:${BASE_PC_LIBDIR}"
+export PKG_CONFIG_LIBDIR="${PREFIX}/lib/pkgconfig:${BASE_PC_LIBDIR}"
 unset PKG_CONFIG_PATH
 
 # Check optional hardware decoding backends.
@@ -165,7 +154,7 @@ if [ "${FF_ARCH}" = "x86_64" ] && command -v nasm >/dev/null 2>&1; then
 fi
 
 # Fingerprint inputs so unchanged builds are skipped immediately.
-STAMP_FILE="${EFFECTIVE_PREFIX}/.jellium-mpv-stamp"
+STAMP_FILE="${PREFIX}/.jellium-mpv-stamp"
 FF_REV="$(git -C "${FFMPEG_SRC}" rev-parse HEAD)"
 ASS_REV="$(git -C "${LIBASS_SRC}" rev-parse HEAD)"
 PL_REV="$(git -C "${LIBPLACEBO_SRC}" rev-parse HEAD)"
@@ -173,7 +162,7 @@ MPV_REV="$(git -C "${MPV_SRC}" rev-parse HEAD)"
 STAMP_CONTENT="build=${BUILD_TYPE}
 triple=${TRIPLE}
 sysroot=${SYSROOT}
-install_prefix=${INSTALL_PREFIX}
+prefix=${PREFIX}
 cc=${CC_BIN}
 cflags=${EXTRA_CFLAGS}
 vaapi=${HAS_VAAPI}
@@ -186,15 +175,36 @@ mpv=${MPV_REV}
 "
 
 if [ -f "${STAMP_FILE}" ] && cmp -s "${STAMP_FILE}" <(printf '%s' "${STAMP_CONTENT}") \
-    && [ -f "${EFFECTIVE_PREFIX}/lib/libmpv.a" ] \
-    && [ -f "${EFFECTIVE_PREFIX}/lib/libplacebo.a" ] \
-    && [ -f "${EFFECTIVE_PREFIX}/lib/libass.a" ] \
-    && [ -f "${EFFECTIVE_PREFIX}/lib/libavcodec.a" ]; then
-    echo "=== Static mpv stack already up to date at ${EFFECTIVE_PREFIX} ==="
+    && [ -f "${PREFIX}/lib/libmpv.a" ] \
+    && [ -f "${PREFIX}/lib/libplacebo.a" ] \
+    && [ -f "${PREFIX}/lib/libass.a" ] \
+    && [ -f "${PREFIX}/lib/libavcodec.a" ]; then
+    echo "=== Static mpv stack already up to date at ${PREFIX} ==="
     exit 0
 fi
 
-mkdir -p "${WORK_DIR}" "${EFFECTIVE_PREFIX}/lib/pkgconfig"
+mkdir -p "${WORK_DIR}" "${PREFIX}/lib/pkgconfig"
+
+# When cross-compiling with PKG_CONFIG_SYSROOT_DIR, pkgconf prepends the sysroot
+# to absolute -I/-L paths even for our prefix inside target/. Wrap pkg-config
+# so the double-prefixed path is stripped back to PREFIX without writing to the
+# sysroot or /opt.
+PKG_CONFIG_BIN="$(command -v pkg-config)"
+if [ -n "${SYSROOT}" ]; then
+    PKG_CONFIG_WRAPPER="${WORK_DIR}/pkg-config-wrapper.sh"
+    cat > "${PKG_CONFIG_WRAPPER}" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+out="\$("${PKG_CONFIG_BIN}" "\$@")"
+bad="${SYSROOT%/}${PREFIX}"
+good="${PREFIX}"
+if [ -n "\${out}" ]; then
+    printf '%s\n' "\${out//"\${bad}"/"\${good}"}"
+fi
+EOF
+    chmod +x "${PKG_CONFIG_WRAPPER}"
+    PKG_CONFIG_BIN="${PKG_CONFIG_WRAPPER}"
+fi
 
 # Generate Meson cross-file when cross-compiling.
 MESON_CROSS_ARGS=()
@@ -205,12 +215,12 @@ if [ "${IS_CROSS}" -eq 1 ]; then
         LINK_FLAGS="${LINK_FLAGS} -fuse-ld=lld"
     fi
     python3 - "${CROSS_FILE}" "${CC_BIN}" "${CXX_BIN}" "${AR_BIN}" "${STRIP_BIN}" \
-        "${EXTRA_CFLAGS}" "${EXTRA_CXXFLAGS}" "${LINK_FLAGS}" \
+        "${PKG_CONFIG_BIN}" "${EXTRA_CFLAGS}" "${EXTRA_CXXFLAGS}" "${LINK_FLAGS}" \
         "${MESON_CPU_FAMILY}" "${MESON_CPU}" <<'PY'
 import shlex
 import sys
 
-out_path, cc, cxx, ar, strip, cflags, cxxflags, ldflags, cpu_family, cpu = sys.argv[1:]
+out_path, cc, cxx, ar, strip, pkgconfig, cflags, cxxflags, ldflags, cpu_family, cpu = sys.argv[1:]
 
 def toml_list(raw):
     items = shlex.split(raw)
@@ -221,7 +231,7 @@ c = {repr(cc)}
 cpp = {repr(cxx)}
 ar = {repr(ar)}
 strip = {repr(strip)}
-pkg-config = 'pkg-config'
+pkg-config = {repr(pkgconfig)}
 
 [built-in options]
 c_args = {toml_list(cflags)}
@@ -247,8 +257,9 @@ rm -rf "${FF_BUILD}"
 mkdir -p "${FF_BUILD}"
 
 FF_ARGS=(
-    "--prefix=${INSTALL_PREFIX}"
-    "--libdir=${INSTALL_PREFIX}/lib"
+    "--prefix=${PREFIX}"
+    "--libdir=${PREFIX}/lib"
+    "--pkg-config=${PKG_CONFIG_BIN}"
     --enable-static
     --disable-shared
     --enable-pic
@@ -311,11 +322,7 @@ fi
     cd "${FF_BUILD}"
     "${FFMPEG_SRC}/configure" "${FF_ARGS[@]}"
     make -j"${JOBS}"
-    if [ -n "${DESTDIR}" ]; then
-        make install "DESTDIR=${DESTDIR}"
-    else
-        make install
-    fi
+    make install
 )
 
 echo "=== Building static libass (${ASS_REV:0:12}, ${BUILD_TYPE}) for ${TRIPLE} ==="
@@ -327,7 +334,7 @@ if [ "${FF_ARCH}" = "x86_64" ] && [ "${HAS_NASM}" -eq 0 ]; then
 fi
 meson setup "${ASS_BUILD}" "${LIBASS_SRC}" \
     "${MESON_CROSS_ARGS[@]}" \
-    --prefix="${INSTALL_PREFIX}" \
+    --prefix="${PREFIX}" \
     --libdir=lib \
     --buildtype="${MESON_BUILDTYPE}" \
     --default-library=static \
@@ -340,11 +347,7 @@ meson setup "${ASS_BUILD}" "${LIBASS_SRC}" \
     -Dlibunibreak=disabled \
     "-Dasm=${ASS_ASM_OPT}"
 ninja -C "${ASS_BUILD}" -j"${JOBS}"
-if [ -n "${DESTDIR}" ]; then
-    meson install -C "${ASS_BUILD}" --no-rebuild --destdir "${DESTDIR}"
-else
-    meson install -C "${ASS_BUILD}" --no-rebuild
-fi
+meson install -C "${ASS_BUILD}" --no-rebuild
 
 echo "=== Building static libplacebo (${PL_REV:0:12}, ${BUILD_TYPE}) for ${TRIPLE} ==="
 if [ ! -d "${LIBPLACEBO_SRC}/3rdparty/fast_float/include" ]; then
@@ -355,7 +358,7 @@ PL_BUILD="${WORK_DIR}/libplacebo-build"
 rm -rf "${PL_BUILD}"
 meson setup "${PL_BUILD}" "${LIBPLACEBO_SRC}" \
     "${MESON_CROSS_ARGS[@]}" \
-    --prefix="${INSTALL_PREFIX}" \
+    --prefix="${PREFIX}" \
     --libdir=lib \
     --buildtype="${MESON_BUILDTYPE}" \
     --default-library=static \
@@ -374,11 +377,7 @@ meson setup "${PL_BUILD}" "${LIBPLACEBO_SRC}" \
     -Dunwind=disabled \
     -Dxxhash=disabled
 ninja -C "${PL_BUILD}" -j"${JOBS}"
-if [ -n "${DESTDIR}" ]; then
-    meson install -C "${PL_BUILD}" --no-rebuild --destdir "${DESTDIR}"
-else
-    meson install -C "${PL_BUILD}" --no-rebuild
-fi
+meson install -C "${PL_BUILD}" --no-rebuild
 
 echo "=== Building static mpv (${MPV_REV:0:12}, ${BUILD_TYPE}) for ${TRIPLE} ==="
 MPV_BUILD="${WORK_DIR}/mpv-build"
@@ -389,7 +388,7 @@ if [ "${HAS_VAAPI}" -eq 1 ]; then
 fi
 meson setup "${MPV_BUILD}" "${MPV_SRC}" \
     "${MESON_CROSS_ARGS[@]}" \
-    --prefix="${INSTALL_PREFIX}" \
+    --prefix="${PREFIX}" \
     --libdir=lib \
     --buildtype="${MESON_BUILDTYPE}" \
     --default-library=static \
@@ -438,13 +437,9 @@ meson setup "${MPV_BUILD}" "${MPV_SRC}" \
     -Dpipewire=auto \
     -Dzlib=enabled
 ninja -C "${MPV_BUILD}" -j"${JOBS}"
-if [ -n "${DESTDIR}" ]; then
-    meson install -C "${MPV_BUILD}" --no-rebuild --destdir "${DESTDIR}"
-else
-    meson install -C "${MPV_BUILD}" --no-rebuild
-fi
+meson install -C "${MPV_BUILD}" --no-rebuild
 
 # Sanity check pkg-config resolution for crates/mpv/build.rs.
-pkg-config --static --libs mpv >/dev/null
+"${PKG_CONFIG_BIN}" --static --libs mpv >/dev/null
 printf '%s' "${STAMP_CONTENT}" > "${STAMP_FILE}"
-echo "=== Static mpv stack ready at ${EFFECTIVE_PREFIX} ==="
+echo "=== Static mpv stack ready at ${PREFIX} ==="
