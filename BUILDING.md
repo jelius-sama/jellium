@@ -26,6 +26,7 @@ JELLIUM_BUILD=Release JELLIUM_STATIC_SQLITE=OFF make
 | --- | --- | --- | --- |
 | `JELLIUM_BUILD` | `Debug` | `Debug`, `Release` (case-insensitive) | Selects Cargo's build profile (`Release` passes `--release`). |
 | `JELLIUM_STATIC_SQLITE` | `ON` | `ON`, `OFF` (`1`/`0`, `true`/`false`, `yes`/`no`) | When `ON`, unsets `LIBSQLITE3_SYS_USE_PKG_CONFIG` so `rusqlite`'s bundled SQLite is linked statically. When `OFF`, exports `LIBSQLITE3_SYS_USE_PKG_CONFIG=1` to link the system `libsqlite3` via `pkg-config`. |
+| `JELLIUM_STATIC_MPV` | `OFF` | `ON`, `OFF` (`1`/`0`, `true`/`false`, `yes`/`no`) | Currently only `OFF` (dynamic system `libmpv`) is supported; setting `ON` fails the build until building `libmpv.a` from the `Makefile` is implemented. |
 
 Standard Make variables are also accepted:
 
@@ -65,8 +66,7 @@ Applies when `mpv`'s `mpv` Cargo feature is enabled (enabled by default).
 | Variable | Default | Description |
 | --- | --- | --- |
 | `JELLIUM_MPV_LIB` | `mpv` | Library name passed to `cargo:rustc-link-lib`. |
-| `JELLIUM_MPV_LIB_DIR` | *(unset)* | Optional directory passed to `cargo:rustc-link-search=native=...`. |
-| `JELLIUM_STATIC_MPV` | `OFF` | `ON`, `OFF` (`1`/`0`, `true`/`false`, `yes`/`no`). When `ON`, links `static=<JELLIUM_MPV_LIB>` instead of a dynamic library. |
+| `JELLIUM_STATIC_MPV` | `OFF` | `ON`, `OFF` (`1`/`0`, `true`/`false`, `yes`/`no`). Internal link-mode switch; when using `Makefile`, `ON` currently fails because static `libmpv` builds are not supported yet. |
 
 ## Examples
 
@@ -89,14 +89,3 @@ JELLIUM_STATIC_SQLITE=OFF \
 CARGO_FLAGS="--locked" \
 make build
 ```
-
-Custom `libmpv` location with static `libmpv.a`:
-
-```sh
-JELLIUM_BUILD=Release \
-JELLIUM_STATIC_MPV=ON \
-JELLIUM_MPV_LIB_DIR="/opt/mpv-static/lib" \
-make build
-```
-
-*(When linking `libmpv.a` statically, its own transitive static/dynamic dependencies still need to be supplied to the linker via `RUSTFLAGS`.)*
