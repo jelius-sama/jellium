@@ -270,18 +270,21 @@ email patch guide.
 
 ## License
 
-Jellium is free software under the **GNU General Public License v3** (or, at
-your option, any later version). Full text: [LICENSE](LICENSE).
+Jellium is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version — the full text is in [LICENSE](LICENSE).
 
-- Icons in `assets/icons` bundle the
-  [Solar icon set](https://github.com/480-Design/Solar-Icon-Set) (CC BY 4.0),
-  Lucide (ISC), Iconoir (MIT), and Remix Icon (Apache-2.0); each pack keeps
-  its license beside its files.
-- The Inter faces in `assets/fonts` are bundled under the
-  [SIL Open Font License](https://scripts.sil.org/OFL); their license travels
-  beside them.
-- The Catppuccin Mocha and Latte palettes in `assets/themes` are bundled under
-  the MIT License (`assets/themes/LICENSE`).
-- Project logos and names are trademarks of Jelius Basumatary
-  <personal@jelius.dev>; see [`TRADEMARKS.md`](./TRADEMARKS.md) for usage rules
-  in forks and derivative works.
+The icons in `assets/icons` bundle the
+[Solar icon set](https://github.com/480-Design/Solar-Icon-Set) (CC BY 4.0),
+Lucide (ISC), Iconoir (MIT), and Remix Icon (Apache-2.0); each pack keeps its
+license beside its files.
+
+The Inter faces in `assets/fonts` are bundled under the
+[SIL Open Font License](https://scripts.sil.org/OFL); their license travels
+beside them.
+
+The Catppuccin Mocha and Latte palettes in `assets/themes` are bundled under
+the MIT License (`assets/themes/LICENSE`).
+
+Project logos and names are trademarks of Jelius Basumatary <personal@jelius.dev>; see [`TRADEMARKS.md`](./TRADEMARKS.md) for usage rules in forks and derivative works.
