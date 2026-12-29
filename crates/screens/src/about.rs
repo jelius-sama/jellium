@@ -118,7 +118,7 @@ struct BuildInfo {
 impl BuildInfo {
     fn collect(server_version: Option<&str>, window: &Window) -> Self {
         let version = env!("CARGO_PKG_VERSION").to_owned();
-        let commit = option_env!("JELLIUM_COMMIT")
+        let commit = option_env!("JELLIUM_BUILD_COMMIT")
             .map(str::trim)
             .filter(|s| return !s.is_empty())
             .unwrap_or(UNKNOWN)
@@ -128,7 +128,7 @@ impl BuildInfo {
             .filter(|s| return !s.is_empty())
             .unwrap_or(UNKNOWN)
             .to_owned();
-        let channel = env!("JELLIUM_CHANNEL").trim().to_owned();
+        let channel = env!("JELLIUM_BUILD_CHANNEL").trim().to_owned();
         let jellyfin_server = server_version
             .map(str::trim)
             .filter(|s| return !s.is_empty())

@@ -16,13 +16,19 @@ const BASE: &str = "lucide";
 const KIND: &str = "svg";
 
 fn main() {
-    let assets = workspace().join("assets/icons");
+    println!("cargo:rerun-if-env-changed=JELLIUM_ICONS_DIR");
+    println!("cargo:rerun-if-env-changed=JELLIUM_ICON_BASE_PACK");
+    println!("cargo:rerun-if-env-changed=JELLIUM_ICON_KIND");
+
+    let base_pack = env_or_default("JELLIUM_ICON_BASE_PACK", BASE);
+    let kind = env_or_default("JELLIUM_ICON_KIND", KIND);
+    let assets = resolve_path(workspace(), "JELLIUM_ICONS_DIR", "assets/icons");
     // A new icon file does not change any path the script already named, so the whole
     // folder is named besides them and the registry regenerates when the assets gain one.
     println!("cargo:rerun-if-changed={}", assets.display());
 
-    let mut packs: Vec<(String, Vec<PathBuf>)> = folders(&assets);
-    packs.sort_by_key(|(id, _)| (id != BASE, id.clone()));
+    let mut packs: Vec<(String, Vec<PathBuf>)> = folders(&assets, &kind);
+    packs.sort_by_key(|(id, _)| return (id != &base_pack, id.clone()));
 
     let mut icons = String::new();
     let mut declared = String::new();
@@ -34,18 +40,18 @@ fn main() {
         // The registry looks an icon up by name with a binary search, so a pack's entries
         // stand in name order: a path carries its extension, and `play.svg` stands after
         // `play-filled.svg` by bytes while `play` stands before it by name.
-        sorted.sort_by(|a, b| a.file_stem().cmp(&b.file_stem()));
+        sorted.sort_by(|a, b| return a.file_stem().cmp(&b.file_stem()));
         for file in &sorted {
             let name = file
                 .file_stem()
-                .and_then(|stem| stem.to_str())
+                .and_then(|stem| return stem.to_str())
                 .expect("an icon file names itself in utf-8")
                 .to_owned();
-            let path = format!("icons/{id}/{name}.{KIND}");
+            let path = format!("icons/{id}/{name}.{kind}");
             // The icon is staged into the output directory, since an include path inside the
             // generated file resolves from there and an absolute one would not travel between
             // checkouts that share a target directory.
-            let staged = staged(file, id, &name);
+            let staged = staged(file, id, &name, &kind);
             writeln!(
                 icons,
                 "    Icon {{ name: {name:?}, path: {path:?}, bytes: include_bytes!(concat!(env!(\"OUT_DIR\"), {staged:?})) }},"
@@ -82,9 +88,33 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
 }
 
-/// The folders directly inside `assets/icons`, each with the icon files it holds. Loose
+/// Returns the trimmed value of `name` when set and non-empty, otherwise `default`.
+fn env_or_default(name: &str, default: &str) -> String {
+    let raw = match env::var(name) {
+        Ok(val) => val,
+        Err(_) => return default.to_owned(),
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return default.to_owned();
+    }
+    return trimmed.to_owned();
+}
+
+/// Resolves a path from `name` (falling back to `default`), interpreting relative paths
+/// against `base`.
+fn resolve_path(base: PathBuf, name: &str, default: &str) -> PathBuf {
+    let value = env_or_default(name, default);
+    let path = PathBuf::from(value);
+    if path.is_absolute() {
+        return path;
+    }
+    return base.join(path);
+}
+
+/// The folders directly inside the icons root, each with the icon files it holds. Loose
 /// files, such as the license and this folder's readme, are left out.
-fn folders(assets: &PathBuf) -> Vec<(String, Vec<PathBuf>)> {
+fn folders(assets: &PathBuf, kind: &str) -> Vec<(String, Vec<PathBuf>)> {
     let read = match fs::read_dir(assets) {
         Ok(read) => read,
         Err(err) => {
@@ -101,7 +131,7 @@ fn folders(assets: &PathBuf) -> Vec<(String, Vec<PathBuf>)> {
         if !path.is_dir() {
             continue;
         }
-        let id = match path.file_name().and_then(|name| name.to_str()) {
+        let id = match path.file_name().and_then(|name| return name.to_str()) {
             Some(id) => id.to_owned(),
             None => continue,
         };
@@ -116,8 +146,8 @@ fn folders(assets: &PathBuf) -> Vec<(String, Vec<PathBuf>)> {
                 Err(err) => panic!("cannot read an entry of {}: {err}", path.display()),
             };
             let path = file.path();
-            let is_svg = path.extension().is_some_and(|kind| kind == KIND);
-            if is_svg {
+            let is_icon = path.extension().is_some_and(|ext| return ext == kind);
+            if is_icon {
                 files.push(path);
             }
         }
@@ -135,15 +165,15 @@ fn workspace() -> PathBuf {
 /// Copies `file` into the output directory under its pack and name, and answers the path
 /// that reads it back from there, relative to the output directory the generated file
 /// prefixes itself.
-fn staged(file: &PathBuf, pack: &str, name: &str) -> String {
+fn staged(file: &PathBuf, pack: &str, name: &str, kind: &str) -> String {
     let out = PathBuf::from(env::var("OUT_DIR").expect("cargo sets the output"));
     let folder = out.join("icons").join(pack);
     if let Err(err) = fs::create_dir_all(&folder) {
         panic!("cannot make {}: {err}", folder.display());
     }
-    let copy = folder.join(format!("{name}.{KIND}"));
+    let copy = folder.join(format!("{name}.{kind}"));
     if let Err(err) = fs::copy(file, &copy) {
         panic!("cannot stage {}: {err}", file.display());
     }
-    return format!("/icons/{pack}/{name}.{KIND}");
+    return format!("/icons/{pack}/{name}.{kind}");
 }
