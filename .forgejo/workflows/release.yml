@@ -92,11 +92,10 @@ jobs:
             libxkbcommon-devel.x86_64 \
             libxkbcommon-x11-devel.x86_64 \
             libxcb-devel.x86_64 \
-            wayland-devel.x86_64 \
-            sqlite-devel.x86_64
+            wayland-devel.x86_64
           test -e /usr/lib64/libxcb.so
           PKG_CONFIG_LIBDIR="/usr/lib64/pkgconfig:/usr/share/pkgconfig" \
-            pkg-config --libs --cflags freetype2 fontconfig xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl sqlite3 >/dev/null
+            pkg-config --libs --cflags freetype2 fontconfig xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl >/dev/null
 
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -190,8 +189,7 @@ jobs:
               libxkbcommon-devel \
               libxkbcommon-x11-devel \
               libxcb-devel \
-              wayland-devel \
-              sqlite-devel
+              wayland-devel
 
             (
               unset CFLAGS CXXFLAGS LDFLAGS
@@ -199,7 +197,6 @@ jobs:
               export PKG_CONFIG_LIBDIR="${sysroot}/usr/lib64/pkgconfig:${sysroot}/usr/share/pkgconfig"
               export PKG_CONFIG_DIR=""
               export PKG_CONFIG_ALLOW_CROSS=1
-              export LIBSQLITE3_SYS_USE_PKG_CONFIG=1
 
               local cc_suffix="${triple//-/_}"
               local clang_triple="${triple/#riscv64gc-/riscv64-}"
@@ -225,7 +222,7 @@ jobs:
               echo 'int main(void) { return 0; }' | \
                 clang -x c - --target="${clang_triple}" --sysroot="${sysroot}" \
                   --gcc-install-dir="${gcc_dir}" -fuse-ld=lld -pie -o /dev/null
-              pkg-config --libs --cflags freetype2 fontconfig xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl sqlite3 >/dev/null
+              pkg-config --libs --cflags freetype2 fontconfig xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl >/dev/null
               cargo build --locked --release --target "${triple}"
             )
 
@@ -247,7 +244,6 @@ jobs:
           echo "=== Building linux/amd64 (x86_64-unknown-linux-gnu) ==="
           (
             export PKG_CONFIG_LIBDIR="/usr/lib64/pkgconfig:/usr/share/pkgconfig"
-            export LIBSQLITE3_SYS_USE_PKG_CONFIG=1
             cargo build --locked --release --target x86_64-unknown-linux-gnu
           )
           package_target amd64 x86_64-unknown-linux-gnu strip
