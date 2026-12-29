@@ -74,8 +74,11 @@ fn emit_static_mpv_links(lib: &str) {
 
 #[cfg(feature = "mpv")]
 fn default_mpv_prefix() -> PathBuf {
+    let profile = env_non_empty("PROFILE").unwrap_or_else(|| return "debug".to_owned());
     if let Some(sysroot) = env_non_empty("PKG_CONFIG_SYSROOT_DIR") {
-        return PathBuf::from(sysroot).join("opt/jellium-mpv-static");
+        return PathBuf::from(sysroot)
+            .join("opt/jellium-mpv-static")
+            .join(profile);
     }
     let target = env_non_empty("TARGET").unwrap_or_else(|| return "unknown".to_owned());
     let target_dir = env_non_empty("CARGO_TARGET_DIR").unwrap_or_else(|| {
@@ -88,6 +91,7 @@ fn default_mpv_prefix() -> PathBuf {
     return PathBuf::from(target_dir)
         .join("mpv-static")
         .join(target)
+        .join(profile)
         .join("prefix");
 }
 

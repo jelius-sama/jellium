@@ -33,6 +33,26 @@ if ! command -v rustc >/dev/null 2>&1 && [ -z "${JELLIUM_MPV_TRIPLE:-}" ]; then
     exit 1
 fi
 
+BUILD_RAW="${JELLIUM_BUILD:-Debug}"
+case "${BUILD_RAW}" in
+    Debug|debug|DEBUG)
+        BUILD_TYPE="Debug"
+        BUILD_DIR="debug"
+        MESON_BUILDTYPE="debug"
+        FF_BUILD_ARGS=(--enable-debug=3 --disable-optimizations --disable-stripping)
+        ;;
+    Release|release|RELEASE)
+        BUILD_TYPE="Release"
+        BUILD_DIR="release"
+        MESON_BUILDTYPE="release"
+        FF_BUILD_ARGS=(--disable-debug)
+        ;;
+    *)
+        echo "ERROR: Invalid JELLIUM_BUILD='${BUILD_RAW}' (expected Debug or Release)" >&2
+        exit 1
+        ;;
+esac
+
 HOST_TRIPLE="$(rustc -vV | awk '/^host:/{print $2}')"
 TRIPLE="${JELLIUM_MPV_TRIPLE:-${HOST_TRIPLE}}"
 TRIPLE_UNDER="${TRIPLE//-/_}"
@@ -41,13 +61,13 @@ case "${TARGET_DIR}" in
     /*) ;;
     *) TARGET_DIR="${ROOT_DIR}/${TARGET_DIR}" ;;
 esac
-WORK_DIR="${JELLIUM_MPV_WORK_DIR:-${TARGET_DIR}/mpv-static/${TRIPLE}}"
+WORK_DIR="${JELLIUM_MPV_WORK_DIR:-${TARGET_DIR}/mpv-static/${TRIPLE}/${BUILD_DIR}}"
 SYSROOT="${PKG_CONFIG_SYSROOT_DIR:-}"
 
 if [ -n "${SYSROOT}" ]; then
     # Install under a sysroot-relative prefix with DESTDIR=$SYSROOT so pkgconf
     # resolves -I/-L paths accurately without double-prefixing the sysroot.
-    INSTALL_PREFIX="${JELLIUM_MPV_INSTALL_PREFIX:-/opt/jellium-mpv-static}"
+    INSTALL_PREFIX="${JELLIUM_MPV_INSTALL_PREFIX:-/opt/jellium-mpv-static/${BUILD_DIR}}"
     DESTDIR="${SYSROOT}"
     EFFECTIVE_PREFIX="${SYSROOT}${INSTALL_PREFIX}"
 else
@@ -150,7 +170,8 @@ FF_REV="$(git -C "${FFMPEG_SRC}" rev-parse HEAD)"
 ASS_REV="$(git -C "${LIBASS_SRC}" rev-parse HEAD)"
 PL_REV="$(git -C "${LIBPLACEBO_SRC}" rev-parse HEAD)"
 MPV_REV="$(git -C "${MPV_SRC}" rev-parse HEAD)"
-STAMP_CONTENT="triple=${TRIPLE}
+STAMP_CONTENT="build=${BUILD_TYPE}
+triple=${TRIPLE}
 sysroot=${SYSROOT}
 install_prefix=${INSTALL_PREFIX}
 cc=${CC_BIN}
@@ -220,7 +241,7 @@ PY
     MESON_CROSS_ARGS=(--cross-file "${CROSS_FILE}")
 fi
 
-echo "=== Building static FFmpeg (${FF_REV:0:12}) for ${TRIPLE} ==="
+echo "=== Building static FFmpeg (${FF_REV:0:12}, ${BUILD_TYPE}) for ${TRIPLE} ==="
 FF_BUILD="${WORK_DIR}/ffmpeg-build"
 rm -rf "${FF_BUILD}"
 mkdir -p "${FF_BUILD}"
@@ -234,7 +255,7 @@ FF_ARGS=(
     --enable-gpl
     --disable-programs
     --disable-doc
-    --disable-debug
+    "${FF_BUILD_ARGS[@]}"
     --disable-avdevice
     --disable-encoders
     --disable-muxers
@@ -297,7 +318,7 @@ fi
     fi
 )
 
-echo "=== Building static libass (${ASS_REV:0:12}) for ${TRIPLE} ==="
+echo "=== Building static libass (${ASS_REV:0:12}, ${BUILD_TYPE}) for ${TRIPLE} ==="
 ASS_BUILD="${WORK_DIR}/libass-build"
 rm -rf "${ASS_BUILD}"
 ASS_ASM_OPT="auto"
@@ -308,7 +329,7 @@ meson setup "${ASS_BUILD}" "${LIBASS_SRC}" \
     "${MESON_CROSS_ARGS[@]}" \
     --prefix="${INSTALL_PREFIX}" \
     --libdir=lib \
-    --buildtype=release \
+    --buildtype="${MESON_BUILDTYPE}" \
     --default-library=static \
     -Dtest=disabled \
     -Dcompare=disabled \
@@ -325,7 +346,7 @@ else
     meson install -C "${ASS_BUILD}" --no-rebuild
 fi
 
-echo "=== Building static libplacebo (${PL_REV:0:12}) for ${TRIPLE} ==="
+echo "=== Building static libplacebo (${PL_REV:0:12}, ${BUILD_TYPE}) for ${TRIPLE} ==="
 if [ ! -d "${LIBPLACEBO_SRC}/3rdparty/fast_float/include" ]; then
     echo "WARNING: libplacebo nested submodules missing (3rdparty/fast_float)." >&2
     echo "Run: git submodule update --init --recursive --depth 1" >&2
@@ -336,7 +357,7 @@ meson setup "${PL_BUILD}" "${LIBPLACEBO_SRC}" \
     "${MESON_CROSS_ARGS[@]}" \
     --prefix="${INSTALL_PREFIX}" \
     --libdir=lib \
-    --buildtype=release \
+    --buildtype="${MESON_BUILDTYPE}" \
     --default-library=static \
     -Dvulkan=disabled \
     -Dopengl=disabled \
@@ -359,7 +380,7 @@ else
     meson install -C "${PL_BUILD}" --no-rebuild
 fi
 
-echo "=== Building static mpv (${MPV_REV:0:12}) for ${TRIPLE} ==="
+echo "=== Building static mpv (${MPV_REV:0:12}, ${BUILD_TYPE}) for ${TRIPLE} ==="
 MPV_BUILD="${WORK_DIR}/mpv-build"
 rm -rf "${MPV_BUILD}"
 MPV_VAAPI_ARGS=(-Ddrm=disabled -Dvaapi=disabled)
@@ -370,7 +391,7 @@ meson setup "${MPV_BUILD}" "${MPV_SRC}" \
     "${MESON_CROSS_ARGS[@]}" \
     --prefix="${INSTALL_PREFIX}" \
     --libdir=lib \
-    --buildtype=release \
+    --buildtype="${MESON_BUILDTYPE}" \
     --default-library=static \
     -Dlibmpv=true \
     -Dcplayer=false \
