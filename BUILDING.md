@@ -3,13 +3,14 @@
 All build-time configuration in Jellium uses `JELLIUM_*` environment variables.
 When a variable is unset or empty (whitespace-only), its default value is used.
 
-Use the root [`Makefile`](Makefile) wrapper so `JELLIUM_BUILD` and
-`JELLIUM_STATIC_SQLITE` are translated consistently for Cargo:
+Use the root [`Makefile`](Makefile) wrapper so `JELLIUM_BUILD`,
+`JELLIUM_STATIC_SQLITE`, and `JELLIUM_STATIC_MPV` are translated consistently
+for Cargo:
 
 ```sh
 make
 JELLIUM_BUILD=Release make
-JELLIUM_BUILD=Release JELLIUM_STATIC_SQLITE=ON make
+JELLIUM_BUILD=Release JELLIUM_STATIC_SQLITE=ON JELLIUM_STATIC_MPV=ON make
 ```
 
 > Why a `Makefile`? Cargo does not support `-D...` flags, does not allow a
@@ -26,7 +27,7 @@ JELLIUM_BUILD=Release JELLIUM_STATIC_SQLITE=ON make
 | --- | --- | --- | --- |
 | `JELLIUM_BUILD` | `Debug` | `Debug`, `Release` (case-insensitive) | Selects Cargo's build profile (`Release` passes `--release`). |
 | `JELLIUM_STATIC_SQLITE` | `OFF` | `ON`, `OFF` (`1`/`0`, `true`/`false`, `yes`/`no`) | When `OFF` (default), exports `LIBSQLITE3_SYS_USE_PKG_CONFIG=1` to link the system `libsqlite3` via `pkg-config`. When `ON`, unsets `LIBSQLITE3_SYS_USE_PKG_CONFIG` so `rusqlite`'s bundled SQLite is linked statically. |
-| `JELLIUM_STATIC_MPV` | `OFF` | `ON`, `OFF` (`1`/`0`, `true`/`false`, `yes`/`no`) | Currently only `OFF` (dynamic system `libmpv`) is supported; setting `ON` fails the build until building `libmpv.a` from the `Makefile` is implemented. |
+| `JELLIUM_STATIC_MPV` | `OFF` | `ON`, `OFF` (`1`/`0`, `true`/`false`, `yes`/`no`) | When `OFF` (default), links dynamically against the system `libmpv`. When `ON`, builds FFmpeg, `libass`, `libplacebo`, and `libmpv` statically from `third_party/` submodules via `scripts/build-mpv-static.sh` (requires `git submodule update --init --recursive --depth 1`, `meson`, `ninja`, `python3`, `make`, and optionally `nasm` on `x86_64`). System `glibc`, TLS (`gnutls`), font/shaping (`freetype2`, `fontconfig`, `fribidi`, `harfbuzz`), optional `libva`/`libdrm`, and audio backends (`alsa`/`pulse`/`pipewire`) remain dynamic. |
 
 Standard Make variables are also accepted:
 
@@ -43,7 +44,8 @@ Standard Make variables are also accepted:
 
 Available targets:
 
-- `make build` (default) — compile Jellium.
+- `make build` (default) — compile Jellium (building the static `mpv` stack first when `JELLIUM_STATIC_MPV=ON`).
+- `make mpv-static` — build only the static `FFmpeg`/`libass`/`libplacebo`/`libmpv` stack (no-op when `JELLIUM_STATIC_MPV=OFF`).
 - `make run` — build and run Jellium (pass binary args via `RUN_ARGS`).
 - `make check` — run `cargo check`.
 - `make test` — run `cargo test`.
@@ -83,15 +85,18 @@ Applies when `mpv`'s `mpv` Cargo feature is enabled (enabled by default).
 | Variable | Default | Description |
 | --- | --- | --- |
 | `JELLIUM_MPV_LIB` | `mpv` | Library name passed to `cargo:rustc-link-lib`. |
-| `JELLIUM_STATIC_MPV` | `OFF` | `ON`, `OFF` (`1`/`0`, `true`/`false`, `yes`/`no`). Internal link-mode switch; when using `Makefile`, `ON` currently fails because static `libmpv` builds are not supported yet. |
+| `JELLIUM_STATIC_MPV` | `OFF` | `ON`, `OFF` (`1`/`0`, `true`/`false`, `yes`/`no`). When `ON`, resolves `mpv.pc` with `pkg-config --libs --static mpv` from `JELLIUM_MPV_PREFIX`, linking archives present in that prefix statically and leaving system libraries dynamic. |
+| `JELLIUM_MPV_PREFIX` | `target/mpv-static/<target>/prefix` (or `<PKG_CONFIG_SYSROOT_DIR>/opt/jellium-mpv-static` when cross-compiling) | Prefix containing the installed static `libmpv.a`, `libplacebo.a`, `libass.a`, `libav*.a`, and `.pc` files. |
 
 ## Examples
 
-Standard release build with bundled SQLite and explicit metadata:
+Standard release build with bundled SQLite, static `mpv`, and explicit metadata:
 
 ```sh
+git submodule update --init --recursive --depth 1
 JELLIUM_BUILD=Release \
 JELLIUM_STATIC_SQLITE=ON \
+JELLIUM_STATIC_MPV=ON \
 JELLIUM_BUILD_COMMIT="$(git rev-parse --short HEAD)" \
 JELLIUM_BUILD_DATE="$(date -u +%Y-%m-%d)" \
 JELLIUM_BUILD_CHANNEL="Official release" \

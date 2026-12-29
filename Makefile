@@ -50,34 +50,56 @@ _JELLIUM_STATIC_MPV_RAW := $(if $(strip $(JELLIUM_STATIC_MPV)),$(strip $(JELLIUM
 ifneq ($(words $(_JELLIUM_STATIC_MPV_RAW)),1)
   $(error Invalid JELLIUM_STATIC_MPV='$(_JELLIUM_STATIC_MPV_RAW)' (expected ON or OFF))
 endif
+_TARGET_DIR := $(if $(strip $(CARGO_TARGET_DIR)),$(strip $(CARGO_TARGET_DIR)),target)
 ifeq ($(filter ON on On 1 true TRUE True yes YES Yes,$(_JELLIUM_STATIC_MPV_RAW)),$(_JELLIUM_STATIC_MPV_RAW))
-  $(error JELLIUM_STATIC_MPV=ON is not supported yet)
-else ifneq ($(filter OFF off Off 0 false FALSE False no NO No,$(_JELLIUM_STATIC_MPV_RAW)),$(_JELLIUM_STATIC_MPV_RAW))
+  _MPV_STATIC_ENABLED := 1
+  _MPV_TRIPLE := $(shell printf '%s\n' '$(CARGO_FLAGS)' | awk '{for (i=1;i<=NF;i++) if ($$i=="--target" && i<NF) {print $$(i+1); exit} else if ($$i ~ /^--target=/) {sub(/^--target=/,"",$$i); print $$i; exit}}')
+  ifeq ($(strip $(_MPV_TRIPLE)),)
+    _MPV_TRIPLE := $(shell rustc -vV 2>/dev/null | awk '/^host:/{print $$2}')
+  endif
+  ifneq ($(strip $(PKG_CONFIG_SYSROOT_DIR)),)
+    _MPV_EFFECTIVE_PREFIX := $(strip $(PKG_CONFIG_SYSROOT_DIR))/opt/jellium-mpv-static
+  else ifneq ($(strip $(JELLIUM_MPV_PREFIX)),)
+    _MPV_EFFECTIVE_PREFIX := $(strip $(JELLIUM_MPV_PREFIX))
+  else
+    _MPV_EFFECTIVE_PREFIX := $(CURDIR)/$(_TARGET_DIR)/mpv-static/$(_MPV_TRIPLE)/prefix
+  endif
+  _MPV_ENV := JELLIUM_STATIC_MPV=ON JELLIUM_MPV_PREFIX="$(_MPV_EFFECTIVE_PREFIX)"
+else ifeq ($(filter OFF off Off 0 false FALSE False no NO No,$(_JELLIUM_STATIC_MPV_RAW)),$(_JELLIUM_STATIC_MPV_RAW))
+  _MPV_STATIC_ENABLED := 0
+  _MPV_ENV := JELLIUM_STATIC_MPV=OFF
+else
   $(error Invalid JELLIUM_STATIC_MPV='$(_JELLIUM_STATIC_MPV_RAW)' (expected ON or OFF))
 endif
 
-_TARGET_DIR := $(if $(strip $(CARGO_TARGET_DIR)),$(strip $(CARGO_TARGET_DIR)),target)
 _BIN_PATH := $(_TARGET_DIR)/$(_PROFILE_DIR)/jellium
 _RUN_SEP := $(if $(strip $(RUN_ARGS)),-- $(RUN_ARGS),)
 
-.PHONY: all build run check test clippy install uninstall clean
+.PHONY: all mpv-static build run check test clippy install uninstall clean
 
 all: build
 
-build:
-	$(_SQLITE_ENV) $(CARGO) build $(_PROFILE_FLAG) $(CARGO_FLAGS)
+mpv-static:
+ifeq ($(_MPV_STATIC_ENABLED),1)
+	JELLIUM_MPV_TRIPLE="$(_MPV_TRIPLE)" \
+	JELLIUM_MPV_PREFIX="$(_MPV_EFFECTIVE_PREFIX)" \
+	./scripts/build-mpv-static.sh
+endif
 
-run:
-	$(_SQLITE_ENV) $(CARGO) run $(_PROFILE_FLAG) $(CARGO_FLAGS) $(_RUN_SEP)
+build: mpv-static
+	$(_SQLITE_ENV) $(_MPV_ENV) $(CARGO) build $(_PROFILE_FLAG) $(CARGO_FLAGS)
 
-check:
-	$(_SQLITE_ENV) $(CARGO) check $(_PROFILE_FLAG) $(CARGO_FLAGS)
+run: mpv-static
+	$(_SQLITE_ENV) $(_MPV_ENV) $(CARGO) run $(_PROFILE_FLAG) $(CARGO_FLAGS) $(_RUN_SEP)
 
-test:
-	$(_SQLITE_ENV) $(CARGO) test $(_PROFILE_FLAG) $(CARGO_FLAGS)
+check: mpv-static
+	$(_SQLITE_ENV) $(_MPV_ENV) $(CARGO) check $(_PROFILE_FLAG) $(CARGO_FLAGS)
 
-clippy:
-	$(_SQLITE_ENV) $(CARGO) clippy $(_PROFILE_FLAG) $(CARGO_FLAGS) --all-targets
+test: mpv-static
+	$(_SQLITE_ENV) $(_MPV_ENV) $(CARGO) test $(_PROFILE_FLAG) $(CARGO_FLAGS)
+
+clippy: mpv-static
+	$(_SQLITE_ENV) $(_MPV_ENV) $(CARGO) clippy $(_PROFILE_FLAG) $(CARGO_FLAGS) --all-targets
 
 install:
 	@test -x "$(_BIN_PATH)" || $(MAKE) build
