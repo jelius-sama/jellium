@@ -79,6 +79,7 @@ jobs:
             lld \
             mold \
             gcc \
+            make \
             pkgconf-pkg-config \
             binutils \
             binutils-aarch64-linux-gnu \
@@ -123,6 +124,9 @@ jobs:
 
           TAG="${{ forgejo.ref_name }}"
           FEDORA_VER="$(rpm -E %fedora)"
+          export JELLIUM_BUILD="Release"
+          export JELLIUM_STATIC_SQLITE="ON"
+          export JELLIUM_STATIC_MPV="OFF"
           export JELLIUM_BUILD_COMMIT="$(git rev-parse --short HEAD)"
           export JELLIUM_BUILD_DATE="$(date -u +%Y-%m-%d)"
           export JELLIUM_BUILD_CHANNEL="Official release"
@@ -223,7 +227,7 @@ jobs:
                 clang -x c - --target="${clang_triple}" --sysroot="${sysroot}" \
                   --gcc-install-dir="${gcc_dir}" -fuse-ld=lld -pie -o /dev/null
               pkg-config --libs --cflags freetype2 fontconfig xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl >/dev/null
-              cargo build --locked --release --target "${triple}"
+              make build CARGO_FLAGS="--locked --target ${triple}"
             )
 
             package_target "${out_arch}" "${triple}" "${binutils_prefix}-strip"
@@ -244,7 +248,7 @@ jobs:
           echo "=== Building linux/amd64 (x86_64-unknown-linux-gnu) ==="
           (
             export PKG_CONFIG_LIBDIR="/usr/lib64/pkgconfig:/usr/share/pkgconfig"
-            cargo build --locked --release --target x86_64-unknown-linux-gnu
+            make build CARGO_FLAGS="--locked --target x86_64-unknown-linux-gnu"
           )
           package_target amd64 x86_64-unknown-linux-gnu strip
 
