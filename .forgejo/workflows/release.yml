@@ -201,14 +201,15 @@ jobs:
               export LIBSQLITE3_SYS_USE_PKG_CONFIG=1
 
               local cc_suffix="${triple//-/_}"
+              local clang_triple="${triple/#riscv64gc-/riscv64-}"
               export "CC_${cc_suffix}=clang"
               export "CXX_${cc_suffix}=clang++"
-              export "CFLAGS_${cc_suffix}=--target=${triple} --sysroot=${sysroot}"
-              export "CXXFLAGS_${cc_suffix}=--target=${triple} --sysroot=${sysroot}"
+              export "CFLAGS_${cc_suffix}=--target=${clang_triple} --sysroot=${sysroot}"
+              export "CXXFLAGS_${cc_suffix}=--target=${clang_triple} --sysroot=${sysroot}"
               export "AR_${cc_suffix}=${binutils_prefix}-ar"
 
               export "CARGO_TARGET_${env_triple}_LINKER=clang"
-              export "CARGO_TARGET_${env_triple}_RUSTFLAGS=-C link-arg=--target=${triple} -C link-arg=--sysroot=${sysroot} -C link-arg=-fuse-ld=lld -C link-arg=-Wl,--allow-shlib-undefined -C link-arg=-Wl,--build-id=sha1"
+              export "CARGO_TARGET_${env_triple}_RUSTFLAGS=-C link-arg=--target=${clang_triple} -C link-arg=--sysroot=${sysroot} -C link-arg=-fuse-ld=lld -C link-arg=-Wl,--allow-shlib-undefined -C link-arg=-Wl,--build-id=sha1"
 
               pkg-config --libs --cflags freetype2 fontconfig xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl sqlite3 >/dev/null
               cargo build --locked --release --target "${triple}"
@@ -216,6 +217,17 @@ jobs:
 
             package_target "${out_arch}" "${triple}" "${binutils_prefix}-strip"
           }
+
+          # linux/riscv64 (Fedora RISC-V SIG Koji dist repo, unsigned over HTTPS)
+          # Built first so any riscv64 failure surfaces before longer builds.
+          build_sysroot_target \
+            riscv64 \
+            riscv64 \
+            riscv64gc-unknown-linux-gnu \
+            RISCV64GC_UNKNOWN_LINUX_GNU \
+            riscv64-linux-gnu \
+            fedora-riscv \
+            "https://riscv-koji.fedoraproject.org/repos-dist/f${FEDORA_VER}/latest/riscv64/"
 
           # linux/amd64 (native host build; uses .cargo/config.toml clang + mold)
           echo "=== Building linux/amd64 (x86_64-unknown-linux-gnu) ==="
@@ -241,16 +253,6 @@ jobs:
             powerpc64le-unknown-linux-gnu \
             POWERPC64LE_UNKNOWN_LINUX_GNU \
             powerpc64le-linux-gnu
-
-          # linux/riscv64 (Fedora RISC-V SIG Koji dist repo, unsigned over HTTPS)
-          build_sysroot_target \
-            riscv64 \
-            riscv64 \
-            riscv64gc-unknown-linux-gnu \
-            RISCV64GC_UNKNOWN_LINUX_GNU \
-            riscv64-linux-gnu \
-            fedora-riscv \
-            "https://riscv-koji.fedoraproject.org/repos-dist/f${FEDORA_VER}/latest/riscv64/"
 
           (cd release && sha256sum *.tar.gz > SHA256SUMS.txt)
           ls -la release
