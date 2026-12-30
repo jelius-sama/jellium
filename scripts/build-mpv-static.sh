@@ -387,10 +387,9 @@ meson install -C "${PL_BUILD}" --no-rebuild
 echo "=== Building static mpv (${MPV_REV:0:12}, ${BUILD_TYPE}) for ${TRIPLE} ==="
 MPV_BUILD="${WORK_DIR}/mpv-build"
 rm -rf "${MPV_BUILD}"
-MPV_VAAPI_ARGS=(-Ddrm=disabled -Dvaapi=disabled)
-if [ "${HAS_VAAPI}" -eq 1 ]; then
-    MPV_VAAPI_ARGS=(-Ddrm=enabled -Dvaapi=enabled -Dvaapi-drm=enabled)
-fi
+# Keep drm/vaapi disabled in mpv: drm pulls in libdisplay-info (EDID parsing for
+# vo=drm, unused here) and mpv's vaapi feature is only for zero-copy GPU interop.
+# vaapi-copy hwdec runs directly through FFmpeg's AV_HWDEVICE_TYPE_VAAPI.
 meson setup "${MPV_BUILD}" "${MPV_SRC}" \
     "${MESON_CROSS_ARGS[@]}" \
     --prefix="${PREFIX}" \
@@ -411,9 +410,10 @@ meson setup "${MPV_BUILD}" "${MPV_SRC}" \
     -Dvulkan=disabled \
     -Dx11=disabled \
     -Dwayland=disabled \
+    -Ddrm=disabled \
     -Dgbm=disabled \
     -Dvdpau=disabled \
-    "${MPV_VAAPI_ARGS[@]}" \
+    -Dvaapi=disabled \
     -Dsixel=disabled \
     -Dcaca=disabled \
     -Dd3d11=disabled \

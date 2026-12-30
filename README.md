@@ -82,7 +82,6 @@ sudo dnf install -y \
   harfbuzz \
   gnutls \
   libdrm \
-  libdisplay-info \
   libva \
   alsa-lib \
   pulseaudio-libs \
@@ -104,7 +103,6 @@ sudo apt update && sudo apt install -y \
   libharfbuzz0b \
   libgnutls30t64 \
   libdrm2 \
-  libdisplay-info2 \
   libva2 \
   libva-drm2 \
   libasound2t64 \
@@ -127,7 +125,6 @@ sudo pacman -Syu --noconfirm \
   harfbuzz \
   gnutls \
   libdrm \
-  libdisplay-info \
   libva \
   alsa-lib \
   libpulse \
@@ -149,7 +146,6 @@ sudo zypper install -y \
   libharfbuzz0 \
   libgnutls30 \
   libdrm2 \
-  libdisplay-info2 \
   libva2 \
   libva-drm2 \
   libasound2 \
@@ -172,7 +168,6 @@ sudo xbps-install -S \
   harfbuzz \
   gnutls \
   libdrm \
-  libdisplay-info \
   libva \
   alsa-lib \
   pulseaudio-libs \
@@ -194,7 +189,6 @@ sudo emerge --ask \
   media-libs/harfbuzz \
   net-libs/gnutls \
   x11-libs/libdrm \
-  media-libs/libdisplay-info \
   media-libs/libva \
   media-libs/alsa-lib \
   media-libs/libpulse \
