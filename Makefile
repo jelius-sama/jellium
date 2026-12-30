@@ -160,9 +160,10 @@ CORE BUILD OPTIONS (Makefile + scripts/build-mpv-static.sh)
                          Auto-detected FFmpeg hardware decoding backends:
                            - VAAPI:        enabled when libdrm, libva, and
                                            libva-drm are found via pkg-config.
-                           - NVDEC:        enabled when ffnvcodec headers are
-                                           found via pkg-config (CUDA/NVDEC
-                                           drivers are loaded via dlopen).
+                           - NVDEC:        enabled on x86_64/aarch64/ppc64le
+                                           when ffnvcodec headers are found via
+                                           pkg-config (CUDA/NVDEC drivers are
+                                           loaded via dlopen).
                            - Vulkan Video: enabled when vulkan >= 1.3.277
                                            headers are found via pkg-config
                                            (libvulkan is loaded via dlopen).

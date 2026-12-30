@@ -58,7 +58,7 @@ make build JELLIUM_BUILD=Release JELLIUM_STATIC_SQLITE=ON JELLIUM_STATIC_MPV=ON
 - **System development libraries (remain dynamic):** `gnutls`, `freetype2`, `fontconfig`, `fribidi`, `harfbuzz`, `zlib`, `bzip2`, `libdrm`, `libdisplay-info`, `libva` (`vaapi`), `alsa`, `libpulse`, `libpipewire-0.3`.
 - **Auto-detected FFmpeg hardware decoding backends:**
   - `VAAPI`: enabled when `libdrm`, `libva`, and `libva-drm` are found via `pkg-config`.
-  - `NVDEC`: enabled when `ffnvcodec` headers are found via `pkg-config` (`--enable-ffnvcodec --enable-nvdec`; CUDA/NVDEC drivers load via `dlopen` at runtime).
+  - `NVDEC`: enabled on `x86_64`/`aarch64`/`ppc64le` when `ffnvcodec` headers are found via `pkg-config` (`--enable-ffnvcodec --enable-nvdec`; CUDA/NVDEC drivers load via `dlopen` at runtime).
   - `Vulkan Video`: enabled when `vulkan >= 1.3.277` headers are found via `pkg-config` (`--enable-vulkan`; `libvulkan` loads via `dlopen` at runtime).
 - **Disabled unused features in static builds:**
   - `FFmpeg`: `avdevice`, `encoders`, `muxers`, `devices`, `programs`, `doc`, `autodetect`.
