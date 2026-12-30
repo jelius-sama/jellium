@@ -155,8 +155,8 @@ CORE BUILD OPTIONS (Makefile + scripts/build-mpv-static.sh)
                                     in FFmpeg and libass with a warning).
                            - System dev libs (stay dynamic):
                                gnutls, freetype2, fontconfig, fribidi,
-                               harfbuzz, zlib, bzip2, libdrm, libdisplay-info,
-                               libva (vaapi), alsa, libpulse, libpipewire-0.3.
+                               harfbuzz, zlib, bzip2, libdrm, libva (vaapi),
+                               alsa, libpulse, libpipewire-0.3.
                          Auto-detected FFmpeg hardware decoding backends:
                            - VAAPI:        enabled when libdrm, libva, and
                                            libva-drm are found via pkg-config.
@@ -177,13 +177,13 @@ CORE BUILD OPTIONS (Makefile + scripts/build-mpv-static.sh)
                                          tests, bench, fuzz, unwind, xxhash.
                            - mpv: cplayer, tests, build-date, man/html/pdf,
                                   libavdevice, gl, egl, plain-gl, vulkan, x11,
-                                  wayland, gbm, vdpau, sixel, caca, d3d11, lua,
-                                  javascript, cdda, dvbin, dvdnav, dvda, jpeg,
-                                  x11-clipboard, libbluray, libarchive,
-                                  vapoursynth, uchardet, rubberband, zimg,
-                                  lcms2, shaderc, spirv-cross, openal, jack,
-                                  oss-audio (alsa/pulse/pipewire auto, zlib on,
-                                  drm/vaapi/vaapi-drm follow VAAPI detection).
+                                  wayland, drm, gbm, vdpau, vaapi, sixel, caca,
+                                  d3d11, lua, javascript, cdda, dvbin, dvdnav,
+                                  dvda, jpeg, x11-clipboard, libbluray,
+                                  libarchive, vapoursynth, uchardet, rubberband,
+                                  zimg, lcms2, shaderc, spirv-cross, openal,
+                                  jack, oss-audio (alsa/pulse/pipewire auto,
+                                  zlib on; vaapi-copy runs via FFmpeg).
 
 STATIC MPV SCRIPT & LINKING OPTIONS (scripts/build-mpv-static.sh, mpv/build.rs)
 -------------------------------------------------------------------------------

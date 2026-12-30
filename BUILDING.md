@@ -55,7 +55,7 @@ make build JELLIUM_BUILD=Release JELLIUM_STATIC_SQLITE=ON JELLIUM_STATIC_MPV=ON
 
 - **Submodules:** `git submodule update --init --recursive --depth 1` (`libplacebo` includes nested `3rdparty/*` submodules).
 - **Build tools:** `meson`, `ninja`, `pkg-config`, `python3`, `make`, a C/C++ compiler, and optionally `nasm` on `x86_64` (if `nasm` is missing, x86 assembly is disabled in FFmpeg and `libass` with a warning).
-- **System development libraries (remain dynamic):** `gnutls`, `freetype2`, `fontconfig`, `fribidi`, `harfbuzz`, `zlib`, `bzip2`, `libdrm`, `libdisplay-info`, `libva` (`vaapi`), `alsa`, `libpulse`, `libpipewire-0.3`.
+- **System development libraries (remain dynamic):** `gnutls`, `freetype2`, `fontconfig`, `fribidi`, `harfbuzz`, `zlib`, `bzip2`, `libdrm`, `libva` (`vaapi`), `alsa`, `libpulse`, `libpipewire-0.3`.
 - **Auto-detected FFmpeg hardware decoding backends:**
   - `VAAPI`: enabled when `libdrm`, `libva`, and `libva-drm` are found via `pkg-config`.
   - `NVDEC`: enabled on `x86_64`/`aarch64`/`ppc64le` when `ffnvcodec` headers are found via `pkg-config` (`--enable-ffnvcodec --enable-nvdec`; CUDA/NVDEC drivers load via `dlopen` at runtime).
@@ -64,7 +64,7 @@ make build JELLIUM_BUILD=Release JELLIUM_STATIC_SQLITE=ON JELLIUM_STATIC_MPV=ON
   - `FFmpeg`: `avdevice`, `encoders`, `muxers`, `devices`, `programs`, `doc`, `autodetect`.
   - `libass`: `test`, `compare`, `profile`, `fuzz`, `checkasm`, `libunibreak` (`fontconfig` enabled).
   - `libplacebo`: `vulkan`, `opengl`, `d3d11`, `glslang`, `shaderc`, `lcms`, `dovi`, `libdovi`, `demos`, `tests`, `bench`, `fuzz`, `unwind`, `xxhash`.
-  - `mpv`: `cplayer`, `tests`, `build-date`, `manpage-build`, `html-build`, `pdf-build`, `libavdevice`, `gl`, `egl`, `plain-gl`, `vulkan`, `x11`, `wayland`, `gbm`, `vdpau`, `sixel`, `caca`, `d3d11`, `lua`, `javascript`, `cdda`, `dvbin`, `dvdnav`, `dvda`, `jpeg`, `x11-clipboard`, `libbluray`, `libarchive`, `vapoursynth`, `uchardet`, `rubberband`, `zimg`, `lcms2`, `shaderc`, `spirv-cross`, `openal`, `jack`, `oss-audio` (`alsa`/`pulse`/`pipewire` set to `auto`, `zlib` enabled, `drm`/`vaapi`/`vaapi-drm` follow VAAPI detection).
+  - `mpv`: `cplayer`, `tests`, `build-date`, `manpage-build`, `html-build`, `pdf-build`, `libavdevice`, `gl`, `egl`, `plain-gl`, `vulkan`, `x11`, `wayland`, `drm`, `gbm`, `vdpau`, `vaapi`, `sixel`, `caca`, `d3d11`, `lua`, `javascript`, `cdda`, `dvbin`, `dvdnav`, `dvda`, `jpeg`, `x11-clipboard`, `libbluray`, `libarchive`, `vapoursynth`, `uchardet`, `rubberband`, `zimg`, `lcms2`, `shaderc`, `spirv-cross`, `openal`, `jack`, `oss-audio` (`alsa`/`pulse`/`pipewire` set to `auto`, `zlib` enabled; `vaapi-copy` runs directly via FFmpeg).
 
 ### Static `mpv` script and linking options (`scripts/build-mpv-static.sh`, `crates/mpv/build.rs`)
 
