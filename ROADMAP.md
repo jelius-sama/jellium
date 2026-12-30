@@ -1,6 +1,6 @@
 # Roadmap
 
-Planned work for Jellium after `v0.2.2`. Items are grouped by expected
+Planned work for Jellium after `v0.2.3`. Items are grouped by expected
 milestone; priorities and release numbers may shift as work lands.
 
 > While Jellium is pre-1.0, minor versions (`0.x.0`) are used for breaking

@@ -100,6 +100,7 @@ Before non-trivial architectural, UI, or API work:
 - **Icon registry sort order:** `crates/icons/build.rs` must sort pack entries by **file stem**, not full path/filename. In ASCII, `-` sorts before `.`, so sorting by filename places `play-filled.svg` before `play.svg` and breaks binary search on stems.
 - **Lazy GPUI globals:** `cx.global::<T>()` panics if `T` has never been installed. Globals created lazily on first use—such as `views::pick::Pick`, installed on first navigation—must be read with `cx.try_global::<T>()`.
 - **Jellyfin 12+ WebSocket auth:** Newer Jellyfin servers disable legacy `?api_key=` query auth by default (`EnableLegacyAuthorization = false`). Send the session's `Authorization: MediaBrowser ...` header on the `/socket` upgrade handshake instead of putting the token in the URL.
+- **Static `mpv` linking & `pkgconf`:** `JELLIUM_STATIC_MPV=ON` builds `FFmpeg`/`libass`/`libplacebo`/`libmpv` into `target/mpv-static/<triple>/<profile>/prefix` (`JELLIUM_BUILD` sets `Debug`/`Release` for both Cargo and C/C++ deps). `libplacebo.pc` omits `-lstdc++` (linked in `crates/mpv/build.rs`), and cross-builds wrap `pkg-config` so `PKG_CONFIG_SYSROOT_DIR` does not double-prefix paths inside `target/`. Run `make help` for all build options.
 
 ---
 
