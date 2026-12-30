@@ -91,6 +91,7 @@ jobs:
             binutils-riscv64-linux-gnu \
             glibc-devel.x86_64 \
             libgcc.x86_64 \
+            libstdc++-devel.x86_64 \
             gnutls-devel.x86_64 \
             fribidi-devel.x86_64 \
             harfbuzz-devel.x86_64 \
@@ -204,6 +205,7 @@ jobs:
               system-release \
               glibc-devel \
               gcc \
+              libstdc++-devel \
               libatomic \
               gnutls-devel \
               fribidi-devel \
