@@ -80,6 +80,10 @@ jobs:
             mold \
             gcc \
             make \
+            meson \
+            ninja-build \
+            nasm \
+            python3 \
             pkgconf-pkg-config \
             binutils \
             binutils-aarch64-linux-gnu \
@@ -87,7 +91,20 @@ jobs:
             binutils-riscv64-linux-gnu \
             glibc-devel.x86_64 \
             libgcc.x86_64 \
-            mpv-devel.x86_64 \
+            gnutls-devel.x86_64 \
+            fribidi-devel.x86_64 \
+            harfbuzz-devel.x86_64 \
+            zlib-devel.x86_64 \
+            bzip2-devel.x86_64 \
+            libdrm-devel.x86_64 \
+            libdisplay-info-devel.x86_64 \
+            libva-devel.x86_64 \
+            nv-codec-headers \
+            vulkan-headers \
+            vulkan-loader-devel.x86_64 \
+            alsa-lib-devel.x86_64 \
+            pulseaudio-libs-devel.x86_64 \
+            pipewire-devel.x86_64 \
             freetype-devel.x86_64 \
             fontconfig-devel.x86_64 \
             libxkbcommon-devel.x86_64 \
@@ -96,12 +113,13 @@ jobs:
             wayland-devel.x86_64
           test -e /usr/lib64/libxcb.so
           PKG_CONFIG_LIBDIR="/usr/lib64/pkgconfig:/usr/share/pkgconfig" \
-            pkg-config --libs --cflags freetype2 fontconfig xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl >/dev/null
+            pkg-config --libs --cflags freetype2 fontconfig fribidi harfbuzz gnutls zlib bzip2 libdrm libdisplay-info libva libva-drm ffnvcodec vulkan alsa libpulse libpipewire-0.3 xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl >/dev/null
 
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          submodules: recursive
 
       - name: Set up Rust toolchain and targets
         run: |
@@ -126,7 +144,7 @@ jobs:
           FEDORA_VER="$(rpm -E %fedora)"
           export JELLIUM_BUILD="Release"
           export JELLIUM_STATIC_SQLITE="ON"
-          export JELLIUM_STATIC_MPV="OFF"
+          export JELLIUM_STATIC_MPV="ON"
           export JELLIUM_BUILD_COMMIT="$(git rev-parse --short HEAD)"
           export JELLIUM_BUILD_DATE="$(date -u +%Y-%m-%d)"
           export JELLIUM_BUILD_CHANNEL="Official release"
@@ -187,7 +205,20 @@ jobs:
               glibc-devel \
               gcc \
               libatomic \
-              mpv-devel \
+              gnutls-devel \
+              fribidi-devel \
+              harfbuzz-devel \
+              zlib-devel \
+              bzip2-devel \
+              libdrm-devel \
+              libdisplay-info-devel \
+              libva-devel \
+              nv-codec-headers \
+              vulkan-headers \
+              vulkan-loader-devel \
+              alsa-lib-devel \
+              pulseaudio-libs-devel \
+              pipewire-devel \
               freetype-devel \
               fontconfig-devel \
               libxkbcommon-devel \
@@ -226,7 +257,7 @@ jobs:
               echo 'int main(void) { return 0; }' | \
                 clang -x c - --target="${clang_triple}" --sysroot="${sysroot}" \
                   --gcc-install-dir="${gcc_dir}" -fuse-ld=lld -pie -o /dev/null
-              pkg-config --libs --cflags freetype2 fontconfig xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl >/dev/null
+              pkg-config --libs --cflags freetype2 fontconfig fribidi harfbuzz gnutls zlib bzip2 libdrm libdisplay-info libva libva-drm ffnvcodec vulkan alsa libpulse libpipewire-0.3 xkbcommon xkbcommon-x11 xcb wayland-client wayland-cursor wayland-egl >/dev/null
               make build CARGO_FLAGS="--locked --target ${triple}"
             )
 

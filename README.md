@@ -225,8 +225,11 @@ You need:
   project uses edition 2024.
 - **A C toolchain.** The repo's `.cargo/config.toml` links with `clang` and
   `mold`, so install those.
-- **`libmpv` dev headers and runtime library:** `mpv-libs-devel` on Fedora or
-  `libmpv-dev` on Debian/Ubuntu.
+- **`libmpv` dev headers and runtime library** (default `JELLIUM_STATIC_MPV=OFF`):
+  `mpv-libs-devel` on Fedora or `libmpv-dev` on Debian/Ubuntu. Pass
+  `JELLIUM_STATIC_MPV=ON` (with `git submodule update --init --recursive --depth 1`,
+  `meson`, and `ninja`) to build `FFmpeg`, `libass`, `libplacebo`, and `libmpv`
+  statically instead.
 - **SQLite dev headers** (default `JELLIUM_STATIC_SQLITE=OFF`): `sqlite-devel`
   on Fedora or `libsqlite3-dev` on Debian/Ubuntu. Pass
   `JELLIUM_STATIC_SQLITE=ON` to bundle SQLite statically instead.
