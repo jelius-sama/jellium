@@ -139,9 +139,14 @@ if pkg-config --exists libdrm libva libva-drm; then
 fi
 
 HAS_NVDEC=0
-if pkg-config --exists ffnvcodec; then
-    HAS_NVDEC=1
-fi
+case "${FF_ARCH}" in
+    # FFmpeg disables ffnvcodec/nvdec on other architectures (e.g. riscv64).
+    x86_64|aarch64|ppc64le)
+        if pkg-config --exists ffnvcodec; then
+            HAS_NVDEC=1
+        fi
+        ;;
+esac
 
 HAS_VULKAN=0
 if pkg-config --atleast-version=1.3.277 vulkan 2>/dev/null; then
