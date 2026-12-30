@@ -62,9 +62,9 @@ Prebuilt tarballs live on the
 [Releases](https://git.jelius.dev/jelius-sama/jellium/releases) page for
 `linux/amd64`, `linux/aarch64`, `linux/ppc64le`, and `linux/riscv64`.
 
-> The tarballs are built on **Fedora 43** against `glibc` and `libmpv.so.2`
-> (SQLite is bundled statically; Vulkan, EGL, and Wayland are loaded at runtime
-> with `dlopen`).
+> The tarballs are built on **Fedora 43** against `glibc` (SQLite, `FFmpeg`,
+> `libass`, `libplacebo`, and `libmpv` are bundled statically; Vulkan, EGL,
+> Wayland, NVDEC, and Vulkan Video are loaded at runtime with `dlopen`).
 > On `musl` systems (like Alpine), older `glibc`, or distros with different
 > library SONAMEs, the tarball won't run — [build from source](#building)
 > instead. It's not scary.
@@ -78,9 +78,17 @@ sudo dnf install -y \
   libxcb \
   freetype \
   fontconfig \
+  fribidi \
+  harfbuzz \
+  gnutls \
+  libdrm \
+  libdisplay-info \
+  libva \
+  alsa-lib \
+  pulseaudio-libs \
+  pipewire-libs \
   libxkbcommon \
   libxkbcommon-x11 \
-  mpv-libs \
   vulkan-loader \
   libwayland-client
 ```
@@ -92,9 +100,18 @@ sudo apt update && sudo apt install -y \
   libxcb1 \
   libfreetype6 \
   libfontconfig1 \
+  libfribidi0 \
+  libharfbuzz0b \
+  libgnutls30t64 \
+  libdrm2 \
+  libdisplay-info2 \
+  libva2 \
+  libva-drm2 \
+  libasound2t64 \
+  libpulse0 \
+  libpipewire-0.3-0t64 \
   libxkbcommon0 \
   libxkbcommon-x11-0 \
-  libmpv2 \
   libvulkan1 \
   libwayland-client0
 ```
@@ -106,9 +123,17 @@ sudo pacman -Syu --noconfirm \
   libxcb \
   freetype2 \
   fontconfig \
+  fribidi \
+  harfbuzz \
+  gnutls \
+  libdrm \
+  libdisplay-info \
+  libva \
+  alsa-lib \
+  libpulse \
+  libpipewire \
   libxkbcommon \
   libxkbcommon-x11 \
-  mpv \
   vulkan-icd-loader \
   wayland
 ```
@@ -120,9 +145,18 @@ sudo zypper install -y \
   libxcb1 \
   libfreetype6 \
   libfontconfig1 \
+  libfribidi0 \
+  libharfbuzz0 \
+  libgnutls30 \
+  libdrm2 \
+  libdisplay-info2 \
+  libva2 \
+  libva-drm2 \
+  libasound2 \
+  libpulse0 \
+  libpipewire-0_3-0 \
   libxkbcommon0 \
   libxkbcommon-x11-0 \
-  libmpv2 \
   libvulkan1 \
   libwayland-client0
 ```
@@ -134,9 +168,17 @@ sudo xbps-install -S \
   libxcb \
   freetype \
   fontconfig \
+  fribidi \
+  harfbuzz \
+  gnutls \
+  libdrm \
+  libdisplay-info \
+  libva \
+  alsa-lib \
+  pulseaudio-libs \
+  pipewire \
   libxkbcommon \
   libxkbcommon-x11 \
-  mpv \
   vulkan-loader \
   wayland
 ```
@@ -148,8 +190,16 @@ sudo emerge --ask \
   x11-libs/libxcb \
   media-libs/freetype \
   media-libs/fontconfig \
+  dev-libs/fribidi \
+  media-libs/harfbuzz \
+  net-libs/gnutls \
+  x11-libs/libdrm \
+  media-libs/libdisplay-info \
+  media-libs/libva \
+  media-libs/alsa-lib \
+  media-libs/libpulse \
+  media-video/pipewire \
   x11-libs/libxkbcommon \
-  media-video/mpv \
   media-libs/vulkan-loader \
   dev-libs/wayland
 ```
@@ -160,7 +210,7 @@ Set `VERSION` and `ARCH` (`amd64`, `aarch64`, `ppc64le`, or `riscv64`) to the
 release you want:
 
 ```sh
-VERSION="v0.2.2"
+VERSION="v0.2.3"
 ARCH="amd64"
 
 curl -fLO "https://git.jelius.dev/jelius-sama/jellium/releases/download/${VERSION}/jellium-${VERSION}-linux-${ARCH}.tar.gz"
