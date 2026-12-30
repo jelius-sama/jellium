@@ -94,7 +94,7 @@ jobs:
             gnutls-devel.x86_64 \
             fribidi-devel.x86_64 \
             harfbuzz-devel.x86_64 \
-            zlib-devel.x86_64 \
+            zlib-ng-compat-devel.x86_64 \
             bzip2-devel.x86_64 \
             libdrm-devel.x86_64 \
             libdisplay-info-devel.x86_64 \
@@ -208,7 +208,7 @@ jobs:
               gnutls-devel \
               fribidi-devel \
               harfbuzz-devel \
-              zlib-devel \
+              zlib-ng-compat-devel \
               bzip2-devel \
               libdrm-devel \
               libdisplay-info-devel \
